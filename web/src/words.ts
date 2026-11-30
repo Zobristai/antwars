@@ -559,7 +559,7 @@ export function airLineEnd(m: Pick<StreamMark, "verb" | "caste" | "toTileX" | "t
 
 /**
  * A flyer LINE mark's air segment from its marker at screen (x, y) to its far end, on screen: its ground path between
- * the two tile centres, sampled as the destination lines are (screen-path.ts projectedPath, about AIR_SEGMENT.step px
+ * the two tile centres, sampled in tile space (screen-path.ts projectedPath, about AIR_SEGMENT.step px
  * apart and in at most AIR_SEGMENT.maxSteps pieces) through toScreen, which gives no screen point for ground at or
  * behind the 3D camera's near plane (on the 3D board the path follows the ground's relief), from the marker's point
  * to the far end's; then kept only where it is on screen, with room for the bar lifted above it. So a camera close to
