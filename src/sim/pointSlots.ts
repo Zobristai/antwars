@@ -177,6 +177,9 @@ export function preparePointRests(state: SimState, goals: ReadonlyMap<number, Lo
   const rests = new Map([...allocated.keys()].map(id => [id, byId.get(id)!]));
   return Object.freeze({ [preparationKey]: Object.freeze({ inputs, next, rests }) });
 }
+/** Friendly orders at one point share the same cluster, independently of who laid the mark. */
+export function pointClusterKey(colony: number, x: number, y: number): string { return `${colony}/${x},${y}`; }
+
 /** Deterministic resting destinations, not collision boxes or moving-ant obstacles. */
 export function assignPointRests(state: SimState, goals: ReadonlyMap<number, LocalGoal>, prepared?: PointRestPreparation): ReadonlyMap<number, Vec> {
   const rules = state.config.pointArrival;
@@ -218,7 +221,7 @@ export function assignPointRests(state: SimState, goals: ReadonlyMap<number, Loc
       continue;
     }
     const component = graph.component[Math.floor(ant.y / SUB) * w + Math.floor(ant.x / SUB)]!;
-    const key = `${signature}/${ant.colony}/${goal.x},${goal.y}/${component}`;
+    const key = `${signature}/${pointClusterKey(ant.colony, goal.x, goal.y)}/${component}`;
     if (ant.pointRest !== undefined && ant.pointRest.key !== key) ant.pointRest = undefined;
     let group = groups.get(key);
     if (group === undefined) {
@@ -272,7 +275,7 @@ function allocateSites(state: SimState, anchor: Vec, colony: number, groupSize: 
   if (at < requested) throw new PointRestCapacityError(groupSize, groupSize - requested + at, anchor);
 }
 
-/** Flight reservations for one point order never consume the ground planner's places. */
+/** Flight reservations for one colony at a point never consume the ground planner's places. */
 export function assignFlyerSpots(state: SimState, mark: Mark, members: readonly Ant[]): void {
   const pending = members.filter(ant => ant.flyerSpot?.tileX !== mark.tileX || ant.flyerSpot.tileY !== mark.tileY);
   if (pending.length === 0) return;

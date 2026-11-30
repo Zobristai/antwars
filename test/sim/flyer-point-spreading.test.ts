@@ -72,6 +72,37 @@ describe("flyers ordered to a point", () => {
     expect([mark, next].some(m => tileCentre(m.tileX) === newcomer.air!.destX && tileCentre(m.tileY) === newcomer.air!.destY)).toBe(true);
   });
 
+  it("two teammates' two-flyer GATHER marks on one tile hold four separate positions", () => {
+    const { state, flyers, mark } = scene("GATHER", 2);
+    for (let i = 0; i < 20; i++) fly(state);
+    const before = flyers.map(xy);
+    const other = { ...mark, id: 2, agentId: "teammate" };
+    state.marks.push(other);
+    const added = [1, 2].map(() => addAnt(state, 0, 20, 20, { flyer: true, claim: other.id }));
+    for (let i = 0; i < 20; i++) fly(state);
+    expect(flyers.map(xy)).toEqual(before);
+    const group = [...flyers, ...added];
+    expect(group.every(a => a.air?.hovering)).toBe(true);
+    for (const [i, a] of group.entries()) for (const b of group.slice(i + 1)) {
+      expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(state.config.pointArrival!.minimumSpacing);
+    }
+  });
+
+  it("enemy marks on the same tile do not move or reserve friendly places", () => {
+    const { state, flyers, mark } = scene("GATHER", 2);
+    const control = scene("GATHER", 2);
+    for (let i = 0; i < 20; i++) { fly(state); fly(control.state); }
+    const before = flyers.map(xy);
+    const enemy = { ...mark, id: 2, agentId: "enemy", colony: 1 as const };
+    state.marks.push(enemy);
+    for (let i = 0; i < 4; i++) addAnt(state, 1, 20, 20, { flyer: true, claim: enemy.id });
+    const add = (s: SimState) => addAnt(s, 0, 20, 20, { flyer: true, claim: mark.id });
+    const recruit = add(state), expected = add(control.state);
+    for (let i = 0; i < 20; i++) { fly(state); fly(control.state); }
+    expect(flyers.map(xy)).toEqual(before);
+    expect(xy(recruit)).toEqual(xy(expected));
+  });
+
   it("uses land around a board-edge mark across water from the launch site", () => {
     const { state, flyers } = scene("GATHER", 34, 0, 0);
     Object.assign(state, { terrain: { mapId: "test", mapName: "test", water: [{ x: 10, y: 0, width: 2, height: state.config.mapHeight }],

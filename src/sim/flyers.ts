@@ -11,7 +11,7 @@ import { SUB, type SimConfig } from "./config.js";
 import { distance, idiv, tileCentre, ZERO, type Vec } from "./geometry.js";
 import { toward } from "./forage.js";
 import { flyerLineSpotOf } from "./lineMarks.js";
-import { assignFlyerSpots } from "./pointSlots.js";
+import { assignFlyerSpots, pointClusterKey } from "./pointSlots.js";
 import { noteHoldPoint } from "./localArrival.js";
 import { nextPatrolWaypoint, patrolWaypoint, type PatrolChains } from "./patrol.js";
 import type { Ant, Mark, SimEvent, SimState } from "./types.js";
@@ -178,7 +178,7 @@ function flyToward(ant: Ant, x: number, y: number, step: number): void {
 
 /** Reserve in stable ant id order before anyone moves, including members already landed for this order. */
 function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Mark>, chains: PatrolChains | undefined): void {
-  const groups = new Map<Mark, Ant[]>();
+  const groups = new Map<string, { mark: Mark; members: Ant[] }>();
   for (const ant of state.ants) {
     if (ant.flyer !== true) continue;
     const mark = ant.claim === undefined ? undefined : marks.get(ant.claim);
@@ -187,10 +187,16 @@ function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Ma
       delete ant.flyerSpot;
       continue;
     }
-    const group = groups.get(mark);
-    if (group === undefined) groups.set(mark, [ant]); else group.push(ant);
+    const key = pointClusterKey(ant.colony, mark.tileX, mark.tileY);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { mark, members: [ant] });
+    else {
+      group.members.push(ant);
+      // As for ground orders at one point, a held area supplies the preferred inner sites.
+      if (mark.verb === "ATTACK" || mark.verb === "DEFEND") group.mark = mark;
+    }
   }
-  for (const [mark, members] of groups) assignFlyerSpots(state, mark, members);
+  for (const { mark, members } of groups.values()) assignFlyerSpots(state, mark, members);
 }
 
 /**
