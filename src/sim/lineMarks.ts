@@ -91,7 +91,7 @@ export function lineSpotOf(state: SimState, mark: Mark, ant: Ant): Vec {
  * Tiles in the colony's current sight: within sightTiles of a living ant of
  * the colony, the test a count mark's tile passes when placed in colony sight.
  */
-function colonySight(state: SimState, colony: ColonyId): Uint8Array {
+export function colonySight(state: SimState, colony: ColonyId): Uint8Array {
   const { mapWidth: width, mapHeight: height, sightTiles: r } = state.config;
   const seen = new Uint8Array(width * height), stamped = new Uint8Array(width * height), reach = Math.ceil(r);
   for (const ant of state.ants) {

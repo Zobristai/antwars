@@ -134,6 +134,7 @@ export function localRulesSide(state: SimState, colony: ColonyId): boolean {
  */
 export function releaseClaim(state: SimState, ant: Ant): void {
   ant.claim = undefined;
+  delete ant.flyerSpot;
   // A flyer whose order ends in the air keeps the destination it was heading for: the flight pass
   // flies it on and lands it there (or lands a hoverer at once), and no mark claims it until then.
   if (ant.air !== undefined) {

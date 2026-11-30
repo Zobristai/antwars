@@ -8,7 +8,7 @@ import { COLONY_NAMES } from "../../src/sim/config.js";
 import { createMatch } from "../../src/sim/map.js";
 import { newMatchConfig } from "../../src/sim/gridScale.js";
 import { addAnt } from "../sim/fixtures.js";
-import { SEAT_MODES, SERVED, antOf, centre, nextCommand, placeFlyer, seatFlyers, scoutAt, seenLand, viewFlyers, type FlyerSeat, type Tile } from "./flyer-seat.js";
+import { SEAT_MODES, SERVED, antOf, nextCommand, placeFlyer, seatFlyers, scoutAt, seenLand, viewFlyers, type FlyerSeat, type Tile } from "./flyer-seat.js";
 
 /** What observe shows of flyers, read every tick. */
 
@@ -49,14 +49,14 @@ function servedRecord(reply: CallResult, antId: number): string | undefined {
 }
 
 /** One observe per tick: the processed tick it describes, the flyer's reading, its cell entry, and its position after that tick. */
-interface Reading { readonly tick: number; readonly flyer: ViewFlyer | undefined; readonly shown: ShownAnt | undefined; readonly x: number; readonly y: number; readonly airborne: boolean; readonly reply: CallResult }
+interface Reading { readonly tick: number; readonly flyer: ViewFlyer | undefined; readonly shown: ShownAnt | undefined; readonly x: number; readonly y: number; readonly spot?: Ant["flyerSpot"]; readonly airborne: boolean; readonly reply: CallResult }
 
 async function readTick(s: FlyerSeat, agent: TestAgent, antId: number): Promise<Reading> {
   const reply = await agent.call("observe");
   expect(reply.isError, reply.text).toBe(false);
   const ant = antOf(s.state(), antId)!;
   return { tick: reply.data.view.tick - 1, flyer: viewFlyers(reply).find(f => f.antId === antId), shown: shownAnts(reply).get(antId),
-    x: ant.x, y: ant.y, airborne: ant.air !== undefined, reply };
+    x: ant.x, y: ant.y, spot: ant.flyerSpot, airborne: ant.air !== undefined, reply };
 }
 
 async function readUntil(s: FlyerSeat, antId: number, done: (r: Reading) => boolean, limit = 400): Promise<Reading[]> {
@@ -77,7 +77,10 @@ const eventTick = (s: FlyerSeat, type: "flyer_takeoff" | "flyer_landing", antId:
 function consistent(readings: readonly Reading[]): void {
   for (const [i, r] of readings.entries()) {
     expect(r.shown?.flyer, `tick ${r.tick}`).toBe(r.flyer?.state === "lockedOut" ? "grounded" : r.flyer?.state);
-    if (r.flyer?.state === "hovering") expect([r.x, r.y], `tick ${r.tick}`).toEqual([centre(r.flyer.destTileX!), centre(r.flyer.destTileY!)]);
+    if (r.flyer?.state === "hovering") {
+      expect([r.x, r.y], `tick ${r.tick}`).toEqual([r.spot!.x, r.spot!.y]);
+      expect([r.flyer.destTileX, r.flyer.destTileY]).toEqual([Math.floor(r.x / SUB), Math.floor(r.y / SUB)]);
+    }
     if (r.flyer?.state === "hovering" && readings[i - 1]?.flyer?.state === "hovering") expect([r.x, r.y], `tick ${r.tick}`).toEqual([readings[i - 1]!.x, readings[i - 1]!.y]);
     if (r.flyer?.state === "flying" || r.flyer?.state === "hovering") expect(r.airborne, `tick ${r.tick}`).toBe(true);
     if (r.flyer?.state === "grounded" || r.flyer?.state === "lockedOut") expect(r.airborne, `tick ${r.tick}`).toBe(false);
@@ -105,7 +108,7 @@ describe.each(SEAT_MODES)("observe shows the agent's flyers, $label seat", ({ mo
     // Hover until the next command, then REMOVE: it lands under itself and sits out a lockout.
     const readings = await readUntil(seat, flyer, r => r.tick >= laid.data.tick - 1 + seat!.state().config.commandFloorTicks);
     const a = eventTick(seat, "flyer_takeoff", flyer);
-    const b = readings.find(r => r.airborne && r.x === gather.tileX * SUB + SUB / 2 && r.y === gather.tileY * SUB + SUB / 2)!.tick;
+    const b = readings.find(r => r.airborne && r.x === r.spot?.x && r.y === r.spot?.y)!.tick;
     const mine = readings[0]!.reply.data.view.myMarks as { markId: number; caste?: string }[];
     expect(mine.find(m => m.markId === gatherId)?.caste).toBe("flyer");
     const removed = await seat.agent.call("count_mark", { verb: "REMOVE", markId: gatherId });

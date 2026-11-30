@@ -13,6 +13,7 @@ import { startHarness } from "./harness.js";
 // The old hosted pins include the public queue instructions. Reverse only the Free-for-all copy
 // on those surfaces; house and non-compact briefings must still match their pins byte for byte.
 function historicalDigest(text: string): string {
+  text = beforeFlyerSpreading(text);
   // Restore only the territory legend and sight wording for the historical two-colony pins.
   expect(text).toContain("enemies[n]=sighted tiles of colony n (ant/queen number)");
   text = text.replace("Enemy share: your tick/sight.", "Enemy share: your tick/sight; enemy map fogged.")
@@ -230,6 +231,10 @@ function verifyVocabularyOnly(key: string, current: string, compact: boolean): v
   expect(historicalDigest(beforeVocabulary(current, compact)), `pre-change output: ${key}`).toBe(BEFORE_VOCABULARY_RULES[key]);
 }
 
+function beforeFlyerSpreading(text: string): string {
+  return text.replace("Space like ground ants: ATTACK/DEFEND land apart, walk and fight until the mark moves; GATHER/lone PATROL hover apart.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
+}
+
 // Keep the historical pins byte-for-byte. In live redesign rules only the renewal clause changed.
 function beforeRenewal(text: string): string {
   const renewal = "one command restarts the 180 s lifetime";
@@ -238,7 +243,7 @@ function beforeRenewal(text: string): string {
 }
 
 function historicalRules(config: SimConfig): SimConfig {
-  return { ...config, queenKillsFirst: undefined, ...(config.countMarks && { countMarks: { ...config.countMarks, renewOnRelay: undefined } }) };
+  return { ...config, flyerPointSpreading: undefined, queenKillsFirst: undefined, ...(config.countMarks && { countMarks: { ...config.countMarks, renewOnRelay: undefined } }) };
 }
 
 const UNDRAWN = newMatchConfig(rulesConfig("redesign"));
@@ -265,7 +270,7 @@ describe("hosted briefing stays byte-identical to main 5df81d04", () => {
     const current = Object.fromEntries(Object.entries(hostedTexts()).map(([name, text]) => [name, name.startsWith("rules ") ? beforeRenewal(text) : text]));
     expect(Object.fromEntries(Object.entries(current).map(([name, text]) => [name, historicalDigest(beforeVocabulary(text, usesCompactAgentText(UNDRAWN)))]))).toEqual(HOSTED_QUEEN_FIRST);
     for (const [name, text] of Object.entries(current)) {
-      expect(previousScoring(text, UNDRAWN), name).toBe(hostedTexts({}, true)[name]);
+      expect(previousScoring(beforeFlyerSpreading(text), UNDRAWN), name).toBe(hostedTexts({}, true)[name]);
     }
   });
 

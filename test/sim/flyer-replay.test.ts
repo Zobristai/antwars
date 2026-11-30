@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { SpectatorRecorder } from "../../src/live/model.js";
+import { decodeMessage } from "../../src/live/format.js";
 import { describe, expect, it } from "vitest";
 import { recordLog } from "../../src/live/record.js";
 import { DEFAULT_CONFIG, PUBLIC_CONFIG, rulesConfig, type SimConfig } from "../../src/sim/config.js";
@@ -74,6 +78,40 @@ describe("configurations that keep rules 27", () => {
     for (const [name, config] of Object.entries(kept)) {
       expect(config.flyers, name).toBeUndefined();
       expect(JSON.parse(headerLine(SEED, config)).rulesVersion, name).toBe(27);
+    }
+  });
+});
+
+// Recorded on 3a48a086, before point spreading: four flyers hover at one GATHER mark.
+describe("a recorded point order", () => {
+  const original = readFileSync(new URL("../replays/fixtures/stacked-flyers.jsonl", import.meta.url), "utf8").trimEnd().split("\n");
+  const ticks = 300;
+  it("still reaches the tile centre, with identical per-tick state hashes and recording bytes", () => {
+    const hashes = createHash("sha256");
+    const state = replay(original, ticks, s => { hashes.update(stateHash(s)); });
+    expect(state.config.flyerPointSpreading).toBeUndefined();
+    expect(state.ants.filter(a => a.air?.hovering).map(a => [a.x, a.y])).toEqual(Array(4).fill([18500, 49500]));
+    expect(hashes.digest("hex")).toBe("0cd92adbfae9eaa56ece2a436d5257b53b928e2bc7e3e7a83f3429db3c102f4a");
+    expect(createHash("sha256").update(Buffer.concat(recordLog(original, ticks))).digest("hex"))
+      .toBe("035f931831fb94771ff046a18e8654e7c59abcde26b455e299735f43be9e9d3c");
+  });
+  it("shows the same four separate hover positions live and in a recording under the new rules", () => {
+    const { header, ticks: orders } = parseLog(original);
+    const config = { ...header.config, flyerPointSpreading: true } as const;
+    const lines = [headerLine(header.seed, config), ...original.slice(1)];
+    let state = createMatch(header.seed, config);
+    const recorder = new SpectatorRecorder(state);
+    const frames = recordLog(lines, ticks);
+    for (let i = 0; i < ticks; i++) {
+      const out = step(state, orders.get(i) ?? []);
+      state = out.state;
+      const live = recorder.record(out).ants, recorded = decodeMessage(frames[i + 1]!).ants;
+      if (i === ticks - 1) for (const ants of [live, recorded]) {
+        const positions = ants.flyers!.flatMap((f, j) => f?.state === "hovering" ? [`${ants.x[j]},${ants.y[j]}`] : []);
+        expect(positions).toHaveLength(4);
+        expect(new Set(positions).size).toBe(4);
+      }
+      expect([live.id, live.x, live.y, live.flyers]).toEqual([recorded.id, recorded.x, recorded.y, recorded.flyers]);
     }
   });
 });

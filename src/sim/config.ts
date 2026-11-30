@@ -405,6 +405,8 @@ export interface SimConfig {
   readonly queenHp?: QueenHpRules;
   /** The flyer caste; present exactly on the served rules-28 configuration. */
   readonly flyers?: FlyerRules;
+  /** Point-mark flights use the ground cluster layout. Absent on earlier matches: fly to tile centre. */
+  readonly flyerPointSpreading?: true;
 }
 
 /** Flyer numbers: hp and damage in milli-HP (damage before the own-ground bonus), speed in the match map's tiles, never grid-scaled. */
@@ -646,7 +648,7 @@ export function rulesConfig(value: string | undefined): SimConfig {
     case "count-marks":
       return { ...PUBLIC_CONFIG, rules: "count-marks", countMarks: COUNT_MARK_RULES };
     case "redesign":
-      return { ...PUBLIC_CONFIG, rules: "redesign", wordMarksDisabled: true, pointArrival: POINT_ARRIVAL_RULES, forageReachArrival: true, softSeparation: { soldierRadius: 800, guardSettle: true, restPass: true, radius: 100, strength: 1600, maxStep: 200, arrivalSubunits: 300, epsilon: 1, arrivalLinkRadius: 150 }, rules28: true, hatchRate: HATCH_RATE, antHp: 2000, hatchCost: 2, castes: { soldierCost: 6, soldierHpPermille: 5000, soldierDamagePermille: 3000 }, flyers: FLYER_RULES,
+      return { ...PUBLIC_CONFIG, rules: "redesign", wordMarksDisabled: true, pointArrival: POINT_ARRIVAL_RULES, forageReachArrival: true, softSeparation: { soldierRadius: 800, guardSettle: true, restPass: true, radius: 100, strength: 1600, maxStep: 200, arrivalSubunits: 300, epsilon: 1, arrivalLinkRadius: 150 }, rules28: true, hatchRate: HATCH_RATE, antHp: 2000, hatchCost: 2, castes: { soldierCost: 6, soldierHpPermille: 5000, soldierDamagePermille: 3000 }, flyers: FLYER_RULES, flyerPointSpreading: true,
         // The near-home patch is visible to the opening block's northern ants at the sight boundary.
         // Its nearest edge is row 15, so collecting food takes workers outside the lane, not just to row 19.
         foodPatches: LIVE_REDESIGN_FOOD_PATCHES,

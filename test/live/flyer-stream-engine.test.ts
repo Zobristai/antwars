@@ -378,9 +378,9 @@ class StreamedMatch {
 }
 
 describe("displayed states on the stream through the real engine", () => {
-  // The served rules-28 flyer rules on an open map, combat held off so that only motion and state are read, and no
+  // Recorded rules-28 tile-centre flight on an open map, combat held off so that only motion and state are read, and no
   // command floor, so a scenario's orders follow each other tick by tick.
-  const config: SimConfig = { ...rulesConfig("redesign"), startAnts: 0, squadSize: 0, terrain: undefined, foodLayout: undefined,
+  const config: SimConfig = { ...rulesConfig("redesign"), flyerPointSpreading: undefined, startAnts: 0, squadSize: 0, terrain: undefined, foodLayout: undefined,
     foodPatches: [], commandFloorTicks: 0, combatGraceTicks: 99_999, earlyWin: undefined };
   const T0 = 100;
   function scene(terrain?: Terrain, rules: Partial<SimConfig> = {}): SimState {

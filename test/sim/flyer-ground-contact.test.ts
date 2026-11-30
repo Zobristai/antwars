@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rulesConfig, SUB, type SimConfig } from "../../src/sim/config.js";
 import { tileCentre } from "../../src/sim/geometry.js";
 import { buildGrid, verifyGridSyncs } from "../../src/sim/map.js";
+import { colonySight } from "../../src/sim/lineMarks.js";
+import { assignFlyerSpots } from "../../src/sim/pointSlots.js";
 import { step } from "../../src/sim/step.js";
 import type { Agent, Ant, ColonyId, Mark, SimEvent, SimState } from "../../src/sim/types.js";
 import { takeView } from "../../src/sim/view.js";
@@ -54,8 +56,12 @@ function enemyFlyer(state: SimState, enemy: Enemy, tx: number): Ant | undefined 
   }
   const gather = mark(state, 1, "GATHER", tx, ROW, "flyer");
   if (enemy === "none") return undefined;
-  return addAnt(state, 1, tx, ROW, { flyer: true, caste: "worker", hp: config.flyers!.hp, claim: gather.id,
-    air: { destX: tileCentre(tx), destY: tileCentre(ROW), hovering: true, released: false } });
+  const ant = addAnt(state, 1, tx, ROW, { flyer: true, caste: "worker", hp: config.flyers!.hp, claim: gather.id });
+  assignFlyerSpots(state, gather, [ant], () => colonySight(state, gather.colony));
+  const { x, y } = ant.flyerSpot!;
+  ant.x = x; ant.y = y;
+  ant.air = { destX: x, destY: y, hovering: true, released: false };
+  return ant;
 }
 
 interface Run { readonly state: SimState; readonly trail: { x: number; y: number }[]; readonly events: SimEvent[] }

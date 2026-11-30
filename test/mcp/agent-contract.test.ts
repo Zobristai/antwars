@@ -243,7 +243,7 @@ it("pins the current configured briefing, join briefing and tool list", async ()
     expect(substitutions.reduce((value, [before, after]) => value.replace(before, after), original)).toBe(text);
     return original;
   };
-  const historical = { ...current, queenKillsFirst: undefined, countMarks: { ...current.countMarks!, renewOnRelay: undefined } };
+  const historical = { ...current, flyerPointSpreading: undefined, queenKillsFirst: undefined, countMarks: { ...current.countMarks!, renewOnRelay: undefined } };
   // All copy pins below include the sighted enemy map legend; gameplay and tool names are unchanged.
   const historicalText = briefing(historical).replace(omissionSentence, "").replace(antCap, "");
   expect(sha(beforeVocabulary(historicalText))).toBe("3ce98a7d6d61e619d855c329be5fc19a7397adb193146bc8e2436b288148d25b");
@@ -254,11 +254,12 @@ it("pins the current configured briefing, join briefing and tool list", async ()
   // Restore only the previous lifetime sentence to compare all other text with its pinned contract.
   const renewal = "one command restarts the 180 s lifetime";
   expect(briefing(current).split(renewal)).toHaveLength(2);
-  const currentText = briefing(current).replace(renewal, "the mark keeps its original 180 s lifetime").replace(omissionSentence, "").replace(antCap, "");
+  const beforeSpreading = (text: string) => text.replace("Space like ground ants: ATTACK/DEFEND land apart, walk and fight until the mark moves; GATHER/lone PATROL hover apart.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
+  const currentText = beforeSpreading(briefing(current)).replace(renewal, "the mark keeps its original 180 s lifetime").replace(omissionSentence, "").replace(antCap, "");
   expect(currentText).not.toMatch(/steer/i);
   expect(sha(beforeVocabulary(currentText))).toBe("6232980cf5be7aabd988755fb9791a0896c186481ee496718d51071316a908ad");
   expect(joinBriefing(current).split(omissionSentence)).toHaveLength(2);
-  expect(sha(joinBriefing(current).replace(omissionSentence, "").replace(antCap, ""))).toBe("b7ad7ac696dd8510b290f554896c1b8993c59ddccaecafe73eac9f7d0a4dfcad");
+  expect(sha(beforeSpreading(joinBriefing(current)).replace(omissionSentence, "").replace(antCap, ""))).toBe("b7ad7ac696dd8510b290f554896c1b8993c59ddccaecafe73eac9f7d0a4dfcad");
   // Join advertises optional self-reported thinkingLevel. Rules 26 adds LINE and toTileX/toTileY to count_mark.
   // Briefing, join briefing and observe repinned for the one idle rule only (idle-rule line, countdown wording, 180 s lines removed); the tool pin carries the harness idle limit (86400 s).
   // Rules-27 tool list repinned for the found_queen, count_mark and observe descriptions.
