@@ -34,8 +34,8 @@ describe("the rules generations", () => {
   it("the served redesign differs from the rules-27 redesign only in unit figures, hatch rate, flyers, scoring, count-mark renewal and the rules-28 marker", () => {
     const now = rulesConfig("redesign") as unknown as Record<string, unknown>, before = rules27Redesign() as unknown as Record<string, unknown>;
     const changed = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(key => JSON.stringify(now[key]) !== JSON.stringify(before[key])).sort();
-    expect(changed).toEqual(["antHp", "castes", "countMarks", "flyers", "hatchCost", "hatchRate", "hatchTiming", "queenHp", "queenKillsFirst", "rules28"]);
-    expect(now).toMatchObject({ rules28: true, antHp: 2000, hatchCost: 2, hatchRate: { foodPerSecond: 2 }, flyers: FLYER_RULES,
+    expect(changed).toEqual(["antHp", "castes", "countMarks", "flyerPointSpreading", "flyers", "hatchCost", "hatchRate", "hatchTiming", "queenHp", "queenKillsFirst", "rules28"]);
+    expect(now).toMatchObject({ rules28: true, flyerPointSpreading: true, antHp: 2000, hatchCost: 2, hatchRate: { foodPerSecond: 2 }, flyers: FLYER_RULES,
       castes: { soldierCost: 6, soldierHpPermille: 5000, soldierDamagePermille: 3000 } });
     expect(before.countMarks).not.toHaveProperty("renewOnRelay");
     const { renewOnRelay, ...previousCountMarks } = now.countMarks as NonNullable<SimConfig["countMarks"]>;

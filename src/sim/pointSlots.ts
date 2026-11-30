@@ -1,8 +1,8 @@
 import { SUB, type SimConfig, type PointArrivalRules } from './config.js';
 import { passableMask } from './terrain.js';
-import { withinTiles, type Vec } from './geometry.js';
+import { tileCentre, withinTiles, type Vec } from './geometry.js';
 import type { LocalGoal } from './localArrival.js';
-import type { Ant, SimState } from './types.js';
+import type { Ant, Mark, SimState } from './types.js';
 
 export interface Topology { readonly component: Int32Array; readonly land: readonly boolean[] }
 const topologies = new WeakMap<SimConfig, Map<SimState['terrain'], Topology>>();
@@ -234,31 +234,53 @@ export function assignPointRests(state: SimState, goals: ReadonlyMap<number, Loc
   for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     const pending = group.ants.filter(ant => ant.pointRest === undefined);
     if (pending.length === 0) continue;
-    const maximumReach = Math.hypot(w * SUB, state.config.mapHeight * SUB);
-    // Local work scales with the group, not map size. Include the entire held
-    // area before considering overflow; its tile boundary needs one tile of padding.
-    let reach = Math.min(maximumReach, Math.max((Math.ceil(Math.sqrt(group.ants.length)) + 1) * rules.pitch,
-      group.area === undefined ? 0 : (group.area + 1) * SUB));
-    const inside = (site: Vec) => group.area === undefined || withinTiles(
-      Math.floor(site.x / SUB), Math.floor(site.y / SUB),
-      Math.floor(group.anchor.x / SUB), Math.floor(group.anchor.y / SUB), group.area);
-    let at = 0;
-    while (at < pending.length) {
-      const sites = candidates(state, group.anchor, group.colony, rules, reach);
-      // Each expansion preserves the same nearest-site prefix. Assigned ants
-      // remain reserved; terrain or occupied sites alone cause an outward search.
-      const ordered = group.area === undefined ? sites : [...sites.filter(inside), ...sites.filter(site => !inside(site))];
-      for (const site of ordered) {
-        const tile = Math.floor(site.y / SUB) * w + Math.floor(site.x / SUB);
-        if (!graph.land[tile] || graph.component[tile] !== group.component || occupied.hasNear(site)) continue;
-        const ant = pending[at++]!;
-        ant.pointRest = { key, x: site.x, y: site.y }; rest.set(ant.id, ant.pointRest); occupied.add(site);
-        if (at === pending.length) break;
-      }
-      if (at === pending.length || reach === maximumReach) break;
-      reach = Math.min(maximumReach, reach * 2);
-    }
-    if (at < pending.length) throw new PointRestCapacityError(group.ants.length, group.ants.length - pending.length + at, group.anchor);
+    allocateSites(state, group.anchor, group.colony, group.ants.length, pending.length, occupied, group.component, group.area, (i, site) => {
+      const ant = pending[i]!;
+      ant.pointRest = { key, x: site.x, y: site.y }; rest.set(ant.id, ant.pointRest);
+    });
   }
   return rest;
+}
+
+/** Fill a group's missing places, nearest usable sites first. Flight can cross between land components. */
+function allocateSites(state: SimState, anchor: Vec, colony: number, groupSize: number, requested: number,
+  occupied: SiteIndex, component: number | undefined, area: number | undefined, assign: (index: number, site: Vec) => void): void {
+  const rules = state.config.pointArrival!, graph = topology(state), w = state.config.mapWidth;
+  const maximumReach = Math.hypot(w * SUB, state.config.mapHeight * SUB);
+  // Local work scales with the group, not map size. Include the entire held
+  // area before considering overflow; its tile boundary needs one tile of padding.
+  let reach = Math.min(maximumReach, Math.max((Math.ceil(Math.sqrt(groupSize)) + 1) * rules.pitch,
+    area === undefined ? 0 : (area + 1) * SUB));
+  const inside = (site: Vec) => area === undefined || withinTiles(
+    Math.floor(site.x / SUB), Math.floor(site.y / SUB),
+    Math.floor(anchor.x / SUB), Math.floor(anchor.y / SUB), area);
+  let at = 0;
+  while (at < requested) {
+    const sites = candidates(state, anchor, colony, rules, reach);
+    // Each expansion preserves the same nearest-site prefix. Assigned ants
+    // remain reserved; terrain or occupied sites alone cause an outward search.
+    const ordered = area === undefined ? sites : [...sites.filter(inside), ...sites.filter(site => !inside(site))];
+    for (const site of ordered) {
+      const tile = Math.floor(site.y / SUB) * w + Math.floor(site.x / SUB);
+      if (!graph.land[tile] || (component !== undefined && graph.component[tile] !== component) || occupied.hasNear(site)) continue;
+      assign(at++, site); occupied.add(site);
+      if (at === requested) break;
+    }
+    if (at === requested || reach === maximumReach) break;
+    reach = Math.min(maximumReach, reach * 2);
+  }
+  if (at < requested) throw new PointRestCapacityError(groupSize, groupSize - requested + at, anchor);
+}
+
+/** Flight reservations for one point order never consume the ground planner's places. */
+export function assignFlyerSpots(state: SimState, mark: Mark, members: readonly Ant[]): void {
+  const pending = members.filter(ant => ant.flyerSpot?.tileX !== mark.tileX || ant.flyerSpot.tileY !== mark.tileY);
+  if (pending.length === 0) return;
+  const occupied = new SiteIndex(state.config.pointArrival!.minimumSpacing, state.config.mapWidth * SUB);
+  for (const { flyerSpot } of members) if (flyerSpot?.tileX === mark.tileX && flyerSpot.tileY === mark.tileY) occupied.add(flyerSpot);
+  const anchor = { x: tileCentre(mark.tileX), y: tileCentre(mark.tileY) };
+  const area = mark.verb === 'DEFEND' ? state.config.countMarks!.defendTiles : mark.verb === 'ATTACK' ? state.config.attackRadiusTiles : undefined;
+  allocateSites(state, anchor, mark.colony, members.length, pending.length, occupied, undefined, area, (i, site) => {
+    pending[i]!.flyerSpot = { tileX: mark.tileX, tileY: mark.tileY, x: site.x, y: site.y };
+  });
 }

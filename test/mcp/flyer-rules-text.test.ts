@@ -19,14 +19,14 @@ const FACTS: readonly [string, RegExp][] = [
   ["to land in current sight, never water or rock", /must be land, never water or rock, inside your colony's current sight when the mark is laid or moved/],
   ["movable to a new tile", /Move one of your flyer marks with count_mark \{markId, its own verb, count, the new tileX\/tileY/],
   ["8 tiles per second over water, rock and ants", /Flight is straight at 8 tiles per second over water, rock and ants/],
-  ["ATTACK and DEFEND fly, land and fight on the ground", /ATTACK and DEFEND: fly there, land, then walk and fight on the ground/],
-  ["GATHER hovers", /GATHER: hover over its tile/],
+  ["ATTACK and DEFEND fly, land and fight on the ground", /ATTACK and DEFEND: each flyer lands on its own spot around the mark, then walks and fights on the ground/],
+  ["GATHER hovers", /GATHER and lone PATROL: each flyer hovers at its own spot/],
   ["PATROL flies the chain without landing or pausing", /PATROL: fly the chain without landing or pausing/],
   ["LINE hovers as a spread wall", /LINE: hover spread evenly end to end as a wall/],
   ["FORAGE refused", /FORAGE with caste flyer is refused/],
   ["no take-off for 3 s after landing", /A flyer cannot take off for 3 s after landing/],
   ["how fast one soldier and a queen kill a landed flyer, in whole ticks", /One soldier kills a landed flyer within 0\.7 s, a queen in 0\.2 s\./],
-  ["ATTACK and DEFEND flyers fight on the ground until the mark moves", /walk and fight on the ground as ants on that verb until you move the mark\./],
+  ["ATTACK and DEFEND flyers fight on the ground until the mark moves", /walks and fights on the ground until you move the mark\./],
   ["hovering deals no damage except to airborne enemy flyers in reach", /bite only airborne enemy flyers in reach, so a hovering flyer deals no other damage/],
   ["flyers give colony sight", /Airborne or landed, flyers give sight like any ant\./],
   ["flyer is a count-mark caste", /Optional caste: any, worker, soldier, flyer; omitted means any/],
@@ -64,6 +64,7 @@ afterEach(async () => { await seat?.h.close(); seat = undefined; });
 describe.each(SEAT_MODES)("the flyer in the texts served to a $label rules-28 seat", ({ mode }) => {
   it("states every decided fact in the join briefing and the rules, and nothing retired anywhere", async () => {
     seat = await seatFlyers(mode);
+    expect(seat.state().config.flyerPointSpreading).toBe(true);
     const joined = seat.joined;
     const rules = await seat.agent.call("rules");
     expect(rules.isError, rules.text).toBe(false);

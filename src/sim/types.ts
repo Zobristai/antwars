@@ -74,6 +74,8 @@ export interface Ant {
   holdPoint?: { readonly tileX: number; readonly tileY: number };
   /** A flyer (rules with flyers only); its caste stays worker. Absent on every other ant. */
   flyer?: true;
+  /** Reserved point-mark flight destination; separate from ground resting places. */
+  flyerSpot?: { readonly tileX: number; readonly tileY: number; readonly x: number; readonly y: number };
   /** A flyer's flight while airborne; absent on the ground. */
   air?: FlyerAir;
   /** The first tick a landed flyer may take off again (landing tick + lockoutTicks); absent before its first landing. */

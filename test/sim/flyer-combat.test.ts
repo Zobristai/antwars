@@ -241,7 +241,7 @@ describe("accepted-command flyer queen raids", () => {
     return state;
   }
   const liveAdvance: typeof step = (state, inputs = []) => advance(state, inputs, undefined, undefined, undefined, false, true);
-  function attack(state: SimState, count: number, tick: typeof step, tileX = 16): void {
+  function attack(state: SimState, count: number, tick: typeof step, tileX = 16, expectedRaiders = count): void {
     let current = state, takeoffs = 0, landings = 0;
     for (let n = 0; n < 300; n++) {
       const out = tick(current, n === 0 ? [{ type: "count_mark", agentId: "raider", verb: "ATTACK",
@@ -252,8 +252,8 @@ describe("accepted-command flyer queen raids", () => {
       landings += out.events.filter(e => e.type === "flyer_landing").length;
       if (current.colonies[0].queens![0]!.lostTick !== null || !current.ants.some(a => a.colony === 1)) break;
     }
-    expect(takeoffs).toBe(count);
-    expect(landings).toBe(count);
+    expect(takeoffs).toBe(expectedRaiders);
+    expect(landings).toBe(expectedRaiders);
     expect(current.colonies[0].queens![0]!.lostTick !== null || !current.ants.some(a => a.colony === 1)).toBe(true);
   }
   for (const tileX of [16, 18]) {
@@ -261,7 +261,7 @@ describe("accepted-command flyer queen raids", () => {
       attack(scene(10, false, tileX), 10, mode === "step" ? step : liveAdvance, tileX);
     });
   }
-  it("thirteen flyers flown from home by accepted commands finish the raid", () => {
+  it("the queen kills two edge flyers on release; the eleven survivors fly the raid", () => {
     let state = scene(13, true), markId: number | undefined;
     for (const tileX of [101, 91, 81, 71, 61, 51, 41, 31, 21]) {
       for (let n = 0; n < 100; n++) {
@@ -272,11 +272,26 @@ describe("accepted-command flyer queen raids", () => {
         markId = state.marks[0]!.id;
       }
     }
+    // The two westernmost spots lie within reach of the queen at (16,49). REMOVE lands both there.
+    const edge = state.ants.filter(a => a.flyer && Math.floor(a.x / SUB) === 18);
+    expect(edge.map(a => Math.floor(a.y / SUB)).sort()).toEqual([48, 50]);
     const out = liveAdvance(state, [{ type: "count_mark", agentId: "raider", verb: "REMOVE", count: 0, markId }]);
     expect(out.results[0]?.ok).toBe(true);
     state = out.state;
-    for (let n = 1; n < 100; n++) state = liveAdvance(state).state;
-    attack(state, 13, liveAdvance);
+    const events = [...out.events];
+    for (let n = 1; n < 100; n++) {
+      const wait = liveAdvance(state);
+      state = wait.state;
+      events.push(...wait.events);
+    }
+    for (const { id } of edge) {
+      expect(events.some(e => e.type === "queen_bites" && e.colony === 0 && e.biters.includes(id))).toBe(true);
+      const death = events.find(e => e.type === "death" && e.antId === id)!;
+      expect(death).toBeDefined();
+      expect(events.some(e => e.tick === death.tick && e.type === "queen_bites" && e.colony === 0 && e.targetId === id)).toBe(true);
+    }
+    expect(state.ants.filter(a => a.flyer)).toHaveLength(11);
+    attack(state, 13, liveAdvance, 16, 11);
   }, 30_000);
 });
 

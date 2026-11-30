@@ -11,6 +11,7 @@ import { SUB, type SimConfig } from "./config.js";
 import { distance, idiv, tileCentre, ZERO, type Vec } from "./geometry.js";
 import { toward } from "./forage.js";
 import { flyerLineSpotOf } from "./lineMarks.js";
+import { assignFlyerSpots } from "./pointSlots.js";
 import { noteHoldPoint } from "./localArrival.js";
 import { nextPatrolWaypoint, patrolWaypoint, type PatrolChains } from "./patrol.js";
 import type { Ant, Mark, SimEvent, SimState } from "./types.js";
@@ -79,11 +80,12 @@ function airborneVerb(mark: Mark): boolean {
 
 /**
  * Where a claimed flyer heads this tick, read from its mark's current tile: ATTACK, DEFEND and GATHER
- * the mark tile's centre; PATROL its current waypoint's tile centre (a lone mark is its own waypoint);
+ * and lone PATROL use their reserved place (tile centre in old matches); linked PATROL uses its waypoint centre;
  * LINE its spot, or the destination it already has when no spot passes (null when it has none).
  */
 function destinationOf(state: SimState, ant: Ant, mark: Mark, chains: PatrolChains | undefined): Vec | null {
   if (mark.verb === "LINE") return flyerLineSpotOf(state, mark, ant) ?? (ant.air === undefined ? null : { x: ant.air.destX, y: ant.air.destY });
+  if (ant.flyerSpot !== undefined) return ant.flyerSpot;
   const own = mark.verb === "PATROL" ? chains?.get(mark.id) : undefined;
   const target = own === undefined ? mark : patrolWaypoint(ant, own, chains!);
   return { x: tileCentre(target.tileX), y: tileCentre(target.tileY) };
@@ -174,6 +176,23 @@ function flyToward(ant: Ant, x: number, y: number, step: number): void {
   ant.y = ny;
 }
 
+/** Reserve in stable ant id order before anyone moves, including members already landed for this order. */
+function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Mark>, chains: PatrolChains | undefined): void {
+  const groups = new Map<Mark, Ant[]>();
+  for (const ant of state.ants) {
+    if (ant.flyer !== true) continue;
+    const mark = ant.claim === undefined ? undefined : marks.get(ant.claim);
+    if (mark === undefined || !(mark.verb === "ATTACK" || mark.verb === "DEFEND" || mark.verb === "GATHER" ||
+        (mark.verb === "PATROL" && (chains?.get(mark.id)?.chain.length ?? 1) === 1))) {
+      delete ant.flyerSpot;
+      continue;
+    }
+    const group = groups.get(mark);
+    if (group === undefined) groups.set(mark, [ant]); else group.push(ant);
+  }
+  for (const [mark, members] of groups) assignFlyerSpots(state, mark, members);
+}
+
 /**
  * The flight pass, once a tick in the movement phase, after claims and before any ground ant moves
  * and before combat: take-offs, flight, arrivals, hovering and landings. A flyer taking off this
@@ -182,6 +201,7 @@ function flyToward(ant: Ant, x: number, y: number, step: number): void {
  * ground directions and ground movement for the tick.
  */
 export function flyFlyers(state: SimState, marks: ReadonlyMap<number, Mark>, chains: PatrolChains | undefined, tick: number, events: SimEvent[]): Ant[] {
+  if (state.config.flyerPointSpreading === true) reservePointDestinations(state, marks, chains);
   const flown: Ant[] = [];
   const step = flightStep(state.config);
   for (const ant of state.ants) {

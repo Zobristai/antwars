@@ -12,7 +12,8 @@ import { addAnt, antById, emptyMatch } from "./fixtures.js";
 // The flyer test plan's checks 3 to 6, 8 and 9 at engine level: the grid-scale-2 match map at
 // 10 ticks/s, combat held off by a long grace so only motion and state are asserted. Coordinates are
 // fine tiles of that map; positions are sub-tile units (1000 a tile), so a flight step is 800.
-const config: SimConfig = { ...rulesConfig("redesign"), flyers: FLYER_RULES, startAnts: 0, squadSize: 0,
+// These exact trajectories are the recorded rules before point-mark spreading.
+const config: SimConfig = { ...rulesConfig("redesign"), flyerPointSpreading: undefined, flyers: FLYER_RULES, startAnts: 0, squadSize: 0,
   terrain: undefined, foodLayout: undefined, foodPatches: [], commandFloorTicks: 0, combatGraceTicks: 99_999, earlyWin: undefined };
 const START = 100;
 const STEP = 800;

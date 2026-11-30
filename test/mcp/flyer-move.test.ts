@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { isPassable } from "../../src/sim/terrain.js";
 import { createVisibility } from "../../src/sim/view.js";
 import type { Mark, SimState } from "../../src/sim/types.js";
-import { SEAT_MODES, antOf, centre, nextCommand, obstacleBeside, placeFlyer, scoutAt, seatFlyers, seenLand, sightEdge, type FlyerSeat, type Tile } from "./flyer-seat.js";
+import { SEAT_MODES, antOf, nextCommand, obstacleBeside, placeFlyer, scoutAt, seatFlyers, seenLand, sightEdge, type FlyerSeat, type Tile } from "./flyer-seat.js";
 
 /** Moving, re-laying and removing a flyer mark through count_mark. */
 
@@ -64,7 +64,11 @@ describe.each(SEAT_MODES)("moving a flyer mark through MCP, $label seat", ({ mod
     expect(seat.state().marks.map(m => m.id)).toEqual(order);
     expect(membersOf(seat, markId)).toEqual(flyers);
     // On the tick the move was accepted, every airborne member already heads for the new tile and none landed.
-    for (const id of flyers) expect(antOf(seat.state(), id)!.air).toMatchObject({ destX: centre(to.tileX), destY: centre(to.tileY), hovering: false });
+    for (const id of flyers) {
+      const ant = antOf(seat.state(), id)!;
+      expect(ant.flyerSpot).toMatchObject(at(to));
+      expect(ant.air).toMatchObject({ destX: ant.flyerSpot!.x, destY: ant.flyerSpot!.y, hovering: false });
+    }
     const observed = await seat.agent.call("observe");
     const mine = (observed.data.view.myMarks as { markId: number }[]).find(m => m.markId === markId);
     expect(mine).toMatchObject({ ...at(to), caste: "flyer", claimed: 2 });
@@ -105,7 +109,9 @@ describe.each(SEAT_MODES)("moving a flyer mark through MCP, $label seat", ({ mod
     // Processed tick landing + lockout: it took off for the moved tile.
     seat.h.advance(1);
     expect(seat.events.filter(e => e.type === "flyer_takeoff" && e.antId === flyer).map(e => e.tick).at(-1)).toBe(landing + lockout);
-    expect(antOf(seat.state(), flyer)!.air).toMatchObject({ destX: centre(next.tileX), destY: centre(next.tileY) });
+    const ant = antOf(seat.state(), flyer)!;
+    expect(ant.flyerSpot).toMatchObject(at(next));
+    expect(ant.air).toMatchObject({ destX: ant.flyerSpot!.x, destY: ant.flyerSpot!.y });
   }, 120_000);
 
   it("refuses a move onto water, rock or outside current colony sight and leaves the mark where it was", async () => {
