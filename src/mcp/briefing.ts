@@ -105,7 +105,7 @@ export function flyerRulesLines(config: SimConfig): string[] {
   const s = (ticks: number) => seconds(config, ticks);
   const verbs = countMarkVerbs(config), line = verbs.includes("LINE");
   const pointOrders = config.flyerPointSpreading === true
-    ? "ATTACK and DEFEND: each flyer lands on its own spot around the mark, then walks and fights on the ground until you move the mark. GATHER and lone PATROL: each flyer hovers at its own spot. The spots are spaced like ground units."
+    ? "Space like ground ants: ATTACK/DEFEND land apart, walk and fight until the mark moves; GATHER/lone PATROL hover apart."
     : "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.";
   return [
     `A flyer has ${flyers.hp / 1000} HP, deals ${flyers.damagePerSecond / 1000} HP per second (x${config.defenderBonusPermille / 1000} on your own territory) and costs ${flyers.cost} food. Each queen on brood flyers hatches one every ${s(hatchIntervalOf(config, "flyer"))} s, from match start; a mixed brood never hatches flyers. Flyers have no lifetime and no cap of their own: they count toward the colony's ant cap. A flyer never forages or carries food.${landedFlyerText(config)}`,

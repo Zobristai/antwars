@@ -254,7 +254,7 @@ it("pins the current configured briefing, join briefing and tool list", async ()
   // Restore only the previous lifetime sentence to compare all other text with its pinned contract.
   const renewal = "one command restarts the 180 s lifetime";
   expect(briefing(current).split(renewal)).toHaveLength(2);
-  const beforeSpreading = (text: string) => text.replace("ATTACK and DEFEND: each flyer lands on its own spot around the mark, then walks and fights on the ground until you move the mark. GATHER and lone PATROL: each flyer hovers at its own spot. The spots are spaced like ground units.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
+  const beforeSpreading = (text: string) => text.replace("Space like ground ants: ATTACK/DEFEND land apart, walk and fight until the mark moves; GATHER/lone PATROL hover apart.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
   const currentText = beforeSpreading(briefing(current)).replace(renewal, "the mark keeps its original 180 s lifetime").replace(omissionSentence, "").replace(antCap, "");
   expect(currentText).not.toMatch(/steer/i);
   expect(sha(beforeVocabulary(currentText))).toBe("6232980cf5be7aabd988755fb9791a0896c186481ee496718d51071316a908ad");

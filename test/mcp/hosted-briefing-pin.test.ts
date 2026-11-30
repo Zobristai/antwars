@@ -232,7 +232,7 @@ function verifyVocabularyOnly(key: string, current: string, compact: boolean): v
 }
 
 function beforeFlyerSpreading(text: string): string {
-  return text.replace("ATTACK and DEFEND: each flyer lands on its own spot around the mark, then walks and fights on the ground until you move the mark. GATHER and lone PATROL: each flyer hovers at its own spot. The spots are spaced like ground units.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
+  return text.replace("Space like ground ants: ATTACK/DEFEND land apart, walk and fight until the mark moves; GATHER/lone PATROL hover apart.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
 }
 
 // Keep the historical pins byte-for-byte. In live redesign rules only the renewal clause changed.
