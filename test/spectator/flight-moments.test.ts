@@ -157,6 +157,18 @@ describe("take-off and landing moments in playback", () => {
   });
 });
 
+/** Read the 2D particle offset and 3D instance elevation for ant 1. */
+function flyerHeights(scene: Scene) {
+  const board2d = new Ants({ resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer, 20, 10);
+  const board3d = new Ants3D(scene, new Ground(scene, W, H), 0.5, COLONY_RGB);
+  return (f: Frame) => {
+    board2d.update(f); board3d.update(f);
+    // Ant 1 is the only flyer of colony 0; its wing pose can change during descent.
+    const herd = ["flyers-landed0", "flyers-flying0"].map(name => scene.getMeshByName(name) as Mesh).find(m => m.thinInstanceCount > 0)!;
+    return [f.y[0]! - board2d.antLayer.particleChildren[0]!.y, herd._thinInstanceDataStorage.matrixData![13]!] as const;
+  };
+}
+
 describe("the body uses flight events to rise and settle", () => {
   it.each([0, 1, 2])("landing %i ticks into a rise settles from the reached height on both boards, including after a seek", (ticks) => {
     const landTick = TAKEOFF + ticks;
@@ -168,14 +180,7 @@ describe("the body uses flight events to rise and settle", () => {
     });
     const engine = new NullEngine(), scene = new Scene(engine);
     try {
-      const board2d = new Ants({ resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer, 20, 10);
-      const board3d = new Ants3D(scene, new Ground(scene, W, H), 0.5, COLONY_RGB);
-      const heights = (f: Frame) => {
-        board2d.update(f); board3d.update(f);
-        // Ant 1 is the only flyer of colony 0; its wing pose can change during descent.
-        const herd = ["flyers-landed0", "flyers-flying0"].map(name => scene.getMeshByName(name) as Mesh).find(m => m.thinInstanceCount > 0)!;
-        return [f.y[0]! - board2d.antLayer.particleChildren[0]!.y, herd._thinInstanceDataStorage.matrixData![13]!] as const;
-      };
+      const heights = flyerHeights(scene);
       const ground = heights(recordedAt(messages, TAKEOFF - 1));
       // The uninterrupted flight supplies the actual height (bob included) at the instant of landing.
       const reached = heights(recordedAt(match(), landTick));
@@ -198,6 +203,44 @@ describe("the body uses flight events to rise and settle", () => {
       // Seek back into the descent: fresh playback fed from the start, with no intervening draws.
       const sought = heights(recordedAt(messages.filter(m => m.tick <= landTick + Math.ceil(half / TICK_MS)), landTick, half));
       for (const i of [0, 1] as const) expect(sought[i]).toBeCloseTo((ground[i] + reached[i]) / 2, 5);
+    } finally { scene.dispose(); engine.dispose(); }
+  });
+
+  it("keeps a visible enemy's descent when its take-off tile leaves sight, including after a seek", () => {
+    const land = TAKEOFF + 1, row = 10;
+    const messages = match().map(m => {
+      const at = m.tick, a = ants(at < TAKEOFF ? "grounded" : at < land ? "flying" : "lockedOut", "grounded");
+      // Colony 1's observer sees 12 tiles: first both event tiles, then only the landing, then neither.
+      a.x.set([sub(at < land ? 20 : 21), sub(at < land + 1 ? 32 : at <= land + 2 ? 33 : 34), sub(5)]);
+      a.y.fill(sub(row));
+      const events = at === TAKEOFF ? [takeoff(1, 0, [20, row])] : at === land ? [landing(1, 0, [21, row])] : [];
+      return { ...m, ants: a, events };
+    });
+    const engine = new NullEngine(), scene = new Scene(engine);
+    try {
+      const heights = flyerHeights(scene), view = new TeamView(); view.choice = 1;
+      const pb = new Playback(), f = new Frame();
+      for (const m of messages) pb.push(m, m.tick * TICK_MS);
+      const check = (frame: Frame, age: number) => {
+        const expected = heights(frame), shown = view.apply(frame);
+        expect(Array.from(shown.id.subarray(0, shown.count))).toEqual([1, 2]);
+        // Pin the original colony-view output: no take-off location appears after the observer moves.
+        expect(shown.flights).toEqual([
+          ...(age < 100 ? [{ kind: "takeoff", colony: 0, antId: 1, x: 20.5, y: row + 0.5, ageMs: age + TICK_MS }] : []),
+          { kind: "landing", colony: 0, antId: 1, x: 21.5, y: row + 0.5, ageMs: age },
+        ]);
+        expect([...shown.flightTiming]).toStrictEqual([[1, { takeoffAgeMs: age + TICK_MS, landingAgeMs: age }]]);
+        expect(heights(shown)).toEqual(expected);
+      };
+      for (const age of [0, 99, 100, 150, 200]) {
+        expect(pb.sample(land * TICK_MS + age + RENDER_DELAY_MS, f)).toBe(true);
+        check(f, age);
+      }
+      const hidden = view.apply(recordedAt(messages, land + 3));
+      expect(Array.from(hidden.id.subarray(0, hidden.count))).toEqual([2]);
+      expect(hidden.flights).toEqual([]);
+      expect([...hidden.flightTiming]).toEqual([]);
+      check(recordedAt(messages.filter(m => m.tick <= land + 2), land, 150), 150);
     } finally { scene.dispose(); engine.dispose(); }
   });
 

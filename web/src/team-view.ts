@@ -171,10 +171,13 @@ export class TeamView {
     if (rotations && (!out.drawRotation || out.drawRotation.length < out.id.length)) out.drawRotation = new Float64Array(out.id.length);
     if (xs && (!out.drawX || out.drawX.length < out.id.length)) out.drawX = new Float64Array(out.id.length);
     if (ys && (!out.drawY || out.drawY.length < out.id.length)) out.drawY = new Float64Array(out.id.length);
+    out.flightTiming.clear();
     let n = 0;
     for (let i = 0; i < frame.count; i++) {
       if (ants.colony[i] !== colony && masks.sight[Math.floor(ants.y[i]! / SUB_TILE) * mapW + Math.floor(ants.x[i]! / SUB_TILE)] !== 1) continue;
       out.id[n] = frame.id[i]!;
+      const timing = ants.flyers?.[i] && frame.flightTiming.get(frame.id[i]!);
+      if (timing) out.flightTiming.set(out.id[n]!, timing);
       out.x[n] = frame.x[i]!;
       out.y[n] = frame.y[i]!;
       out.rotation[n] = frame.rotation[i]!;

@@ -1,5 +1,5 @@
 import type { StreamFlyer } from "../../src/live/format.ts";
-import { WALK_FRAME_MS, type Frame, type Flight } from "./buffer.ts";
+import { WALK_FRAME_MS, type Frame, type FlightTiming } from "./buffer.ts";
 import { easeInOut, reducedMotion } from "./camera.ts";
 
 /** Airborne height above the ground point: 2D ant lengths and 3D tiles, respectively. */
@@ -9,39 +9,32 @@ const TRANSITION_MS = 300;
 
 /** Sample the same body pose for both boards. No state carries over a join or seek. */
 export class FlightPoses {
-  private readonly latest = new Map<number, Flight>();
-  private readonly takeoffAge = new Map<number, number>();
+  private timing: ReadonlyMap<number, FlightTiming> | null = null;
   private clock = 0;
   private reduced = false;
 
   update(frame: Frame, reduced = reducedMotion()) {
     this.reduced = reduced;
     this.clock = frame.renderMs / WALK_FRAME_MS;
-    this.latest.clear();
-    this.takeoffAge.clear();
-    if (!reduced) for (const flight of frame.flights) {
-      // Keep the take-off even after its own ease expires: its landing may still be in this frame.
-      if (flight.kind === "takeoff") this.takeoffAge.set(flight.antId, flight.ageMs);
-      if (flight.ageMs < TRANSITION_MS) this.latest.set(flight.antId, flight);
-    }
+    this.timing = reduced ? null : frame.flightTiming;
   }
 
   forFlyer(id: number, state: StreamFlyer["state"]) {
     const airborne = state === "flying" || state === "hovering";
-    const event = this.latest.get(id);
+    const { takeoffAgeMs, landingAgeMs } = this.timing?.get(id) ?? {};
     const phase = this.clock + id;
     let bobPhase = phase;
     let height = airborne ? 1 : 0;
-    if (airborne && event?.kind === "takeoff") {
-      height = easeInOut(event.ageMs / TRANSITION_MS);
-    } else if (!airborne && event?.kind === "landing") {
-      const riseMs = (this.takeoffAge.get(id) ?? Infinity) - event.ageMs;
+    if (airborne && landingAgeMs === undefined && takeoffAgeMs !== undefined) {
+      height = easeInOut(takeoffAgeMs / TRANSITION_MS);
+    } else if (!airborne && landingAgeMs !== undefined && landingAgeMs < TRANSITION_MS) {
+      const riseMs = (takeoffAgeMs ?? Infinity) - landingAgeMs;
       if (riseMs < TRANSITION_MS) {
         // Interrupted rise: settle the lift AND bob reached at landing in the unused part of the ease.
-        height = easeInOut(riseMs / TRANSITION_MS) * (1 - easeInOut(event.ageMs / (TRANSITION_MS - riseMs)));
-        bobPhase -= event.ageMs / WALK_FRAME_MS;
+        height = easeInOut(riseMs / TRANSITION_MS) * (1 - easeInOut(landingAgeMs / (TRANSITION_MS - riseMs)));
+        bobPhase -= landingAgeMs / WALK_FRAME_MS;
       } else {
-        height = 1 - easeInOut(event.ageMs / TRANSITION_MS);
+        height = 1 - easeInOut(landingAgeMs / TRANSITION_MS);
       }
     }
     // Fold close to the ground and narrow the wings through the middle of the ease.

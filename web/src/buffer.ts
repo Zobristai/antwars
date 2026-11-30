@@ -214,6 +214,12 @@ export interface Flight {
   ageMs: number;
 }
 
+/** Only ages, never the event or its location: a visible body may have taken off outside sight. */
+export interface FlightTiming {
+  readonly takeoffAgeMs?: number;
+  readonly landingAgeMs?: number;
+}
+
 export interface VisibleMark {
   mark: StreamMark;
   ageMs: number;
@@ -486,6 +492,7 @@ export class Frame {
   fights: Fight[] = [];
   /** Take-offs and landings within FLIGHT_MOMENT_MS. */
   flights: Flight[] = [];
+  readonly flightTiming = new Map<number, FlightTiming>();
   /** Delayed, event-confirmed pairs; never reconstructed from proximity alone. */
   engagements: readonly Engagement[] = [];
   /** Shared capped travel/combat facing; null for hand-built frames. Canonical rotation stays untouched. */
@@ -1384,6 +1391,7 @@ export class Playback {
       frame.ants = null;
       frame.count = 0;
       frame.corpses.length = frame.fights.length = frame.flights.length = frame.marks.length = frame.hits.length = 0;
+      frame.flightTiming.clear();
       frame.queenPulse = [];
       frame.engagements = [];
       frame.story = [];
@@ -1474,9 +1482,16 @@ export class Playback {
       if (age >= 0 && age < FIGHT_EFFECT_MS) frame.fights.push({ a: f.a, b: f.b, tick: f.tick, x: f.x / SUB_TILE, y: f.y / SUB_TILE, ageMs: age });
     }
     frame.flights.length = 0;
+    frame.flightTiming.clear();
     for (const f of this.flights) {
       const age = rt - f.tick * TICK_MS;
-      if (age >= 0 && age < FLIGHT_MOMENT_MS) frame.flights.push({ antId: f.antId, kind: f.kind, colony: f.colony, x: f.x / SUB_TILE, y: f.y / SUB_TILE, ageMs: age });
+      if (age < 0 || age >= FLIGHT_MOMENT_MS) continue;
+      // Stream order pairs a landing with the last take-off, even on the same tick.
+      const timing: FlightTiming = f.kind === "takeoff"
+        ? { takeoffAgeMs: age }
+        : { takeoffAgeMs: frame.flightTiming.get(f.antId)?.takeoffAgeMs, landingAgeMs: age };
+      frame.flightTiming.set(f.antId, timing);
+      frame.flights.push({ antId: f.antId, kind: f.kind, colony: f.colony, x: f.x / SUB_TILE, y: f.y / SUB_TILE, ageMs: age });
     }
     frame.marks.length = 0;
     for (const m of A.board.marks) {
