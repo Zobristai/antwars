@@ -56,6 +56,7 @@ function colonyCount(setup: Pick<StreamSetup, "queens">): number {
   return setup.queens.length;
 }
 
+export const WALK_FRAME_MS = 90;
 export const RENDER_DELAY_MS = 250;
 export const SPAWN_FADE_MS = 400;
 export const CORPSE_FADE_MS = 3000;
@@ -211,6 +212,12 @@ export interface Flight {
   x: number;
   y: number;
   ageMs: number;
+}
+
+/** Only ages, never the event or its location: a visible body may have taken off outside sight. */
+export interface FlightTiming {
+  readonly takeoffAgeMs?: number;
+  readonly landingAgeMs?: number;
 }
 
 export interface VisibleMark {
@@ -485,6 +492,7 @@ export class Frame {
   fights: Fight[] = [];
   /** Take-offs and landings within FLIGHT_MOMENT_MS. */
   flights: Flight[] = [];
+  readonly flightTiming = new Map<number, FlightTiming>();
   /** Delayed, event-confirmed pairs; never reconstructed from proximity alone. */
   engagements: readonly Engagement[] = [];
   /** Shared capped travel/combat facing; null for hand-built frames. Canonical rotation stays untouched. */
@@ -1383,6 +1391,7 @@ export class Playback {
       frame.ants = null;
       frame.count = 0;
       frame.corpses.length = frame.fights.length = frame.flights.length = frame.marks.length = frame.hits.length = 0;
+      frame.flightTiming.clear();
       frame.queenPulse = [];
       frame.engagements = [];
       frame.story = [];
@@ -1420,7 +1429,7 @@ export class Playback {
     frame.ants = a;
     frame.engagements = A.engagements;
     if (!frame.drawRotation || frame.drawRotation.length < n) frame.drawRotation = new Float64Array(frame.id.length);
-    const walkPhase = Math.floor(rt / 90);
+    const walkPhase = Math.floor(rt / WALK_FRAME_MS);
     for (let i = 0; i < n; i++) {
       const id = a.id[i]!;
       const j = B.index.get(id);
@@ -1473,9 +1482,16 @@ export class Playback {
       if (age >= 0 && age < FIGHT_EFFECT_MS) frame.fights.push({ a: f.a, b: f.b, tick: f.tick, x: f.x / SUB_TILE, y: f.y / SUB_TILE, ageMs: age });
     }
     frame.flights.length = 0;
+    frame.flightTiming.clear();
     for (const f of this.flights) {
       const age = rt - f.tick * TICK_MS;
-      if (age >= 0 && age < FLIGHT_MOMENT_MS) frame.flights.push({ antId: f.antId, kind: f.kind, colony: f.colony, x: f.x / SUB_TILE, y: f.y / SUB_TILE, ageMs: age });
+      if (age < 0 || age >= FLIGHT_MOMENT_MS) continue;
+      // Stream order pairs a landing with the last take-off, even on the same tick.
+      const timing: FlightTiming = f.kind === "takeoff"
+        ? { takeoffAgeMs: age }
+        : { takeoffAgeMs: frame.flightTiming.get(f.antId)?.takeoffAgeMs, landingAgeMs: age };
+      frame.flightTiming.set(f.antId, timing);
+      frame.flights.push({ antId: f.antId, kind: f.kind, colony: f.colony, x: f.x / SUB_TILE, y: f.y / SUB_TILE, ageMs: age });
     }
     frame.marks.length = 0;
     for (const m of A.board.marks) {

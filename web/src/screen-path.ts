@@ -1,7 +1,6 @@
 /**
  * A straight path in tile space drawn on screen through a board's ground projection, at a bounded cost wherever the
- * camera is: each airborne flyer's line to its destination (flight-lines.ts) and a flyer LINE mark's air segment
- * (words.ts) are both sampled here.
+ * camera is. Used for the air segment of a flyer LINE mark (words.ts).
  *
  * The projection gives no screen point (NaN) for ground at or behind the 3D camera's near plane, which a plain
  * projection would mirror onto the screen or throw far off it. Only the part of the path that projects is sampled,

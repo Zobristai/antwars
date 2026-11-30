@@ -60,15 +60,15 @@ describe("ant atlas", () => {
     }
   });
 
-  it("lays out and draws a two-colony atlas exactly as before four colonies", () => {
+  it("keeps the two-colony atlas dimensions and draws the expected art, including wing frames", () => {
     const { frame, children } = atlas();
     expect(frame.height).toBe(4 * CELL_H + 2 * 2 * CELL_H + 2 * 2 * CELL_H);
     const drawing = { frame, children: children.map((c) => ({ x: c.x, y: c.y, sx: c.scale.x, sy: c.scale.y,
       ins: JSON.stringify(instructionsOf(c).map((i) => ({ a: i.action,
         style: (({ color, alpha, width, cap, join }) => ({ color, alpha, width, cap, join }))(i.data.style),
         s: i.data.path?.shapePath.shapePrimitives.map((p) => p.shape) }))) })) };
-    // Hash of this drawing with the flyer build's code before four colonies, under the same stand-in colours.
-    expect(createHash("sha256").update(JSON.stringify(drawing)).digest("hex")).toBe("f4c9580a74caa7f003d29c738f960c4bb9a462817b2d7d08a02781cd46f9dc7a");
+    // Hash of the atlas with the airborne wing frames, under the same stand-in colours.
+    expect(createHash("sha256").update(JSON.stringify(drawing)).digest("hex")).toBe("c2a67e0b79f419f22c16bea0c70627a56f075b786230f38625b5cf392a31b654");
     expect(atlas(2).frame).toEqual(frame);
   });
 });

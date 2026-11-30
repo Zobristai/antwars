@@ -105,6 +105,7 @@ interface Lean {
 }
 const drawnContacts = new WeakMap<Frame, {
   renderMs: number; points: readonly { x: number; y: number }[]; pairs: readonly (readonly [number, number])[]; workerLength: number;
+  lifts?: ReadonlyMap<number, number>;
   queenPoints: readonly { x: number; y: number }[];
 }>();
 /** The ant renderer's contacts of ants biting a queen, on her ring (tiles), which the queen cues draw above her emblem. */
@@ -126,6 +127,13 @@ export function renderedBiteContactPairs(frame: Frame): readonly (readonly [numb
 export function renderedWorkerLength(frame: Frame): number | null {
   const drawn = drawnContacts.get(frame);
   return drawn?.renderMs === frame.renderMs ? drawn.workerLength : null;
+}
+
+/** Height of the contact between the two drawn bodies, relative to the ground (tiles). */
+export function renderedFightLift(frame: Frame, a: number, b: number): number {
+  const drawn = drawnContacts.get(frame);
+  if (drawn?.renderMs !== frame.renderMs || !drawn.lifts) return 0;
+  return ((drawn.lifts.get(a) ?? 0) + (drawn.lifts.get(b) ?? 0)) / 2;
 }
 
 /** One key for a biting pair, whichever of the two bit. */
@@ -369,10 +377,10 @@ export class Bites {
     return this.poses.get(id) ?? null;
   }
 
-  publishContacts(workerLength: number, model: BiteModel): void {
+  publishContacts(workerLength: number, model: BiteModel, lifts?: ReadonlyMap<number, number>): void {
     if (!this.frame) return;
     const pairs: [number, number][] = [];
-    drawnContacts.set(this.frame, { renderMs: this.frame.renderMs, points: this.contacts(workerLength, model, pairs), pairs, workerLength,
+    drawnContacts.set(this.frame, { renderMs: this.frame.renderMs, points: this.contacts(workerLength, model, pairs), pairs, workerLength, lifts,
       queenPoints: this.queenContacts(workerLength, model) });
   }
 

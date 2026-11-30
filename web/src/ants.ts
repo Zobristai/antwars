@@ -29,9 +29,8 @@ import { Container, Graphics, Particle, ParticleContainer, Rectangle, Texture, t
 import { CORPSE_FADE_MS, type Frame } from "./buffer.ts";
 import { FOOD, FOOD_SHADE } from "./food.ts";
 import { Bites } from "./bite.ts";
-import { AIR_LIFT_2D_LENGTHS } from "./flyer-lift.ts";
+import { AIR_LIFT_2D_LENGTHS, FlightPoses } from "./flyer-lift.ts";
 import { flyerOf } from "./flyer-state.ts";
-import type { StreamFlyer } from "../../src/live/format.ts";
 
 /** The rated names' colours (colony-palette.ts gives the match's own). */
 export const COLONY_TINT = [0xffb000, 0x00c2ff] as const;
@@ -135,17 +134,19 @@ function wing(g: Graphics, x0: number, y0: number, x1: number, y1: number, w: nu
  * (x < 44) so a biting flyer's head piece carries none: folded back along the abdomen on
  * the ground, spread and swept back flying, held straight out to each side hovering.
  */
-function drawWings(g: Graphics, ox: number, cy: number, look: FlyerLook) {
+function drawWings(g: Graphics, ox: number, cy: number, look: FlyerLook, frame: number) {
+  const reach = look === FLYER_FLYING ? [0.62, 1, 0.82][frame]! : frame === 0 ? 1 : 0.78;
+  const sweep = look === FLYER_FLYING ? [6, 0, 3][frame]! : 0;
   const wings = () => {
     for (const side of [-1, 1]) {
       if (look === FLYER_GROUND) wing(g, ox + 36, cy + side * 1.5, ox + 2.5, cy + side * 4.5, 3.2);
       else if (look === FLYER_FLYING) {
-        wing(g, ox + 37, cy + side * 2.5, ox + 17, cy + side * 20, 5.5);
-        wing(g, ox + 33, cy + side * 2.5, ox + 12, cy + side * 12, 3.8);
+        wing(g, ox + 37, cy + side * 2.5, ox + 17 + sweep, cy + side * 20 * reach, 5.5);
+        wing(g, ox + 33, cy + side * 2.5, ox + 12 + sweep, cy + side * 12 * reach, 3.8);
       } else {
         // Each wing at both ends of its beat, so the pair reads as a blur across the body.
-        wing(g, ox + 36, cy + side * 3, ox + 40, cy + side * 20, 4);
-        wing(g, ox + 34, cy + side * 3, ox + 27, cy + side * 20, 4);
+        wing(g, ox + 36, cy + side * 3, ox + 40, cy + side * 20 * reach, 4);
+        wing(g, ox + 34, cy + side * 3, ox + 27, cy + side * 20 * reach, 4);
       }
     }
   };
@@ -156,7 +157,7 @@ function drawWings(g: Graphics, ox: number, cy: number, look: FlyerLook) {
   g.fill({ color: WING, alpha: look === FLYER_HOVERING ? 0.45 : 0.6 }).stroke({ width: 1, color: 0xffffff, alpha: 0.7, join: "round" });
   if (look === FLYER_HOVERING) {
     // The beat's sweep, an arc joining each wing's two tips.
-    for (const side of [-1, 1]) g.moveTo(ox + 27, cy + side * 20).quadraticCurveTo(ox + 33.5, cy + side * 23, ox + 40, cy + side * 20);
+    for (const side of [-1, 1]) g.moveTo(ox + 27, cy + side * 20 * reach).quadraticCurveTo(ox + 33.5, cy + side * 23 * reach, ox + 40, cy + side * 20 * reach);
     g.stroke({ width: 1.4, color: 0xffffff, alpha: 0.8, cap: "round" });
   }
 }
@@ -164,7 +165,7 @@ function drawWings(g: Graphics, ox: number, cy: number, look: FlyerLook) {
 /** A flyer: a worker's body (its legs tucked in while airborne) with its wings for its look. */
 function drawFlyer(g: Graphics, ox: number, oy: number, frame: number, look: FlyerLook, accent: number, jawOpen = -1) {
   drawAnt(g, ox, oy, look === FLYER_GROUND ? frame : 1, false, accent, false, jawOpen, look !== FLYER_GROUND);
-  drawWings(g, ox, oy + CELL_H / 2, look);
+  drawWings(g, ox, oy + CELL_H / 2, look, frame);
 }
 
 /** An airborne flyer's shadow on the ground under it, about its body's size and shape. */
@@ -174,10 +175,7 @@ function drawShadow(g: Graphics, ox: number, oy: number) {
   g.ellipse(ox + 32, cy, 16, 5).fill({ color: SEAM, alpha: 0.3 });
 }
 
-/** A flyer state's look: grounded and locked out are both on the ground; flying and hovering are airborne. */
-function flyerLook(flyer: StreamFlyer): FlyerLook {
-  return flyer.state === "flying" ? FLYER_FLYING : flyer.state === "hovering" ? FLYER_HOVERING : FLYER_GROUND;
-}
+
 
 /** A colour with each channel multiplied by k (0..1). */
 function darken(rgb: number, k: number): number {
@@ -301,9 +299,11 @@ export class Ants {
   private biteFrames: Texture[][][][];
   private biteBodies: Texture[][][][];
   private biteHeads: Texture[][][][];
-  /** Per flyer look, per colony: its frames (on the ground the three walk frames, airborne one). */
+  private readonly flight = new FlightPoses();
+  private readonly drawnLifts = new Map<number, number>();
+  /** Three walk, three flight or two hover frames, by look and colony. */
   private flyerFrames: Texture[][][];
-  /** Per flyer look, per colony: closed/open jaws, as biteBodies and biteHeads. */
+  /** Animated body pieces; heads are separate closed/open jaw pieces. */
   private flyerBiteBodies: Texture[][][];
   private flyerBiteHeads: Texture[][][];
   private shadowFrame: Texture;
@@ -356,9 +356,9 @@ export class Ants {
     for (const colony of ids) {
       const row = (flyerRow + 2 * colony) * CELL_H;
       for (let f = 0; f < 3; f++) drawFlyer(fl, f * CELL_W, row, f, FLYER_GROUND, colonyTint(colony));
-      drawFlyer(fl, 3 * CELL_W, row, 1, FLYER_FLYING, colonyTint(colony));
-      drawFlyer(fl, 4 * CELL_W, row, 1, FLYER_HOVERING, colonyTint(colony));
-      drawShadow(fl, 5 * CELL_W, row);
+      for (let f = 0; f < 3; f++) drawFlyer(fl, (3 + f) * CELL_W, row, f, FLYER_FLYING, colonyTint(colony));
+      for (let f = 0; f < 2; f++) drawFlyer(fl, (6 + f) * CELL_W, row, f, FLYER_HOVERING, colonyTint(colony));
+      drawShadow(fl, 8 * CELL_W, row);
       for (const look of [FLYER_GROUND, FLYER_FLYING, FLYER_HOVERING] as const) for (let jaw = 0; jaw < 2; jaw++) {
         drawFlyer(fl, (2 * look + jaw) * CELL_W, row + CELL_H, 1, look, colonyTint(colony), jaw);
       }
@@ -405,11 +405,11 @@ export class Ants {
     this.biteBodies = crop(false); this.biteHeads = crop(true);
     const looks = [FLYER_GROUND, FLYER_FLYING, FLYER_HOVERING] as const;
     this.flyerFrames = looks.map((look) => ids.map((c) =>
-      look === FLYER_GROUND ? [0, 1, 2].map((f) => cell(f, flyerRow + 2 * c)) : [cell(2 + look, flyerRow + 2 * c)]));
+      (look === FLYER_GROUND ? [0, 1, 2] : look === FLYER_FLYING ? [3, 4, 5] : [6, 7]).map((col) => cell(col, flyerRow + 2 * c))));
     const flyerBites = looks.map((look) => ids.map((c) => [0, 1].map((jaw) => cell(2 * look + jaw, flyerRow + 2 * c + 1))));
-    this.flyerBiteBodies = flyerBites.map((colonies) => colonies.map((frames) => frames.map((t) => piece(t, false, 0))));
+    this.flyerBiteBodies = this.flyerFrames.map((colonies) => colonies.map((frames) => frames.map((t) => piece(t, false, 0))));
     this.flyerBiteHeads = flyerBites.map((colonies) => colonies.map((frames) => frames.map((t) => piece(t, true, 0))));
-    this.shadowFrame = cell(5, flyerRow);
+    this.shadowFrame = cell(8, flyerRow);
     this.corpseFrame = ids.map((c) => cell(3, c));
     this.scale = antPx / tilePx / CELL_W;
     const props = { position: true, rotation: true, color: true, uvs: true, vertex: false };
@@ -442,6 +442,8 @@ export class Ants {
   update(frame: Frame, selected = -1, hues: readonly number[] = NO_HUES, fallen: readonly boolean[] = NO_FALLEN) {
     const n = frame.count;
     this.bites.update(frame);
+    this.flight.update(frame);
+    this.drawnLifts.clear();
     this.tinted.length = 0;
     this.grow(this.ants, this.antLayer, n * 2 + frame.corpses.length, this.walkFrames[0]![0]![0]![0]!);
     // An ant's quad size comes from its frame and is static data in this container:
@@ -452,7 +454,8 @@ export class Ants {
     for (let i = 0; i < n; i++) {
       const p = this.ants[i]!;
       const flyer = flyerOf(frame, i);
-      const look = flyer === null ? -1 : flyerLook(flyer);
+      const flight = flyer && this.flight.forFlyer(frame.id[i]!, flyer.state);
+      const look = flight?.look ?? -1;
       // A flyer is a worker in size.
       const caste = look < 0 && frame.caste[i] === 1 ? 1 : 0;
       const length = this.scale * CELL_W * (caste ? SOLDIER_SCALE : 1);
@@ -467,11 +470,12 @@ export class Ants {
         ht = this.biteHeads[slots[0]]![slots[1]]![slots[2]]![jaw]!;
       } else {
         const frames = (pose ? this.flyerBiteBodies : this.flyerFrames)[look]![slots[1]]!;
-        texture = frames[pose ? jaw : look === FLYER_GROUND ? frame.walk[i]! : 0]!;
+        texture = frames[look === FLYER_GROUND ? (pose ? 1 : frame.walk[i]!) : flight!.frame]!;
         ht = this.flyerBiteHeads[look]![slots[1]]![jaw]!;
       }
       // An airborne flyer is drawn up the screen from its position, its shadow left there.
-      const lift = look === FLYER_FLYING || look === FLYER_HOVERING ? AIR_LIFT_2D_LENGTHS * length : 0;
+      const lift = flight ? length * (flight.height * AIR_LIFT_2D_LENGTHS + flight.bob) : 0;
+      if (lift > 0) this.drawnLifts.set(frame.id[i]!, lift);
       p.anchorX = 0.5;
       const head = this.ants[n + i]!;
       if (head.texture !== ht) resized = true;
@@ -491,7 +495,7 @@ export class Ants {
       p.y = position?.y ?? frame.drawY?.[i] ?? frame.y[i]!;
       p.rotation = pose?.rotation ?? frame.drawRotation?.[i] ?? frame.rotation[i]!;
       if (lift > 0) {
-        shadows.push(p.x, p.y, p.rotation, alpha);
+        shadows.push(frame.x[i]!, frame.y[i]!, p.rotation, alpha);
         p.y -= lift;
       }
       p.alpha = alpha;
@@ -527,6 +531,6 @@ export class Ants {
       head.rotation = p.rotation; head.tint = CORPSE_TINT; head.alpha = pose ? p.alpha : 0;
     }
     if (resized) { this.antLayer.update(); this.corpseLayer.update(); }
-    this.bites.publishContacts(this.scale * CELL_W, "2d");
+    this.bites.publishContacts(this.scale * CELL_W, "2d", this.drawnLifts);
   }
 }

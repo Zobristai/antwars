@@ -2,22 +2,20 @@
  * Flyers' take-offs and landings show as moments where they happen, on the delayed clock: in recorded playback, in live
  * (worker-prepared) playback at the same playback time, after a seek (a fresh playback fed from the start, as a replay
  * seek is) and when joining while flyers are already airborne; a colony's view keeps its own moments and the ones it sees.
- * The 2D board draws each as a ring (and a take-off's dot) on the ground at the point, and the 3D board the same shape
- * as ground meshes; NullEngine and Pixi's recorded drawing instructions show what each draws headlessly.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Graphics } from "pixi.js";
+import { describe, expect, it } from "vitest";
+import { Texture, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
-import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
-import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Ants } from "../../web/src/ants.ts";
+import { Ants3D } from "../../web/src/board3d/ants3d.ts";
+import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { SUB_TILE, type StreamAnts, type StreamEvent, type StreamFlyer, type StreamFull, type StreamMessage, type StreamSetup } from "../../src/live/format.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
 import { FLIGHT_MOMENT_MS, Frame, Playback, RENDER_DELAY_MS, TickPreparation, type Flight, type StreamFlightEvent } from "../../web/src/buffer.ts";
-import { FLIGHT_RING, FlightMoments, flightMoment, flightTint } from "../../web/src/effects.ts";
+import { FlightPoses } from "../../web/src/flyer-lift.ts";
 import { TeamView } from "../../web/src/team-view.ts";
-import { FlightMoments3D } from "../../web/src/board3d/effects3d.ts";
-import { Ground } from "../../web/src/board3d/ground.ts";
 
 /** Every stream plays at grid scale 2: the scene is laid out in original tiles and placed at t(tile) fine tiles. */
 const t = (tile: number) => tile * 2;
@@ -159,131 +157,103 @@ describe("take-off and landing moments in playback", () => {
   });
 });
 
-describe("the moment's shape, shared by both boards", () => {
-  const ages = Array.from({ length: 9 }, (_, i) => (i * FLIGHT_MOMENT_MS) / 8 - (i === 8 ? 1 : 0));
-
-  it("a take-off's ring spreads out from its point and a landing's closes in on it, both fading out", () => {
-    const up = ages.map((a) => flightMoment("takeoff", a, false));
-    const down = ages.map((a) => flightMoment("landing", a, false));
-    expect(up[0]).toEqual({ radius: FLIGHT_RING.near, ring: 0.9, dot: 0.9 });
-    expect(down[0]).toEqual({ radius: FLIGHT_RING.far, ring: 0.9, dot: 0 });
-    for (let i = 1; i < ages.length; i++) {
-      expect(up[i]!.radius).toBeGreaterThan(up[i - 1]!.radius);
-      expect(down[i]!.radius).toBeLessThan(down[i - 1]!.radius);
-      expect(up[i]!.ring).toBeLessThan(up[i - 1]!.ring);
-      expect(down[i]!.ring).toBeLessThan(down[i - 1]!.ring);
-      expect(up[i]!.dot).toBeLessThan(up[i - 1]!.dot);
-      expect(down[i]!.dot).toBe(0);
-    }
-    expect(up.at(-1)!.radius).toBeCloseTo(FLIGHT_RING.far, 1);
-    expect(down.at(-1)!.radius).toBeCloseTo(FLIGHT_RING.near, 1);
-    expect(up.at(-1)!.ring).toBeLessThan(0.01);
-  });
-
-  it("under reduced motion the ring stands still where its motion ends and only fades", () => {
-    for (const a of ages) {
-      expect(flightMoment("takeoff", a, true).radius).toBe(FLIGHT_RING.far);
-      expect(flightMoment("landing", a, true).radius).toBe(FLIGHT_RING.near);
-    }
-    expect(flightMoment("takeoff", 400, true).ring).toBe(flightMoment("takeoff", 400, false).ring);
-  });
-});
-
-type Shape = { type: string; x: number; y: number; radius: number };
-type Ins = { action: string; data: { style: { alpha: number; width?: number; color?: number }; path: { shapePath: { shapePrimitives: { shape: Shape }[] } } } };
-
-describe("the 2D board's moments", () => {
-  const frameOf = (flights: Flight[]) => ({ flights }) as Pick<Frame, "flights">;
-
-  it("draws each moment as an outlined ring at its point, in CSS px, with a dot for a take-off", () => {
-    const tilePx = 10, layer = new FlightMoments(tilePx);
-    layer.update(frameOf([
-      { antId: 1, kind: "takeoff", colony: 0, x: 10.5, y: 10.5, ageMs: 200 },
-      { antId: 2, kind: "landing", colony: 1, x: 60.5, y: 10.5, ageMs: 200 },
-    ]), false);
-    expect(layer.shown).toBe(2);
-    const drawn = (layer.layer.context.instructions as unknown as Ins[]).flatMap((ins) =>
-      ins.data.path.shapePath.shapePrimitives.map((p) => ({ action: ins.action, ...p.shape, width: ins.data.style.width, alpha: ins.data.style.alpha })));
-    const up = flightMoment("takeoff", 200, false), down = flightMoment("landing", 200, false);
-    const rings = drawn.filter((d) => d.action === "stroke" && d.radius > (FLIGHT_RING.dot + 1) / tilePx);
-    expect(rings.map((d) => [d.x, d.y, +(d.radius * tilePx).toFixed(6)])).toEqual([
-      [10.5, 10.5, +up.radius.toFixed(6)], [10.5, 10.5, +up.radius.toFixed(6)],
-      [60.5, 10.5, +down.radius.toFixed(6)], [60.5, 10.5, +down.radius.toFixed(6)],
-    ]);
-    // A dark outline under a lighter ring in the colony's colour, 2 CSS px wide, at the moment's alpha.
-    expect(rings.map((d) => [+(d.width! * tilePx).toFixed(6), d.alpha])).toEqual([[3.5, 0.5 * up.ring], [2, up.ring], [3.5, 0.5 * down.ring], [2, down.ring]]);
-    const dots = drawn.filter((d) => d.action === "fill");
-    expect(dots.map((d) => [d.x, d.y, +(d.radius * tilePx).toFixed(6), d.alpha])).toEqual([[10.5, 10.5, FLIGHT_RING.dot, up.dot]]);
-  });
-
-  it("draws nothing once a moment is over, and nothing for a frame without moments", () => {
-    const layer = new FlightMoments(10);
-    layer.update(frameOf([{ antId: 1, kind: "takeoff", colony: 0, x: 1, y: 1, ageMs: FLIGHT_MOMENT_MS }]), false);
-    expect(layer.shown).toBe(0);
-    expect(layer.layer.context.instructions).toHaveLength(0);
-    layer.update(frameOf([]), false);
-    expect(layer.layer.context.instructions).toHaveLength(0);
-    expect(layer.layer).toBeInstanceOf(Graphics);
-  });
-});
-
-describe("the 3D board's moments", () => {
-  let engine: NullEngine, scene: Scene, ground: Ground;
-  beforeEach(() => {
-    engine = new NullEngine();
-    scene = new Scene(engine);
-    ground = new Ground(scene, W, H);
-  });
-  afterEach(() => {
-    scene.dispose();
-    engine.dispose();
-  });
-  const mesh = (name: string) => {
-    const found = scene.getMeshByName(name);
-    expect(found).toBeInstanceOf(Mesh);
-    return found as Mesh;
+/** Read the 2D particle offset and 3D instance elevation for ant 1. */
+function flyerHeights(scene: Scene) {
+  const board2d = new Ants({ resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer, 20, 10);
+  const board3d = new Ants3D(scene, new Ground(scene, W, H), 0.5, COLONY_RGB);
+  return (f: Frame) => {
+    board2d.update(f); board3d.update(f);
+    // Ant 1 is the only flyer of colony 0; its wing pose can change during descent.
+    const herd = ["flyers-landed0", "flyers-flying0"].map(name => scene.getMeshByName(name) as Mesh).find(m => m.thinInstanceCount > 0)!;
+    return [f.y[0]! - board2d.antLayer.particleChildren[0]!.y, herd._thinInstanceDataStorage.matrixData![13]!] as const;
   };
+}
 
-  it("places each moment's ring (and a take-off's dot) on the ground at its point, sized as the 2D board's in CSS px", () => {
-    const moments3d = new FlightMoments3D(scene, ground), tilePx = 12;
-    const flights: Flight[] = [
-      { antId: 1, kind: "takeoff", colony: 0, x: 10.5, y: 10.5, ageMs: 300 },
-      { antId: 2, kind: "landing", colony: 1, x: 60.5, y: 4.5, ageMs: 100 },
-    ];
-    moments3d.update({ flights }, tilePx, false);
-    expect(moments3d.shown).toBe(2);
-    const rings = mesh("flight-rings"), dots = mesh("flight-dots");
-    expect(rings.thinInstanceCount).toBe(2);
-    expect(rings.isEnabled()).toBe(true);
-    expect(dots.thinInstanceCount).toBe(1);
-    const matrices = rings.thinInstanceGetWorldMatrices();
-    flights.forEach((f, i) => {
-      const m = matrices[i]!.m, s = flightMoment(f.kind, f.ageMs, false);
-      expect(m[0]).toBeCloseTo(s.radius / tilePx, 6);
-      expect(m[12]).toBeCloseTo(f.x, 6);
-      expect(m[13]).toBeCloseTo(ground.heightAt(f.x, f.y) + 0.06, 5);
-      expect(m[14]).toBeCloseTo(H - f.y, 6);
+describe("the body uses flight events to rise and settle", () => {
+  it.each([0, 1, 2])("landing %i ticks into a rise settles from the reached height on both boards, including after a seek", (ticks) => {
+    const landTick = TAKEOFF + ticks;
+    const messages = match().map(m => m.tick < landTick ? m : {
+      ...m, ants: ants("lockedOut", "flying"), events: [
+        ...m.events.filter(e => e.kind === "takeoff"),
+        ...(m.tick === landTick ? [landing(1, 0, ANT[1])] : []),
+      ],
     });
-    // Each ring in its colony's moment colour, at its alpha.
-    const colours = (rings as unknown as { _userThinInstanceBuffersStorage: { data: Record<string, Float32Array> } })._userThinInstanceBuffersStorage.data[VertexBuffer.ColorInstanceKind]!;
-    flights.forEach((f, i) => {
-      const tint = flightTint(f.colony);
-      const expected = [((tint >> 16) & 255) / 255, ((tint >> 8) & 255) / 255, (tint & 255) / 255, flightMoment(f.kind, f.ageMs, false).ring];
-      expected.forEach((v, k) => expect(colours[i * 4 + k]).toBeCloseTo(v, 5));
-    });
-    expect(dots.thinInstanceGetWorldMatrices()[0]!.m[0]).toBeCloseTo(FLIGHT_RING.dot / tilePx, 6);
+    const engine = new NullEngine(), scene = new Scene(engine);
+    try {
+      const heights = flyerHeights(scene);
+      const ground = heights(recordedAt(messages, TAKEOFF - 1));
+      // The uninterrupted flight supplies the actual height (bob included) at the instant of landing.
+      const reached = heights(recordedAt(match(), landTick));
+      const pb = new Playback();
+      for (const m of messages) pb.push(m, m.tick * TICK_MS);
+      const remaining = 300 - ticks * TICK_MS;
+      const half = remaining / 2, f = new Frame();
+      let previous = reached;
+      for (const age of [0, 1, half, remaining, remaining + 100]) {
+        expect(pb.sample(landTick * TICK_MS + age + RENDER_DELAY_MS, f)).toBe(true);
+        const drawn = heights(f);
+        for (const i of [0, 1] as const) {
+          expect(drawn[i]).toBeLessThanOrEqual(previous[i] + 1e-6);
+          if (age === 0) expect(drawn[i]).toBeCloseTo(reached[i], 5);
+          if (age === half) expect(drawn[i]).toBeCloseTo((ground[i] + reached[i]) / 2, 5);
+          if (age >= remaining) expect(drawn[i]).toBeCloseTo(ground[i], 5);
+        }
+        previous = drawn;
+      }
+      // Seek back into the descent: fresh playback fed from the start, with no intervening draws.
+      const sought = heights(recordedAt(messages.filter(m => m.tick <= landTick + Math.ceil(half / TICK_MS)), landTick, half));
+      for (const i of [0, 1] as const) expect(sought[i]).toBeCloseTo((ground[i] + reached[i]) / 2, 5);
+    } finally { scene.dispose(); engine.dispose(); }
   });
 
-  it("disables its meshes when no moment is showing, and follows the battles switch", () => {
-    const moments3d = new FlightMoments3D(scene, ground);
-    moments3d.update({ flights: [{ antId: 1, kind: "takeoff", colony: 0, x: 3, y: 3, ageMs: 10 }] }, 10, false);
-    expect(mesh("flight-rings").isEnabled()).toBe(true);
-    moments3d.update({ flights: [] }, 10, false);
-    expect(mesh("flight-rings").thinInstanceCount).toBe(0);
-    expect(mesh("flight-rings").isEnabled()).toBe(false);
-    expect(mesh("flight-dots").isEnabled()).toBe(false);
-    moments3d.setVisible(false);
-    expect(mesh("flight-rings").isVisible).toBe(false);
-    expect(mesh("flight-dots").isVisible).toBe(false);
+  it("keeps a visible enemy's descent when its take-off tile leaves sight, including after a seek", () => {
+    const land = TAKEOFF + 1, row = 10;
+    const messages = match().map(m => {
+      const at = m.tick, a = ants(at < TAKEOFF ? "grounded" : at < land ? "flying" : "lockedOut", "grounded");
+      // Colony 1's observer sees 12 tiles: first both event tiles, then only the landing, then neither.
+      a.x.set([sub(at < land ? 20 : 21), sub(at < land + 1 ? 32 : at <= land + 2 ? 33 : 34), sub(5)]);
+      a.y.fill(sub(row));
+      const events = at === TAKEOFF ? [takeoff(1, 0, [20, row])] : at === land ? [landing(1, 0, [21, row])] : [];
+      return { ...m, ants: a, events };
+    });
+    const engine = new NullEngine(), scene = new Scene(engine);
+    try {
+      const heights = flyerHeights(scene), view = new TeamView(); view.choice = 1;
+      const pb = new Playback(), f = new Frame();
+      for (const m of messages) pb.push(m, m.tick * TICK_MS);
+      const check = (frame: Frame, age: number) => {
+        const expected = heights(frame), shown = view.apply(frame);
+        expect(Array.from(shown.id.subarray(0, shown.count))).toEqual([1, 2]);
+        // Pin the original colony-view output: no take-off location appears after the observer moves.
+        expect(shown.flights).toEqual([
+          ...(age < 100 ? [{ kind: "takeoff", colony: 0, antId: 1, x: 20.5, y: row + 0.5, ageMs: age + TICK_MS }] : []),
+          { kind: "landing", colony: 0, antId: 1, x: 21.5, y: row + 0.5, ageMs: age },
+        ]);
+        expect([...shown.flightTiming]).toStrictEqual([[1, { takeoffAgeMs: age + TICK_MS, landingAgeMs: age }]]);
+        expect(heights(shown)).toEqual(expected);
+      };
+      for (const age of [0, 99, 100, 150, 200]) {
+        expect(pb.sample(land * TICK_MS + age + RENDER_DELAY_MS, f)).toBe(true);
+        check(f, age);
+      }
+      const hidden = view.apply(recordedAt(messages, land + 3));
+      expect(Array.from(hidden.id.subarray(0, hidden.count))).toEqual([2]);
+      expect(hidden.flights).toEqual([]);
+      expect([...hidden.flightTiming]).toEqual([]);
+      check(recordedAt(messages.filter(m => m.tick <= land + 2), land, 150), 150);
+    } finally { scene.dispose(); engine.dispose(); }
+  });
+
+  it.each([false, true])("at 0, 150 and 300 ms (reduced: %s)", (reduced) => {
+    const poses = new FlightPoses(), messages = match();
+    for (const [age, fraction] of [[0, 0], [150, 0.5], [300, 1]]) {
+      for (const [tick, state] of [[TAKEOFF, "flying"], [LANDING_1, "lockedOut"]] as const) {
+        poses.update(recordedAt(messages, tick + Math.floor(age! / 100), age! % 100), reduced);
+        const pose = poses.forFlyer(1, state);
+        const rise = reduced ? 1 : fraction!;
+        expect(pose.height).toBeCloseTo(state === "flying" ? rise : 1 - rise);
+        if (reduced) expect(pose.bob).toBe(0);
+      }
+    }
   });
 });

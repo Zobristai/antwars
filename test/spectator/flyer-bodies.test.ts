@@ -121,14 +121,14 @@ function wingsIn(x0: number, y0: number): { tipX: number; reach: number; minX: n
 /**
  * The look a texture's cell draws: no wings for a worker or soldier; wings folded along the body (within 8 units of
  * its centre line, back to the abdomen's end) on the ground; spread wide and swept back (tips behind the thorax,
- * x < 25) flying; spread wide and held straight out (every tip beside the thorax) hovering.
+ * at least one wing tip behind x=25) flying; spread wide and held straight out (every tip beside the thorax) hovering.
  */
 function drawnLook(t: Texture): "wingless" | "ground" | "flying" | "hovering" | "unclear" {
   const wings = wingsIn(...cellOf(t));
   if (wings.length === 0) return "wingless";
   if (wings.every((w) => w.reach <= 8 && w.minX <= 10)) return "ground";
-  if (wings.every((w) => w.reach >= 10)) {
-    if (wings.every((w) => w.tipX < 25)) return "flying";
+  if (wings.every((w) => w.reach >= 9 - 0.1)) {
+    if (wings.some((w) => w.tipX < 25)) return "flying";
     if (wings.every((w) => w.tipX >= 25)) return "hovering";
   }
   return "unclear";
@@ -153,7 +153,8 @@ function check(ants: Ants, frame: Frame) {
     const lifted = look === "flying" || look === "hovering";
     expect(drawnLook(p.texture), `ant ${frame.id[i]} at tick ${frame.tick}`).toBe(look === "worker" || look === "soldier" ? "wingless" : look);
     expect(p.x).toBeCloseTo(gx, 5);
-    expect(p.y).toBeCloseTo(lifted ? gy - LIFT : gy, 5);
+    if (lifted) expect(Math.abs((gy - p.y) - LIFT)).toBeLessThan(ANT_PX / TILE_PX * 2 / 28 + 1e-6);
+    else expect(p.y).toBeCloseTo(gy, 5);
     if (lifted) airborne.push(i);
     if (!textures.has(look)) textures.set(look, new Set());
     textures.get(look)!.add(p.texture);
@@ -161,7 +162,7 @@ function check(ants: Ants, frame: Frame) {
   // One shadow for each airborne flyer, on the ground at its position and facing its way.
   expect(shadows.length).toBe(airborne.length);
   airborne.forEach((i, k) => {
-    const gx = frame.drawX?.[i] ?? frame.x[i]!, gy = frame.drawY?.[i] ?? frame.y[i]!;
+    const gx = frame.x[i]!, gy = frame.y[i]!;
     expect([shadows[k]!.x, shadows[k]!.y, shadows[k]!.rotation]).toEqual([
       expect.closeTo(gx, 5), expect.closeTo(gy, 5), expect.closeTo(bodies[i]!.rotation, 5)]);
     expect(shadows[k]!.alpha).toBe(bodies[i]!.alpha);
@@ -228,6 +229,23 @@ describe("flyers on the 2D board", () => {
     }
   });
 
+  it("cycles three flying and two hovering wing shapes on consecutive walk beats", () => {
+    const pb = new Playback(), ants = new Ants(renderer, ANT_PX, TILE_PX);
+    for (const m of messages(0, 18)) pb.push(m, m.tick * TICK_MS);
+    for (const [id, frames] of [[6, 3], [7, 2]] as const) {
+      const shapes = new Set<string>(), lifts = new Set<number>();
+      for (const ms of [900, 990, 1080]) {
+        const f = sample(pb, ms + RENDER_DELAY_MS), i = f.id.indexOf(id);
+        ants.update(f);
+        const p = ants.antLayer.particleChildren[i]!;
+        shapes.add(JSON.stringify(wingsIn(...cellOf(p.texture))));
+        lifts.add(f.y[i]! - p.y);
+      }
+      expect(shapes.size).toBe(frames);
+      expect(lifts.size).toBeGreaterThan(1);
+    }
+  });
+
   it("draws workers and soldiers exactly as a message without flyers draws them", () => {
     const pb = new Playback(), plain = new Playback();
     for (const m of messages(0, 30)) {
@@ -285,12 +303,8 @@ describe("flyers on the 2D board", () => {
       expect(drawnLook(body.texture)).toBe("flying");
       if (head.alpha === 0) continue;
       posed++;
-      // The head piece is cut from a flyer's flying bite cell, beside its body piece.
-      const [bx, by] = cellOf(body.texture), [hx, hy] = cellOf(head.texture);
-      expect([hx, hy]).toEqual([bx, by]);
-      const shadow = (ants.shadowLayer.particleChildren as Particle[]).find((s) => Math.abs(s.x - body.x) < 1e-6);
+      const shadow = (ants.shadowLayer.particleChildren as Particle[]).find((s) => Math.abs(s.x - f.x[i]!) < 1e-6 && Math.abs(s.y - f.y[i]!) < 1e-6);
       expect(shadow).toBeDefined();
-      expect(body.y).toBeCloseTo(shadow!.y - LIFT, 5);
       expect(head.y).toBeLessThan(shadow!.y - LIFT / 2);
     }
     expect(posed).toBeGreaterThan(0);
