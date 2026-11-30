@@ -80,7 +80,7 @@ function airborneVerb(mark: Mark): boolean {
 
 /**
  * Where a claimed flyer heads this tick, read from its mark's current tile: ATTACK, DEFEND and GATHER
- * and lone PATROL use their reserved place (tile centre in old matches); linked PATROL uses its waypoint centre;
+ * and lone PATROL use their reserved place, or the mark centre without one; linked PATROL uses its waypoint centre;
  * LINE its spot, or the destination it already has when no spot passes (null when it has none).
  */
 function destinationOf(state: SimState, ant: Ant, mark: Mark, chains: PatrolChains | undefined): Vec | null {
@@ -177,7 +177,7 @@ function flyToward(ant: Ant, x: number, y: number, step: number): void {
 }
 
 /** Reserve in stable ant id order before anyone moves, including members already landed for this order. */
-function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Mark>, chains: PatrolChains | undefined): void {
+function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Mark>, chains: PatrolChains | undefined, tick: number): void {
   const groups = new Map<string, { mark: Mark; members: Ant[] }>();
   for (const ant of state.ants) {
     if (ant.flyer !== true) continue;
@@ -187,6 +187,10 @@ function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Ma
       delete ant.flyerSpot;
       continue;
     }
+    const spot = ant.flyerSpot;
+    if (spot !== undefined && (spot.tileX !== mark.tileX || spot.tileY !== mark.tileY)) delete ant.flyerSpot;
+    // Keep a landed holder's spot, but do not claim a new one for a flyer staying on the ground.
+    if (ant.flyerSpot === undefined && ant.air === undefined && !takesOff(ant, mark, tick)) continue;
     const key = pointClusterKey(ant.colony, mark.tileX, mark.tileY);
     const group = groups.get(key);
     if (group === undefined) groups.set(key, { mark, members: [ant] });
@@ -213,7 +217,7 @@ function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Ma
  * ground directions and ground movement for the tick.
  */
 export function flyFlyers(state: SimState, marks: ReadonlyMap<number, Mark>, chains: PatrolChains | undefined, tick: number, events: SimEvent[]): Ant[] {
-  if (state.config.flyerPointSpreading === true) reservePointDestinations(state, marks, chains);
+  if (state.config.flyerPointSpreading === true) reservePointDestinations(state, marks, chains, tick);
   const flown: Ant[] = [];
   const step = flightStep(state.config);
   for (const ant of state.ants) {

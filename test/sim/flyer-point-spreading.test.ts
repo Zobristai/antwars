@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { rulesConfig, SUB } from "../../src/sim/config.js";
 import { flyFlyers } from "../../src/sim/flyers.js";
 import { tileCentre } from "../../src/sim/geometry.js";
-import { releaseClaim } from "../../src/sim/marks.js";
+import { claimCountMarks, releaseClaim } from "../../src/sim/marks.js";
 import { patrolChains } from "../../src/sim/patrol.js";
 import { assignPointRests } from "../../src/sim/pointSlots.js";
 import { createVisibility } from "../../src/sim/view.js";
@@ -119,14 +119,76 @@ describe("flyers ordered to a point", () => {
     expect(new Set(flyers.map(a => `${a.air!.destX},${a.air!.destY}`)).size).toBe(34);
   });
 
-  it("uses the mark tile only for flyers left after all visible places are taken", () => {
-    const { state, flyers, mark } = scene("GATHER", 3, 20, 20);
+  it.each(["GATHER", "PATROL"] as const)("overflow on %s retries as scouting and release open spots", verb => {
+    const { state, flyers, mark } = scene(verb, 3, 20, 20);
+    const visible = scene(verb, 3, 20, 20);
+    fly(visible.state);
+    const [first, second] = visible.flyers.map(a => a.flyerSpot!);
     Object.assign(state, { config: { ...state.config, sightTiles: 0 } });
     fly(state);
+    const spots = () => flyers.map(a => a.flyerSpot);
+    expect(spots()).toEqual([first, undefined, undefined]);
     const centre = [tileCentre(mark.tileX), tileCentre(mark.tileY)];
-    const destinations = flyers.map(a => [a.air!.destX, a.air!.destY]);
-    expect(destinations[0]).not.toEqual(centre); // The first flyer took the single seeded visible site.
-    expect(destinations.slice(1)).toEqual([centre, centre]);
+    expect(flyers.slice(1).map(xy)).toEqual([centre, centre]);
+    expect(flyers.slice(1).every(a => a.air?.hovering)).toBe(true);
+
+    // Reveal one more layout tile. The original holder doesn't move and only one hoverer leaves the centre.
+    addAnt(state, 0, Math.floor(second!.x / SUB), Math.floor(second!.y / SUB));
+    fly(state);
+    expect(spots()).toEqual([first, second, undefined]);
+    expect(xy(flyers[0]!)).toEqual(xy(first!));
+    expect(xy(flyers[2]!)).toEqual(centre);
+    // No more scouting: a released place is assigned on the next tick, without moving the second holder.
+    releaseClaim(state, flyers[0]!);
+    fly(state);
+    expect(spots()).toEqual([undefined, second, first]);
+    expect(flyers[2]!.air).toMatchObject({ destX: first!.x, destY: first!.y });
+  });
+
+  it.each(["ATTACK", "DEFEND"] as const)("a %s flyer that landed at the centre no longer competes for spots", verb => {
+    const { state, flyers, mark } = scene(verb, 2, 20, 20);
+    Object.assign(state, { config: { ...state.config, sightTiles: 0 } });
+    fly(state);
+    const [holder, landed] = flyers;
+    expect(landed!.flyerLanded).toMatchObject({ markId: mark.id });
+    expect(landed!.flyerSpot).toBeUndefined();
+    const freed = holder!.flyerSpot;
+    releaseClaim(state, holder!);
+    for (let i = 0; i <= state.config.flyers!.lockoutTicks; i++) fly(state);
+    expect(landed!.air).toBeUndefined();
+    expect(landed!.claim).toBe(mark.id);
+    expect(landed!.flyerSpot).toBeUndefined();
+    const recruit = addAnt(state, 0, 20, 20, { flyer: true, claim: mark.id });
+    fly(state);
+    expect(recruit.flyerSpot).toEqual(freed);
+  });
+
+  it("later recruits use current sight for spots but may still fly to an unseen mark centre", () => {
+    const { state, mark } = scene("ATTACK", 0);
+    Object.assign(state, { config: { ...state.config, sightTiles: 0 } });
+    const scout = addAnt(state, 0, mark.tileX, mark.tileY);
+    fly(state);
+    // The mark stands after the scout leaves. Only the recruits' launch tile is still visible.
+    scout.x = tileCentre(20); scout.y = tileCentre(20);
+    const recruits = Array.from({ length: 3 }, () => addAnt(state, 0, 20, 20, { flyer: true }));
+    mark.count = recruits.length;
+    claimCountMarks(state, state.tick);
+    const seen = createVisibility(state).range(0, state.config.sightTiles);
+    expect(seen[mark.tileY * state.config.mapWidth + mark.tileX]).toBe(0);
+    fly(state);
+    const overflow = recruits.filter(a => a.flyerSpot === undefined);
+    expect(overflow.length).toBeGreaterThan(0);
+    for (const a of recruits) {
+      expect(a.claim).toBe(mark.id);
+      const spot = a.flyerSpot;
+      if (spot === undefined) expect(a.air).toMatchObject({ destX: tileCentre(mark.tileX), destY: tileCentre(mark.tileY) });
+      else expect(seen[Math.floor(spot.y / SUB) * state.config.mapWidth + Math.floor(spot.x / SUB)]).toBe(1);
+    }
+    // A scout returns before the overflow lands. An airborne lander diverts to the newly visible place.
+    scout.x = tileCentre(mark.tileX); scout.y = tileCentre(mark.tileY);
+    fly(state);
+    const diverted = overflow.find(a => a.flyerSpot?.x !== undefined && Math.floor(a.flyerSpot.x / SUB) === mark.tileX);
+    expect(diverted?.air).toMatchObject({ destX: diverted?.flyerSpot?.x, destY: diverted?.flyerSpot?.y });
   });
 
   it("keeps spread spots when another PATROL mark shares the tile and sweeps when it moves away", () => {

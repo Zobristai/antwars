@@ -278,16 +278,15 @@ function allocateSites(state: SimState, anchor: Vec, colony: number, groupSize: 
 
 /** Flight reservations for one colony at a point never consume the ground planner's places. */
 export function assignFlyerSpots(state: SimState, mark: Mark, members: readonly Ant[], sight: () => Uint8Array): void {
-  const pending = members.filter(ant => ant.flyerSpot?.tileX !== mark.tileX || ant.flyerSpot.tileY !== mark.tileY);
+  const pending = members.filter(ant => ant.flyerSpot === undefined);
   if (pending.length === 0) return;
   const occupied = new SiteIndex(state.config.pointArrival!.minimumSpacing, state.config.mapWidth * SUB);
-  for (const { flyerSpot } of members) if (flyerSpot?.tileX === mark.tileX && flyerSpot.tileY === mark.tileY) occupied.add(flyerSpot);
+  for (const { flyerSpot } of members) if (flyerSpot !== undefined) occupied.add(flyerSpot);
   const anchor = { x: tileCentre(mark.tileX), y: tileCentre(mark.tileY) };
   const area = mark.verb === 'DEFEND' ? state.config.countMarks!.defendTiles : mark.verb === 'ATTACK' ? state.config.attackRadiusTiles : undefined;
   const assign = (i: number, site: Vec) => {
     pending[i]!.flyerSpot = { tileX: mark.tileX, tileY: mark.tileY, x: site.x, y: site.y };
   };
-  const assigned = allocateSites(state, anchor, mark.colony, members.length, pending.length, occupied, undefined, area, assign, sight());
-  // No remaining spaced site passes both land and sight. Keep every claimed flyer on the order.
-  for (let i = assigned; i < pending.length; i++) assign(i, anchor);
+  // Leave overflow unreserved: it flies to the mark centre and can retry before the next flight step.
+  allocateSites(state, anchor, mark.colony, members.length, pending.length, occupied, undefined, area, assign, sight());
 }
