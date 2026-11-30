@@ -237,17 +237,18 @@ export function assignPointRests(state: SimState, goals: ReadonlyMap<number, Loc
   for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     const pending = group.ants.filter(ant => ant.pointRest === undefined);
     if (pending.length === 0) continue;
-    allocateSites(state, group.anchor, group.colony, group.ants.length, pending.length, occupied, group.component, group.area, (i, site) => {
+    const assigned = allocateSites(state, group.anchor, group.colony, group.ants.length, pending.length, occupied, group.component, group.area, (i, site) => {
       const ant = pending[i]!;
       ant.pointRest = { key, x: site.x, y: site.y }; rest.set(ant.id, ant.pointRest);
     });
+    if (assigned < pending.length) throw new PointRestCapacityError(group.ants.length, group.ants.length - pending.length + assigned, group.anchor);
   }
   return rest;
 }
 
 /** Fill a group's missing places, nearest usable sites first. Flight can cross between land components. */
 function allocateSites(state: SimState, anchor: Vec, colony: number, groupSize: number, requested: number,
-  occupied: SiteIndex, component: number | undefined, area: number | undefined, assign: (index: number, site: Vec) => void): void {
+  occupied: SiteIndex, component: number | undefined, area: number | undefined, assign: (index: number, site: Vec) => void, seen?: Uint8Array): number {
   const rules = state.config.pointArrival!, graph = topology(state), w = state.config.mapWidth;
   const maximumReach = Math.hypot(w * SUB, state.config.mapHeight * SUB);
   // Local work scales with the group, not map size. Include the entire held
@@ -265,25 +266,28 @@ function allocateSites(state: SimState, anchor: Vec, colony: number, groupSize: 
     const ordered = area === undefined ? sites : [...sites.filter(inside), ...sites.filter(site => !inside(site))];
     for (const site of ordered) {
       const tile = Math.floor(site.y / SUB) * w + Math.floor(site.x / SUB);
-      if (!graph.land[tile] || (component !== undefined && graph.component[tile] !== component) || occupied.hasNear(site)) continue;
+      if (!graph.land[tile] || (seen !== undefined && !seen[tile]) || (component !== undefined && graph.component[tile] !== component) || occupied.hasNear(site)) continue;
       assign(at++, site); occupied.add(site);
       if (at === requested) break;
     }
     if (at === requested || reach === maximumReach) break;
     reach = Math.min(maximumReach, reach * 2);
   }
-  if (at < requested) throw new PointRestCapacityError(groupSize, groupSize - requested + at, anchor);
+  return at;
 }
 
 /** Flight reservations for one colony at a point never consume the ground planner's places. */
-export function assignFlyerSpots(state: SimState, mark: Mark, members: readonly Ant[]): void {
+export function assignFlyerSpots(state: SimState, mark: Mark, members: readonly Ant[], sight: () => Uint8Array): void {
   const pending = members.filter(ant => ant.flyerSpot?.tileX !== mark.tileX || ant.flyerSpot.tileY !== mark.tileY);
   if (pending.length === 0) return;
   const occupied = new SiteIndex(state.config.pointArrival!.minimumSpacing, state.config.mapWidth * SUB);
   for (const { flyerSpot } of members) if (flyerSpot?.tileX === mark.tileX && flyerSpot.tileY === mark.tileY) occupied.add(flyerSpot);
   const anchor = { x: tileCentre(mark.tileX), y: tileCentre(mark.tileY) };
   const area = mark.verb === 'DEFEND' ? state.config.countMarks!.defendTiles : mark.verb === 'ATTACK' ? state.config.attackRadiusTiles : undefined;
-  allocateSites(state, anchor, mark.colony, members.length, pending.length, occupied, undefined, area, (i, site) => {
+  const assign = (i: number, site: Vec) => {
     pending[i]!.flyerSpot = { tileX: mark.tileX, tileY: mark.tileY, x: site.x, y: site.y };
-  });
+  };
+  const assigned = allocateSites(state, anchor, mark.colony, members.length, pending.length, occupied, undefined, area, assign, sight());
+  // No remaining spaced site passes both land and sight. Keep every claimed flyer on the order.
+  for (let i = assigned; i < pending.length; i++) assign(i, anchor);
 }

@@ -10,7 +10,7 @@
 import { SUB, type SimConfig } from "./config.js";
 import { distance, idiv, tileCentre, ZERO, type Vec } from "./geometry.js";
 import { toward } from "./forage.js";
-import { flyerLineSpotOf } from "./lineMarks.js";
+import { colonySight, flyerLineSpotOf } from "./lineMarks.js";
 import { assignFlyerSpots, pointClusterKey } from "./pointSlots.js";
 import { noteHoldPoint } from "./localArrival.js";
 import { nextPatrolWaypoint, patrolWaypoint, type PatrolChains } from "./patrol.js";
@@ -183,7 +183,7 @@ function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Ma
     if (ant.flyer !== true) continue;
     const mark = ant.claim === undefined ? undefined : marks.get(ant.claim);
     if (mark === undefined || !(mark.verb === "ATTACK" || mark.verb === "DEFEND" || mark.verb === "GATHER" ||
-        (mark.verb === "PATROL" && (chains?.get(mark.id)?.chain.length ?? 1) === 1))) {
+        (mark.verb === "PATROL" && !sweeping(mark, chains)))) {
       delete ant.flyerSpot;
       continue;
     }
@@ -196,7 +196,13 @@ function reservePointDestinations(state: SimState, marks: ReadonlyMap<number, Ma
       if (mark.verb === "ATTACK" || mark.verb === "DEFEND") group.mark = mark;
     }
   }
-  for (const { mark, members } of groups.values()) assignFlyerSpots(state, mark, members);
+  // All new destinations use sight before anyone flies. Established groups need no new mask.
+  const sight = new Map<number, Uint8Array>();
+  for (const { mark, members } of groups.values()) assignFlyerSpots(state, mark, members, () => {
+    let mask = sight.get(mark.colony);
+    if (mask === undefined) { mask = colonySight(state, mark.colony); sight.set(mark.colony, mask); }
+    return mask;
+  });
 }
 
 /**

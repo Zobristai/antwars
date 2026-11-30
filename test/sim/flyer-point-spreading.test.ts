@@ -5,6 +5,7 @@ import { tileCentre } from "../../src/sim/geometry.js";
 import { releaseClaim } from "../../src/sim/marks.js";
 import { patrolChains } from "../../src/sim/patrol.js";
 import { assignPointRests } from "../../src/sim/pointSlots.js";
+import { createVisibility } from "../../src/sim/view.js";
 import { isPassable } from "../../src/sim/terrain.js";
 import type { Mark, SimEvent, SimState } from "../../src/sim/types.js";
 import { addAnt, emptyMatch } from "./fixtures.js";
@@ -27,7 +28,7 @@ describe("flyers ordered to a point", () => {
   it.each(["ATTACK", "DEFEND", "GATHER", "PATROL"] as const)("34 flyers take the actual ground cluster on %s", verb => {
     const { state, flyers, mark } = scene(verb, 34);
     // Allocate independently for ground ants with the same anchor and seed. Their reservations and order survive flight.
-    const ground = flyers.map(() => addAnt(state, 0, 20, 20));
+    const ground = flyers.map(() => addAnt(state, 0, mark.tileX, mark.tileY));
     const goal = { kind: "mark", key: "ground", targetId: mark.id, nativeReached: false, x: tileCentre(mark.tileX), y: tileCentre(mark.tileY) } as const;
     const places = assignPointRests(state, new Map(ground.map(a => [a.id, goal])));
     const expected = ground.map(a => xy(places.get(a.id)!));
@@ -103,8 +104,61 @@ describe("flyers ordered to a point", () => {
     expect(xy(recruit)).toEqual(xy(expected));
   });
 
+  it("skips unseen sites at the sight boundary before flight, without dropping any flyer", () => {
+    const { state, flyers, mark } = scene("GATHER", 34);
+    mark.tileX = 20 + state.config.sightTiles;
+    const width = state.config.mapWidth;
+    const seen = createVisibility(state).range(0, state.config.sightTiles);
+    expect(seen[mark.tileY * width + mark.tileX]).toBe(1);
+    expect(seen[mark.tileY * width + mark.tileX + 1]).toBe(0);
+    fly(state);
+    for (const a of flyers) {
+      const { destX, destY } = a.air!;
+      expect(seen[Math.floor(destY / SUB) * width + Math.floor(destX / SUB)]).toBe(1);
+    }
+    expect(new Set(flyers.map(a => `${a.air!.destX},${a.air!.destY}`)).size).toBe(34);
+  });
+
+  it("uses the mark tile only for flyers left after all visible places are taken", () => {
+    const { state, flyers, mark } = scene("GATHER", 3, 20, 20);
+    Object.assign(state, { config: { ...state.config, sightTiles: 0 } });
+    fly(state);
+    const centre = [tileCentre(mark.tileX), tileCentre(mark.tileY)];
+    const destinations = flyers.map(a => [a.air!.destX, a.air!.destY]);
+    expect(destinations[0]).not.toEqual(centre); // The first flyer took the single seeded visible site.
+    expect(destinations.slice(1)).toEqual([centre, centre]);
+  });
+
+  it("keeps spread spots when another PATROL mark shares the tile and sweeps when it moves away", () => {
+    const { state, flyers, mark } = scene("PATROL", 2);
+    for (let i = 0; i < 20; i++) fly(state);
+    const before = flyers.map(xy);
+    const other = { ...mark, id: 2, agentId: "teammate" };
+    state.marks.push(other);
+    const added = addAnt(state, 0, 20, 20, { flyer: true, claim: other.id });
+    for (let i = 0; i < 20; i++) fly(state);
+    expect(flyers.map(xy)).toEqual(before);
+    const group = [...flyers, added];
+    expect(group.every(a => a.air?.hovering)).toBe(true);
+    expect(new Set(group.map(a => `${a.x},${a.y}`)).size).toBe(3);
+    other.tileX += 4;
+    const visits = new Set<number>();
+    for (let i = 0; i < 30; i++) {
+      fly(state);
+      for (const a of group) {
+        expect(a.flyerSpot).toBeUndefined();
+        expect(a.air!.hovering).toBe(false);
+        expect([tileCentre(mark.tileX), tileCentre(other.tileX)]).toContain(a.air!.destX);
+        expect(a.air!.destY).toBe(tileCentre(mark.tileY));
+      }
+      visits.add(added.air!.destX);
+    }
+    expect(visits.size).toBe(2);
+  });
+
   it("uses land around a board-edge mark across water from the launch site", () => {
     const { state, flyers } = scene("GATHER", 34, 0, 0);
+    addAnt(state, 0, 0, 0); // A scout sees the edge mark and the ground around it.
     Object.assign(state, { terrain: { mapId: "test", mapName: "test", water: [{ x: 10, y: 0, width: 2, height: state.config.mapHeight }],
       rocks: [{ x: 1, y: 1, width: 3, height: 3, appearance: 0 }] } });
     fly(state);
