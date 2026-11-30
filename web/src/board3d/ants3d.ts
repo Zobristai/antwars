@@ -34,7 +34,7 @@ import { CORPSE_FADE_MS, type Frame } from "../buffer.ts";
 import { DIM_TINT, FALLEN_TINT, NO_FALLEN, NO_HUES, SOLDIER_SCALE } from "../ants.ts";
 import { FOOD, FOOD_SHADE } from "../food.ts";
 import { Bites } from "../bite.ts";
-import { AIR_LIFT_3D_TILES } from "../flyer-lift.ts";
+import { AIR_LIFT_3D_TILES, FlightPoses } from "../flyer-lift.ts";
 import { flyerOf } from "../flyer-state.ts";
 import type { Ground } from "./ground.ts";
 
@@ -71,7 +71,7 @@ class WalkPlugin extends MaterialPluginBase {
     return "AntwarWalkPlugin";
   }
   override getAttributes(attributes: string[]): void {
-    attributes.push("aWalk", "aLeg", "aBite", "aHead");
+    attributes.push("aWalk", "aLeg", "aBite", "aHead", "aWing");
   }
   override getUniforms() {
     return { ubo: [] };
@@ -85,6 +85,7 @@ attribute float aWalk;
 attribute vec2 aLeg;
 attribute float aBite;
 attribute vec2 aHead;
+attribute float aWing;
 #endif`,
       CUSTOM_VERTEX_UPDATE_POSITION: `
 #ifdef AW_WALK
@@ -125,6 +126,15 @@ if (abs(aLeg.x - 4.0) < 0.25) {
   qj.xz = vec2(cj * qj.x - sj * qj.z, sj * qj.x + cj * qj.z);
   positionUpdated = qj + pivot;
   normalUpdated.xz = vec2(cj * normalUpdated.x - sj * normalUpdated.z, sj * normalUpdated.x + cj * normalUpdated.z);
+}
+// Negative tag -6 is a wing; its sign of z is stored in aLeg.y.
+if (aLeg.x == -6.0) {
+  float angle = aWing * aLeg.y;
+  float c = cos(angle), s = sin(angle);
+  vec2 root = vec2(0.34, 0.03 * aLeg.y);
+  vec2 q = positionUpdated.yz - root;
+  positionUpdated.yz = root + vec2(c*q.x + s*q.y, -s*q.x + c*q.y);
+  normalUpdated.yz = vec2(c*normalUpdated.y + s*normalUpdated.z, -s*normalUpdated.y + c*normalUpdated.z);
 }
 // Only head, mandibles and antennae move relative to the capped body lean.
 if (aLeg.x >= 3.0) { positionUpdated.x += aHead.x; positionUpdated.z += aHead.y; }
@@ -189,14 +199,15 @@ export function buildAntGeometry(scene: Scene, accent: readonly number[], dull: 
     parts.push({ mesh: t, color: chitinShade, leg: [3, side * 0.5] });
   }
   // Legs: three a side from the thorax; tripods L1 R2 L3 against R1 L2 R3.
+  const tucked = wings === "swept" || wings === "spread";
   const hips = [0.13, 0.07, 0.01];
   hips.forEach((hx, i) => {
     for (const side of [-1, 1]) {
       const group = (i % 2 === 0 ? 1 : -1) * side;
-      const knee = new Vector3(hx + (1 - i) * 0.12, 0.3, side * 0.2);
-      const foot = new Vector3(hx + (1 - i) * 0.26, 0.0, side * 0.36);
+      const knee = new Vector3(hx + (1 - i) * (tucked ? 0.06 : 0.12), 0.3, side * (tucked ? 0.11 : 0.2));
+      const foot = new Vector3(hx + (1 - i) * (tucked ? 0.12 : 0.26), tucked ? 0.14 : 0, side * (tucked ? 0.14 : 0.36));
       const t = CreateTube("leg", { path: [new Vector3(hx, HIP_Y, side * 0.04), knee, foot], radius: 0.021, tessellation: tubeSegments, cap: Mesh.CAP_END }, scene);
-      parts.push({ mesh: t, color: chitinShade, leg: [group, hx] });
+      parts.push({ mesh: t, color: chitinShade, leg: [tucked ? 0 : group, hx] });
     }
   });
   // Abdomen bands: a slightly larger dark ring segment reads as segmentation.
@@ -210,7 +221,7 @@ export function buildAntGeometry(scene: Scene, accent: readonly number[], dull: 
     const c = Vector3.Cross(a, b);
     const t = new Vector3(0.06, 0.34, side * 0.03).add(a.scale(length / 2));
     m.bakeTransformIntoVertices(Matrix.FromValues(a.x, a.y, a.z, 0, b.x, b.y, b.z, 0, c.x, c.y, c.z, 0, t.x, t.y, t.z, 1));
-    parts.push({ mesh: m, color: WING_COLOR, leg: [0, 0] });
+    parts.push({ mesh: m, color: WING_COLOR, leg: [-6, side] });
   }
 
   const positions: number[] = [];
@@ -251,6 +262,7 @@ class Herd {
   matrices = new Float32Array(0);
   walk = new Float32Array(0);
   bite = new Float32Array(0);
+  wing = new Float32Array(0);
   head = new Float32Array(0);
   /** Per-instance RGBA multiplied into the vertex colour (Babylon's built-in thin-instance "color" buffer). */
   color: Float32Array | null = null;
@@ -286,10 +298,12 @@ class Herd {
     this.matrices = m;
     this.walk = w;
     this.bite = b;
+    this.wing = new Float32Array(cap);
     const head = new Float32Array(cap * 2); head.set(this.head); this.head = head;
     this.capacity = cap;
     this.mesh.thinInstanceSetBuffer("matrix", this.matrices, 16, false);
     this.mesh.thinInstanceSetBuffer("aWalk", this.walk, 1, false);
+    this.mesh.thinInstanceSetBuffer("aWing", this.wing, 1, false);
     this.mesh.thinInstanceSetBuffer("aBite", this.bite, 1, false);
     this.mesh.thinInstanceSetBuffer("aHead", this.head, 2, false);
     if (this.tinted) {
@@ -306,6 +320,7 @@ class Herd {
       this.mesh.thinInstanceBufferUpdated("matrix");
       this.mesh.thinInstanceBufferUpdated("aWalk");
       this.mesh.thinInstanceBufferUpdated("aBite");
+      this.mesh.thinInstanceBufferUpdated("aWing");
       this.mesh.thinInstanceBufferUpdated("aHead");
       if (this.color) this.mesh.thinInstanceBufferUpdated("color");
     }
@@ -349,6 +364,8 @@ export class Ants3D {
   private readonly herds: Herd[];
   /** Flyers by wing pose and colony: landed (grounded or locked out), flying, hovering, each one herd per colony. */
   private readonly flyers: Herd[];
+  private readonly flight = new FlightPoses();
+  private readonly drawnLifts = new Map<number, number>();
   /** herds then flyers, indexed by each ant's group. */
   private readonly bodies: Herd[];
   /** A dark disc on the ground under each airborne flyer, where the ant actually is. */
@@ -469,6 +486,8 @@ export class Ants3D {
     const L = this.lengthTiles;
     const n = frame.count;
     this.bites.update(frame);
+    this.flight.update(frame);
+    this.drawnLifts.clear();
     let ringCount = 0;
     const counts = this.counts, colonies = this.live.length;
     counts.fill(0);
@@ -478,11 +497,11 @@ export class Ants3D {
     for (let i = 0; i < n; i++) {
       // Workers 0..n-1 and soldiers n..2n-1 (colony + n for a soldier); flyers 2n + n per wing pose + colony.
       const flyer = flyerOf(frame, i);
-      const wings = flyer === null ? -1 : flyer.state === "flying" ? 1 : flyer.state === "hovering" ? 2 : 0;
+      const wings = flyer === null ? -1 : this.flight.forFlyer(frame.id[i]!, flyer.state).look;
       const group = wings < 0 ? frame.colony[i]! + (frame.caste[i] === 1 ? colonies : 0) : 2 * colonies + wings * colonies + frame.colony[i]!;
       groups[i] = group;
       counts[group]!++;
-      if (group >= 3 * colonies) airborne++;
+      if (flyer) airborne++; // upper bound, including landing transitions
       if (frame.caste[i] !== 1 && frame.carrying[i]) carrying++;
       if (highlight >= 0 && frame.agent[i] === highlight) ringCount++;
     }
@@ -524,11 +543,17 @@ export class Ants3D {
       // Standing height: the relief, or a nest mound's surface under any part of the body (ground.ts standAt).
       const gy = this.ground.standAt(drawX, drawY, size * grow * BODY_REACH);
       // An airborne flyer is drawn AIR_LIFT_3D_TILES above the ground at its position, legs still, its shadow below.
-      const ly = aloft ? gy + AIR_LIFT_3D_TILES : gy;
-      const by = aloft ? ly : gy + 0.02;
+      const flyer = group >= 2 * colonies ? flyerOf(frame, i) : null;
+      const f = flyer && this.flight.forFlyer(id, flyer.state);
+      const by = gy + 0.02 + (f ? f.height * (AIR_LIFT_3D_TILES - 0.02) + size * f.bob : 0);
+      if (f && f.height > 0) this.drawnLifts.set(id, by - gy);
+      herd.wing[k] = !aloft || !f ? 0 : f.look === 2 ? (f.frame === 0 ? 0 : 0.65) : [0.95, 0, -0.48][f.frame]!;
       writeMatrix(herd.matrices, k * 16, size * grow, rotation, drawX, by, this.ground.mapH - drawY, false);
       herd.walk[k] = aloft ? 0 : g.ph;
-      if (aloft) writeMatrix(this.shadows.matrices, shade++ * 16, size * grow, rotation, drawX, gy + 0.03, this.ground.mapH - drawY, false);
+      if (f && f.height > 0) {
+        const sx = frame.x[i]!, sy = frame.y[i]!;
+        writeMatrix(this.shadows.matrices, shade++ * 16, size * grow, rotation, sx, this.ground.standAt(sx, sy, size * grow * BODY_REACH) + 0.03, this.ground.mapH - sy, false);
+      }
       herd.bite[k] = pose?.jawOpen ?? 0;
       herd.head[k * 2] = (pose?.headOffset ?? 0) / (size * grow);
       herd.head[k * 2 + 1] = -(pose?.headSideOffset ?? 0) / (size * grow);
@@ -558,7 +583,7 @@ export class Ants3D {
         carried++;
       }
       if (lit) {
-        writeMatrix(this.rings.matrices, r * 16, size, 0, drawX, ly + 0.08, this.ground.mapH - drawY, false);
+        writeMatrix(this.rings.matrices, r * 16, size, 0, drawX, by + 0.08, this.ground.mapH - drawY, false);
         const ringColor = this.rings.color!, ri = r * 4;
         for (let ch = 0; ch < 3; ch++) ringColor[ri + ch] = (hue === undefined ? 1 : ((hue >> (16 - 8 * ch)) & 255) / 255) * 1.35;
         ringColor[ri + 3] = 1;
@@ -596,6 +621,6 @@ export class Ants3D {
       color[ci + 3] = 0.9 * (1 - t);
     }
     for (let c = 0; c < colonies; c++) this.dead[c]!.commit(cc[c]!);
-    this.bites.publishContacts(L, "3d");
+    this.bites.publishContacts(L, "3d", this.drawnLifts);
   }
 }

@@ -89,7 +89,10 @@ function expectDrawn(ants: readonly { colony: number; state: State }[]): void {
     expect(mesh(name).thinInstanceCount, name).toBe(want.get(name));
     expect(mesh(name).isEnabled(), `${name} enabled`).toBe(want.get(name)! > 0);
     const lift = name.startsWith("flyers-flying") || name.startsWith("flyers-hovering") ? AIR_LIFT_3D_TILES : 0.02;
-    for (const d of drawn(name)) expect(d.lift, `${name} height`).toBeCloseTo(lift, 4);
+    for (const d of drawn(name)) {
+      if (lift === AIR_LIFT_3D_TILES) expect(Math.abs(d.lift - lift)).toBeLessThan(0.5 * 2 / 28 + 1e-5);
+      else expect(d.lift, `${name} height`).toBeCloseTo(lift, 4);
+    }
   }
   const airborne = ants.filter((a) => a.state === "flying" || a.state === "hovering").length;
   expect(mesh("flyer-shadows").thinInstanceCount).toBe(airborne);
@@ -192,6 +195,20 @@ describe("3D flyer bodies", () => {
     ants.update(frame);
     expectDrawn([{ colony: 0, state: "worker" }, { colony: 1, state: "soldier" }, { colony: 0, state: "worker" },
       { colony: 1, state: "worker" }, { colony: 1, state: "worker" }, { colony: 0, state: "worker" }]);
+  });
+
+  it("animates wing instances while their shadows stay on the ground", () => {
+    const ants = new Ants3D(scene, ground, 0.5, COLONY_RGB), pb = new Playback(), f = new Frame();
+    feed(pb, 0);
+    const flight = new Set<number>(), hover = new Set<number>();
+    for (const ms of [900, 990, 1080]) {
+      pb.sample(ms + RENDER_DELAY_MS, f); ants.update(f);
+      for (const [name, beats] of [["flyers-flying1", flight], ["flyers-hovering1", hover]] as const) {
+        beats.add(mesh(name).getVertexBuffer("aWing")!.getFloatData(1)![0]!);
+      }
+      for (const d of drawn("flyer-shadows")) expect(d.lift).toBeCloseTo(0.03, 4);
+    }
+    expect(flight.size).toBe(3); expect(hover.size).toBe(2);
   });
 
   it("gives landed, flying and hovering flyers wings of their own outline, a worker none", () => {

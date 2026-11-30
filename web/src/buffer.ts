@@ -56,6 +56,7 @@ function colonyCount(setup: Pick<StreamSetup, "queens">): number {
   return setup.queens.length;
 }
 
+export const WALK_FRAME_MS = 90;
 export const RENDER_DELAY_MS = 250;
 export const SPAWN_FADE_MS = 400;
 export const CORPSE_FADE_MS = 3000;
@@ -1420,7 +1421,7 @@ export class Playback {
     frame.ants = a;
     frame.engagements = A.engagements;
     if (!frame.drawRotation || frame.drawRotation.length < n) frame.drawRotation = new Float64Array(frame.id.length);
-    const walkPhase = Math.floor(rt / 90);
+    const walkPhase = Math.floor(rt / WALK_FRAME_MS);
     for (let i = 0; i < n; i++) {
       const id = a.id[i]!;
       const j = B.index.get(id);
