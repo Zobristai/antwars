@@ -270,7 +270,9 @@ function allocateSites(state: SimState, anchor: Vec, colony: number, groupSize: 
       assign(at++, site); occupied.add(site);
       if (at === requested) break;
     }
-    if (at === requested || reach === maximumReach) break;
+    // Only ground groups expand beyond the initial cluster to find connected land.
+    // A flyer with no visible place nearby keeps flying toward the mark itself.
+    if (at === requested || component === undefined || reach === maximumReach) break;
     reach = Math.min(maximumReach, reach * 2);
   }
   return at;

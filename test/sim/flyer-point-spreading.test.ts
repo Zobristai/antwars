@@ -163,6 +163,35 @@ describe("flyers ordered to a point", () => {
     expect(recruit.flyerSpot).toEqual(freed);
   });
 
+  it("late GATHER recruits fly to the remote mark's cluster instead of stopping near launch", () => {
+    const { state, mark } = scene("GATHER", 0, 40, 20);
+    mark.count = 3;
+    const scout = addAnt(state, 0, mark.tileX, mark.tileY);
+    fly(state);
+    scout.x = tileCentre(10); // The mark stands, but its scout has left.
+    const recruits = Array.from({ length: 3 }, () => addAnt(state, 0, 10, 20, { flyer: true }));
+    claimCountMarks(state, state.tick);
+    const x = tileCentre(mark.tileX), y = tileCentre(mark.tileY);
+    const radius = (Math.ceil(Math.sqrt(recruits.length)) + 1) * state.config.pointArrival!.pitch;
+    const distance = (spot: { x: number; y: number }) => Math.hypot(spot.x - x, spot.y - y);
+    fly(state);
+    for (const a of recruits) {
+      expect(a.claim).toBe(mark.id);
+      expect(a.flyerSpot).toBeUndefined();
+      expect(a.air).toMatchObject({ destX: x, destY: y, hovering: false });
+    }
+    for (let i = 0; i < 60; i++) {
+      fly(state);
+      for (const a of recruits) if (a.flyerSpot !== undefined) expect(distance(a.flyerSpot)).toBeLessThanOrEqual(radius);
+    }
+    for (const a of recruits) {
+      expect(a.air?.hovering).toBe(true);
+      expect(xy(a)).toEqual(xy(a.flyerSpot!));
+      expect(distance(a)).toBeLessThanOrEqual(radius);
+    }
+    expect(new Set(recruits.map(a => `${a.x},${a.y}`)).size).toBe(3);
+  });
+
   it("later recruits use current sight for spots but may still fly to an unseen mark centre", () => {
     const { state, mark } = scene("ATTACK", 0);
     Object.assign(state, { config: { ...state.config, sightTiles: 0 } });
