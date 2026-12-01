@@ -39,7 +39,7 @@ import { LARGE_CONFIG, RECORD_CONFIG, playScripted, recordLog } from "../../src/
 import { loadReplayFile } from "../../src/live/replayOptions.ts";
 import { parseLog } from "../../src/sim/log.ts";
 import { holdBehaviour } from "../../src/sim/holdBehaviour.ts";
-import { CHROMIUM_FLAGS, HEADLESS_SHELL, OUT_DIR, RECORDING_DIR, REPO_ROOT, RendererMismatch, frameClockMs, launchBrowser, openClient, type ClientPage } from "./browser.ts";
+import { chromiumLaunch, OUT_DIR, RECORDING_DIR, REPO_ROOT, RendererMismatch, frameClockMs, launchBrowser, openClient, type ClientPage } from "./browser.ts";
 import { MAX_VIDEO_BYTES, Mp4Encoder, decodeVideo, fitBitrate, type DecodeResult } from "./ffmpeg.ts";
 import type { ClientInfo } from "../src/main.ts";
 
@@ -57,10 +57,11 @@ export interface Provenance {
 
 export function provenance(browser: Browser): Provenance {
   const git = (...a: string[]) => execFileSync("git", a, { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+  const { executable, flags } = chromiumLaunch(browser);
   return {
     commit: git("rev-parse", "HEAD"),
     dirty: git("status", "--porcelain") !== "",
-    browser: { executable: HEADLESS_SHELL, version: browser.version(), flags: CHROMIUM_FLAGS },
+    browser: { executable, version: browser.version(), flags },
   };
 }
 

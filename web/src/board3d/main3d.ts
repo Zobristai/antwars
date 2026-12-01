@@ -92,6 +92,8 @@ export function createQualitySampler(quality: Pick<QualityController, "frame">) 
 
 /** The 3D board's capture API: the 2D board's, plus its camera. */
 export interface Antwar3dApi extends AntwarApi {
+  /** Only on manually stepped 3D replays: one normal state/quality sample without painting. */
+  clipSubstep?(): FrameResult;
   camera(): { view: ViewName; alpha: number; beta: number; radius: number; target: number[] };
   setView(name: ViewName): void;
   /** Capture a real recorded patch close up, keeping this view's angles. Coordinates are tiles. */
@@ -644,7 +646,7 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     squads.focused = -1;
   });
 
-  const step = (render = true): FrameResult => {
+  const step = (render = true, clipSubstep = false): FrameResult => {
     if (resized) refit();
     const realMs = clock.now();
     const t0 = realNow?.() ?? 0;
@@ -776,6 +778,10 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
       overlayCosts.push(clock.now() - o0);
       if (overlayCosts.length > WINDOW) overlayCosts.shift();
       if (measuring) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    }
+    // Clip drivers preserve the original sequence of page-clock samples even when an
+    // intermediate state is not painted. Ordinary catch-up frames are still not timed.
+    if (render || frames.landed || clipSubstep) {
       const reconnectCatchUp = !input.recorded && playback.resets > 1 && playback.resets !== qualityResets;
       qualityResets = playback.resets;
       const decision = sampleQuality(clock.now(), reconnectCatchUp);
@@ -829,6 +835,7 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   const api: Antwar3dApi = {
     ready: client.ready,
     frame: (render) => step(render ?? true),
+    ...(capture && replay ? { clipSubstep: () => step(false, true) } : {}),
     setOptions(o) {
       // tilt (tilt-shift) and cvd are 2D board effects; the 3D board ignores them.
       if (o.trails !== undefined) ground.plugin.values.trails = o.trails ? 1 : 0;

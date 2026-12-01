@@ -1,6 +1,6 @@
 /**
- * Launches the spectator client for capture on a machine with no GPU: Playwright's
- * headless shell with SwiftShader WebGL (never --disable-gpu), the built client
+ * Launches the spectator client for capture: SwiftShader for evidence checks;
+ * GPU-first for clip drivers. Playwright serves the built client
  * (web/dist) and recordings (out/recordings) served from disk through request
  * routing (no server), the
  * bench's real-time source saved BEFORE page.clock.install, and the clock
@@ -13,6 +13,7 @@ import { chromium, devices, webkit, type Browser, type BrowserContext, type Page
 import { PUBLIC_CONFIG, type SimConfig } from "../../src/sim/config.ts";
 import { renderRules } from "../rules.ts";
 import type { ClientInfo, FrameResult, SceneOptions } from "../src/main.ts";
+import type { Antwar3dApi } from "../src/board3d/main3d.ts";
 import type { Rect } from "../src/words.ts";
 import { scale2Packets, storedHistory, storedRecording, type StoredRecording } from "./scale2-recording.ts";
 
@@ -96,9 +97,55 @@ export async function addCaptureReaders(context: BrowserContext): Promise<void> 
   await context.addInitScript(installCaptureReaders);
 }
 
-/** webgl false: WebGL turned off in the browser (--disable-3d-apis), for the page's needs-WebGL message. */
-export function launchBrowser(o: { webgl?: boolean } = {}): Promise<Browser> {
-  return chromium.launch({ executablePath: HEADLESS_SHELL, args: o.webgl === false ? [...CHROMIUM_FLAGS, "--disable-3d-apis"] : CHROMIUM_FLAGS });
+interface ChromiumLaunch { executable: string; flags: string[]; gpuRenderer?: string }
+const launches = new WeakMap<Browser, ChromiumLaunch>();
+
+/** Settings supplied to Chromium (not Playwright's own switches). */
+export function chromiumLaunch(browser: Browser): ChromiumLaunch {
+  return launches.get(browser) ?? { executable: HEADLESS_SHELL, flags: CHROMIUM_FLAGS };
+}
+
+/** A high-performance WebGL2 context still isn't proof of hardware: drivers can expose a software adapter. */
+function hardwareRenderer(name: string): boolean {
+  // Fail closed on masked strings, virtual/software adapters and unknown devices.
+  if (/swiftshader|llvmpipe|softpipe|software|swrast|lavapipe|basic render|virtualbox|svga3d|virgl|warp\b|synthetic|emulat/i.test(name)) return false;
+  return /\b(?:Apple (?:M\d+|A\d+|GPU)|NVIDIA|GeForce|Quadro|Radeon|Intel(?:\(R\))? (?:Arc|Iris|U?HD|Graphics)|Adreno|Mali|PowerVR)\b/i.test(name);
+}
+
+/** webgl false deliberately disables WebGL for evidence checks. Only clip capture probes the GPU. */
+export async function launchBrowser(o: { webgl?: boolean; clip?: boolean } = {}): Promise<Browser> {
+  if (o.clip && o.webgl === false) throw new Error("clip capture requires WebGL2");
+  const executable = o.clip && process.platform === "darwin" && !process.env.HEADLESS_SHELL ? chromium.executablePath() : HEADLESS_SHELL;
+  if (o.clip) {
+    const flags = ["--enable-gpu"];
+    let candidate: Browser | undefined;
+    let selected = false;
+    try {
+      candidate = await chromium.launch({ executablePath: executable, args: flags, ignoreDefaultArgs: ["--enable-unsafe-swiftshader"] });
+      const page = await candidate.newPage();
+      const name = await page.evaluate(() => {
+        const gl = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+        const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+        return gl && ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+      });
+      await page.close();
+      if (hardwareRenderer(name)) {
+        launches.set(candidate, { executable, flags, gpuRenderer: name });
+        selected = true;
+        return candidate;
+      }
+    } catch (error) {
+      // Even a browser that cannot start a hardware context can still run the
+      // original software launch. Do not hide an error in that second launch.
+      console.warn("Hardware WebGL2 probe failed; trying SwiftShader:", error);
+    } finally {
+      if (candidate && !selected) await candidate.close();
+    }
+  }
+  const flags = o.webgl === false ? [...CHROMIUM_FLAGS, "--disable-3d-apis"] : CHROMIUM_FLAGS;
+  const browser = await chromium.launch({ executablePath: executable, args: flags });
+  launches.set(browser, { executable, flags });
+  return browser;
 }
 
 /**
@@ -232,7 +279,7 @@ export async function openClient(browser: Browser, o: OpenOptions): Promise<Clie
   await page.goto(url);
   const info = await page.evaluate(() => window.__antwar.ready);
   const webKit = isWebKit(browser);
-  const mismatch = webKit ? null : checkRenderer(info.rendererString, o.requireRenderer);
+  const mismatch = webKit ? null : checkRenderer(info.rendererString, o.requireRenderer, browser);
   if (mismatch) {
     await context.close();
     throw mismatch;
@@ -254,11 +301,13 @@ export async function openClient(browser: Browser, o: OpenOptions): Promise<Clie
 }
 
 /**
- * The renderer guard: the string must name SwiftShader, and also contain
- * `extra` when one is given. Returns the refusal, or null when capture may go on.
+ * Clip mode pins the client to the adapter actually probed; all other Chromium launches
+ * must name SwiftShader. An extra requirement may only narrow either check.
  */
-export function checkRenderer(rendererString: string, extra?: string): RendererMismatch | null {
-  for (const required of [REQUIRED_RENDERER, ...(extra ? [extra] : [])]) {
+export function checkRenderer(rendererString: string, extra?: string, browser?: Browser): RendererMismatch | null {
+  const gpu = browser && launches.get(browser)?.gpuRenderer;
+  if (gpu && rendererString !== gpu) return new RendererMismatch(gpu, rendererString);
+  for (const required of [gpu ?? REQUIRED_RENDERER, ...(extra ? [extra] : [])]) {
     if (!rendererString.includes(required)) return new RendererMismatch(required, rendererString);
   }
   return null;
@@ -272,6 +321,27 @@ export class RendererMismatch extends Error {
     this.required = required;
     this.actual = actual;
   }
+}
+
+/** Advance a settled manual 3D replay between saved frames. Keep exactly the original
+ * round(j*d/n) state and quality samples. With no elapsed time first draw the settled state. */
+export async function stepClipFrame(page: Page, from: number, to: number): Promise<FrameResult> {
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) throw new Error("invalid clip clocks");
+  const d = to - from, n = Math.max(1, Math.ceil(d / 34));
+  let pos = from;
+  for (let j = 1; j <= n; ++j) {
+    const next = from + Math.round(j * d / n);
+    if (next > pos) await page.clock.runFor(next - pos);
+    const result = await page.evaluate(final => {
+      const api = window.__antwar as Antwar3dApi;
+      if (!api.clipSubstep) throw new Error("stepClipFrame requires a capture-mode 3D replay");
+      return final ? api.frame() : api.clipSubstep();
+    }, j === n);
+    if (result.clockMs !== next) throw new Error(`clip clock ${result.clockMs} != ${next}`);
+    if (j === n) return result;
+    pos = next;
+  }
+  throw new Error("no clip frame");
 }
 
 /** Clock time of frame k at fps, in whole ms, starting at the render delay so frame 0 shows tick 0. */
