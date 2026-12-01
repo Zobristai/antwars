@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compareSavedFrames } from "./clip-capture-compare.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { checkRenderer, CHROMIUM_FLAGS, launchBrowser, stepClipFrame } from "../../web/capture/browser.ts";
@@ -86,4 +91,23 @@ describe("saved frame clock", () => {
     const page = { evaluate: (fn: (final: boolean) => unknown) => fn(true) };
     await expect(stepClipFrame(page as unknown as Page, 0, 0)).rejects.toThrow("capture-mode 3D replay");
   });
+});
+
+// Exercise the actual PNG comparison, not a second implementation of its gate.
+it("only admits coordinates observed between controls, even if another frame has more differences", () => {
+  const { PNG } = createRequire(import.meta.url)("playwright-core/lib/utilsBundle");
+  const dir = mkdtempSync(join(tmpdir(), "clip-pixels-"));
+  function save(mode: string, k: number, red: number[]) {
+    const img = new PNG({ width: 2, height: 2 });
+    for (let i = 0; i < 4; i++) img.data.writeUInt32BE(red.includes(i) ? 0xff0000ff : 0xff, i * 4);
+    writeFileSync(join(dir, `${mode}-${k}.png`), PNG.sync.write(img));
+  }
+  try {
+    for (const k of [0, 1]) save("before", k, []);
+    save("control", 0, []); save("control", 1, [0, 1]);
+    save("after", 1, []); save("after", 0, [2]); // one difference, but outside both control positions
+    expect(() => compareSavedFrames(dir, 2)).toThrow("frame 0: differing pixels outside control coordinates: [[0,1]]");
+    save("after", 0, [1]); // control varied here on the other frame
+    expect(compareSavedFrames(dir, 2).frames[0]?.outsideControl).toEqual([]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

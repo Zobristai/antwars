@@ -15,7 +15,7 @@ import type { Antwar3dApi } from "../../web/src/board3d/main3d.ts";
 import { RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
 
-const { PNG } = createRequire(import.meta.url)("playwright-core/lib/utilsBundle") as { PNG: { sync: { read(b: Buffer): { data: Buffer } } } };
+const { PNG } = createRequire(import.meta.url)("playwright-core/lib/utilsBundle") as { PNG: { sync: { read(b: Buffer): { width: number; height: number; data: Buffer } } } };
 const id = "2026-11-17T08-55-08-583Z-151632020035470", firstTick = 6000, lastTick = 6110;
 const fps = 30, speed = 4, frames = 33, start = 1250, width = 1920, height = 1080;
 const out = join(OUT_DIR, "clip-compare");
@@ -53,9 +53,15 @@ async function open(browser: Browser, bytes: Buffer) {
   });
   return { page, crop, info, state, errors, count: () => readbacks.evaluate(x => x.n) };
 }
-/** Repeatability is measured from both controls in this run, never a fixed pixel allowance. */
+/** Only coordinates that varied between the two controls in this run can vary in an optimized frame. */
 export function compareSavedFrames(dir: string, count: number) {
-  const pixels = (mode: string, k: number) => PNG.sync.read(readFileSync(join(dir, `${mode}-${k}.png`))).data;
+  let size: { width: number; height: number } | undefined;
+  const pixels = (mode: string, k: number) => {
+    const image = PNG.sync.read(readFileSync(join(dir, `${mode}-${k}.png`)));
+    size ??= { width: image.width, height: image.height };
+    assert(image.width === size.width && image.height === size.height, `frame ${k}: ${mode} crop changed`);
+    return image.data;
+  };
   const diffs = (a: Buffer, b: Buffer) => {
     assert.equal(b.length, a.length);
     const different: number[] = [];
@@ -70,14 +76,16 @@ export function compareSavedFrames(dir: string, count: number) {
     hashes.add(createHash("sha256").update(after).digest("hex"));
     return { k, control: control.length, after: diffs(base, after) };
   });
-  const maxControl = Math.max(...results.map(r => r.control));
+  assert(size, "no frames to compare");
+  const cropWidth = size.width;
   const summary = {
-    maxControl, distinct: hashes.size,
+    controlCoordinates: controlRegion.size, distinct: hashes.size,
     frames: results.map(({ k, control, after }) => ({ k, control, after: after.length,
-      outsideControl: after.filter(p => !controlRegion.has(p)).map(p => [p % width, Math.floor(p / width)]) })),
+      outsideControl: after.filter(p => !controlRegion.has(p)).map(p => [p % cropWidth, Math.floor(p / cropWidth)]) })),
   };
   console.log(JSON.stringify(summary));
-  for (const f of summary.frames) assert(f.after <= maxControl, `frame ${f.k}: ${f.after} pixels differ; maximum in controls: ${maxControl}`);
+  for (const f of summary.frames) assert(f.outsideControl.length === 0,
+    `frame ${f.k}: differing pixels outside control coordinates: ${JSON.stringify(f.outsideControl)}`);
   assert(hashes.size > 1, "no motion in the clip");
   return summary;
 }
