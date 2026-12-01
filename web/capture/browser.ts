@@ -117,7 +117,7 @@ export async function launchBrowser(o: { webgl?: boolean; clip?: boolean } = {})
   if (o.clip && o.webgl === false) throw new Error("clip capture requires WebGL2");
   const executable = o.clip && process.platform === "darwin" && !process.env.HEADLESS_SHELL ? chromium.executablePath() : HEADLESS_SHELL;
   if (o.clip) {
-    const flags = ["--enable-gpu"];
+    const flags = process.platform === "darwin" ? ["--use-angle=metal"] : ["--enable-gpu"];
     let candidate: Browser | undefined;
     let selected = false;
     try {

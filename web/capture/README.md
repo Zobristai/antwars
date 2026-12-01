@@ -13,7 +13,7 @@ npm ci
 npx playwright-core install chromium
 ```
 
-`npm ci` builds the spectator client and installs the platform's H.264 encoder. Clip mode on macOS uses Playwright's Chromium; to select a different compatible Chromium, set `HEADLESS_SHELL` to its executable, not its `.app` directory. To use an installed ffmpeg instead of the bundled one, set `ANTWAR_FFMPEG` to its executable before importing `web/capture/ffmpeg.ts`.
+`npm ci` builds the spectator client and installs the platform's H.264 encoder. With `HEADLESS_SHELL` unset, clip mode resolves the installed Chromium executable through Playwright and probes ANGLE Metal. No Linux cache path is needed. If using `npx playwright-core install chromium-headless-shell` instead, run `npx playwright-core install --list`, locate `chrome-headless-shell` inside the reported macOS shell installation, and export `HEADLESS_SHELL` as the absolute path to that executable before starting the driver. Do not point it at the cache folder or an `.app` directory. To use an installed ffmpeg instead of the bundled one, set `ANTWAR_FFMPEG` to its executable before importing `web/capture/ffmpeg.ts`.
 
 ### Driver
 

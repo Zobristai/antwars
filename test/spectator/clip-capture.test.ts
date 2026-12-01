@@ -23,6 +23,19 @@ describe("clip browser", () => {
     expect(checkRenderer(software, undefined, browser)).not.toBeNull();
     expect(checkRenderer(gpu)).not.toBeNull(); // independent software-only evidence
   });
+  it("selects Metal and verifies the Apple adapter on macOS", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    const metal = "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)";
+    const launch = vi.spyOn(chromium, "launch").mockResolvedValue(fakeBrowser(metal) as unknown as Browser);
+    const browser = await launchBrowser({ clip: true });
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(launch.mock.calls[0]![0]).toMatchObject({
+      executablePath: process.env.HEADLESS_SHELL ?? chromium.executablePath(), args: ["--use-angle=metal"],
+    });
+    expect(checkRenderer(metal, undefined, browser)).toBeNull();
+    expect(checkRenderer("WebKit WebGL", undefined, browser)).not.toBeNull();
+    expect(checkRenderer(software, undefined, browser)).not.toBeNull();
+  });
   it("keeps the probed Intel Xe adapter", async () => {
     const xe = "ANGLE (Intel, Intel(R) Xe Graphics, OpenGL 4.6)";
     const probe = fakeBrowser(xe), launch = vi.spyOn(chromium, "launch").mockResolvedValue(probe as unknown as Browser);
