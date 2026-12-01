@@ -3,12 +3,44 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser } from "playwright-core";
 import { stripTypeScriptTypes } from "node:module";
+import { installClipIconClock } from "../../../web/capture/browser.ts";
 const source = stripTypeScriptTypes(readFileSync("web/src/icons/dom.ts", "utf8"), { mode: "strip" }).replace('import { iconMasks } from "./textures.ts";', 'const nativeSet = SVGElement.prototype.setAttribute; SVGElement.prototype.setAttribute = function(name, value) { nativeSet.call(this, name, value); if (!window.realImages && this instanceof SVGImageElement && name === "href") queueMicrotask(() => this.dispatchEvent(new Event("load"))); }; const iconMasks = () => { const state = window.testState; state.isReady = key => !!state.get(key); return state; };')
   .replaceAll("export function ", "function ") + "\nwindow.domIcon = domIcon; window.textIcon = textIcon; window.mountIconDom = mountIconDom;";
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", headless: true, args: ["--no-sandbox"] }); });
 afterAll(async () => { await browser?.close(); });
 describe("DOM icon mount", () => {
+  it("settles a newly mounted clip icon after its actual image load and paints, at the same paused clock", async () => {
+    const page = await browser.newPage();
+    const { promise: response, resolve: release } = Promise.withResolvers<void>();
+    const { promise: request, resolve: requested } = Promise.withResolvers<void>();
+    try {
+      await page.evaluate(installClipIconClock); // save native paints before the clock is replaced
+      await page.clock.install({ time: 0 }); await page.clock.pauseAt(1000);
+      await page.route("https://mask.test/icon.png", async r => {
+        requested(); await response;
+        await r.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==", "base64") });
+      });
+      await page.evaluate(() => {
+        const w = window as any;
+        w.realImages = true;
+        w.testState = { version: 1, get: () => ({ src: "https://mask.test/icon.png" }), subscribe: () => () => {} };
+      });
+      await page.addScriptTag({ content: source });
+      const settled = page.evaluate(async () => {
+        const w = window as any, start = performance.now();
+        const destroy = w.mountIconDom(document, window.__antwarClipIcons);
+        try {
+          document.body.innerHTML = w.domIcon("whole", '<svg viewBox="0 0 24 24"><path d="M3 7V3h4"/></svg>');
+          await window.__antwarClipIcons!.settled();
+          return [performance.now() - start, getComputedStyle(document.querySelector("path")!).display];
+        } finally { destroy(); }
+      });
+      await request;
+      expect(await page.locator("path").evaluate(el => getComputedStyle(el).display)).not.toBe("none");
+      release(); expect(await settled).toEqual([0, "none"]);
+    } finally { release(); await page.close(); }
+  });
   it("preserves the vector exactly, changes existing and newly added icons, and restores on clear and destroy", async () => {
     const page = await browser.newPage();
     try {

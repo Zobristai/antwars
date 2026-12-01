@@ -97,7 +97,7 @@ export async function addCaptureReaders(context: BrowserContext): Promise<void> 
   await context.addInitScript(installCaptureReaders);
 }
 
-interface ChromiumLaunch { executable: string; flags: string[]; gpuRenderer?: string }
+interface ChromiumLaunch { executable: string; flags: string[]; gpuRenderer?: string; clip?: true }
 const launches = new WeakMap<Browser, ChromiumLaunch>();
 
 /** Settings supplied to Chromium (not Playwright's own switches). */
@@ -130,7 +130,7 @@ export async function launchBrowser(o: { webgl?: boolean; clip?: boolean } = {})
       });
       await page.close();
       if (hardwareRenderer(name)) {
-        launches.set(candidate, { executable, flags, gpuRenderer: name });
+        launches.set(candidate, { executable, flags, clip: true, gpuRenderer: name });
         selected = true;
         return candidate;
       }
@@ -144,7 +144,7 @@ export async function launchBrowser(o: { webgl?: boolean; clip?: boolean } = {})
   }
   const flags = o.webgl === false ? [...CHROMIUM_FLAGS, "--disable-3d-apis"] : CHROMIUM_FLAGS;
   const browser = await chromium.launch({ executablePath: executable, args: flags });
-  launches.set(browser, { executable, flags });
+  launches.set(browser, { executable, flags, ...(o.clip ? { clip: true } : {}) });
   return browser;
 }
 
@@ -208,6 +208,29 @@ export interface OpenOptions {
   rules?: SimConfig;
 }
 
+/** Registered before the fake clock. Only mask handoffs get native paints; game time stays paused. */
+export function installClipIconClock(): void {
+  const pending = new Set<Promise<void>>();
+  const later = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
+  window.__antwarClipIcons = {
+    requestAnimationFrame: window.requestAnimationFrame.bind(window), cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    begin() {
+      let finished!: () => void;
+      const p = new Promise<void>(resolve => { finished = resolve; });
+      pending.add(p);
+      return () => { pending.delete(p); finished(); };
+    },
+    async settled() {
+      // Let the HUD's MutationObserver register handoffs for newly inserted icons first.
+      await Promise.resolve();
+      if (!pending.size) return;
+      let timer = 0;
+      const timeout = new Promise<never>((_, reject) => { timer = later(() => reject(new Error("clip icon handoff timed out")), 30_000); });
+      try { while (pending.size) await Promise.race([Promise.all(pending), timeout]); } finally { cancel(timer); }
+    },
+  };
+}
+
 /**
  * A page with the client and recordings served from disk, the paused clock installed, and its
  * page and console errors collected (and logged) as they happen; goto the returned URL.
@@ -236,6 +259,7 @@ export async function servePage(browser: Browser, o: Pick<OpenOptions, "recordin
   await context.addInitScript(() => {
     window.__antwarRealNow = performance.now.bind(performance);
   });
+  if (launches.get(browser)?.clip && o.replay && o.board === "3d") await context.addInitScript(installClipIconClock);
   await addCaptureReaders(context);
   await page.clock.install({ time: 0 });
   await page.clock.pauseAt(1000);
@@ -332,10 +356,12 @@ export async function stepClipFrame(page: Page, from: number, to: number): Promi
   for (let j = 1; j <= n; ++j) {
     const next = from + Math.round(j * d / n);
     if (next > pos) await page.clock.runFor(next - pos);
-    const result = await page.evaluate(final => {
+    const result = await page.evaluate(async final => {
       const api = window.__antwar as Antwar3dApi;
       if (!api.clipSubstep) throw new Error("stepClipFrame requires a capture-mode 3D replay");
-      return final ? api.frame() : api.clipSubstep();
+      const result = final ? api.frame() : api.clipSubstep();
+      await window.__antwarClipIcons?.settled();
+      return result;
     }, j === n);
     if (result.clockMs !== next) throw new Error(`clip clock ${result.clockMs} != ${next}`);
     if (j === n) return result;

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareSavedFrames } from "./clip-capture-compare.ts";
+import { captureLayers, compareSavedFrames } from "./clip-capture-compare.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { checkRenderer, CHROMIUM_FLAGS, launchBrowser, stepClipFrame } from "../../web/capture/browser.ts";
@@ -100,7 +100,8 @@ it("only admits coordinates observed between controls, even if another frame has
   function save(mode: string, k: number, red: number[]) {
     const img = new PNG({ width: 2, height: 2 });
     for (let i = 0; i < 4; i++) img.data.writeUInt32BE(red.includes(i) ? 0xff0000ff : 0xff, i * 4);
-    writeFileSync(join(dir, `${mode}-${k}.png`), PNG.sync.write(img));
+    writeFileSync(join(dir, `${mode}-${k}.board.png`), PNG.sync.write(img));
+    writeFileSync(join(dir, `${mode}-${k}.dom.json`), "[]");
   }
   try {
     for (const k of [0, 1]) save("before", k, []);
@@ -109,5 +110,34 @@ it("only admits coordinates observed between controls, even if another frame has
     expect(() => compareSavedFrames(dir, 2)).toThrow("frame 0: differing pixels outside control coordinates: [[0,1]]");
     save("after", 0, [1]); // control varied here on the other frame
     expect(compareSavedFrames(dir, 2).frames[0]?.outsideControl).toEqual([]);
+    writeFileSync(join(dir, "after-0.dom.json"), "[1]");
+    expect(() => compareSavedFrames(dir, 2)).toThrow("frame 0: after overlay DOM differs");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("hides only DOM paint for the board image and reads the unmodified overlay state", async () => {
+  const b = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? (process.platform === "darwin" ? chromium.executablePath() : "/opt/chrome-for-testing/chrome-linux64/chrome") });
+  try {
+    const page = await b.newPage({ viewport: { width: 100, height: 100 } });
+    const crop = { x: 0, y: 0, width: 100, height: 100 };
+    await page.setContent('<style>canvas,aside {position:fixed;inset:0} aside {background:red}</style><canvas width="100" height="100"></canvas><canvas width="100" height="100"></canvas><aside class="d1-hud"><span>hatch</span><svg><circle stroke-dasharray="5 3"/></svg></aside>');
+    await page.evaluate(() => { const ctx = document.querySelector("canvas")!.getContext("2d")!; ctx.fillStyle = "blue"; ctx.fillRect(0, 0, 100, 100); });
+    const visible = await page.screenshot(), a = await captureLayers(page, crop);
+    expect(await page.screenshot()).toEqual(visible); // diagnostic style was removed
+    const { PNG } = createRequire(import.meta.url)("playwright-core/lib/utilsBundle");
+    expect([...PNG.sync.read(a.board).data.subarray(0, 4)]).toEqual([0, 0, 255, 255]);
+    await page.locator("circle").evaluate(el => el.setAttribute("stroke-dasharray", "4 4"));
+    await page.locator("span").evaluate(el => { el.textContent = "ready"; el.setAttribute("hidden", ""); });
+    const c = await captureLayers(page, crop);
+    expect(c.board).toEqual(a.board); expect(c.dom).not.toEqual(a.dom);
+    expect(c.dom.at(-1)!.markup).toContain('stroke-dasharray="4 4"');
+    expect(c.dom.at(-1)!.markup).toContain("ready"); expect(c.dom.at(-1)!.state[1]![0]).toBe(false);
+    await page.locator("svg").evaluate(el => { el.innerHTML = '<g data-icon-layer=""><defs><mask id="aw-icon-mask-9"/><mask id="aw-icon-mask-10"/></defs><rect mask="url(#aw-icon-mask-9)"/></g>'; });
+    const linked = (await captureLayers(page, crop)).dom;
+    await page.locator("mask").first().evaluate(el => { el.id = "aw-icon-mask-57"; });
+    await page.locator("rect").evaluate(el => el.setAttribute("mask", "url(#aw-icon-mask-57)"));
+    expect((await captureLayers(page, crop)).dom).toEqual(linked); // same definition under a different name
+    await page.locator("rect").evaluate(el => el.setAttribute("mask", "url(#aw-icon-mask-10)"));
+    expect((await captureLayers(page, crop)).dom).not.toEqual(linked); // different definition
+  } finally { await b.close(); }
 });

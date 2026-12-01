@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { checkRenderer, chromiumLaunch, launchBrowser, OUT_DIR, REPO_ROOT, servePage, stepClipFrame } from "../../web/capture/browser.ts";
 import { Mp4Encoder, decodeVideo } from "../../web/capture/ffmpeg.ts";
 import { readFixtures } from "../../web/render-check/serve.ts";
@@ -53,11 +53,52 @@ async function open(browser: Browser, bytes: Buffer) {
   });
   return { page, crop, info, state, errors, count: () => readbacks.evaluate(x => x.n) };
 }
+// main3d appends the Babylon board and its transparent Pixi game markers directly to body.
+// Hide only HTML/SVG overlays for the diagnostic PNG, never for the saved JPEG or a state update.
+const overlayRoots = "body > :not(canvas,script,style,link)";
+export async function captureLayers(page: Page, crop: { x: number; y: number; width: number; height: number }) {
+  const dom = await page.evaluate(selector => {
+    const hud = document.querySelector(".d1-hud");
+    if (!hud || !hud.checkVisibility() || document.querySelectorAll("body > canvas").length !== 2) throw new Error("expected visible 3D HUD and both board canvases");
+    // Allocation order can differ across fresh pages. Compare filter/mask identities by
+    // definition position, preserving the linkage: referencing the wrong mask must still fail.
+    const ids = new Map<string, string>();
+    for (const el of document.querySelectorAll("[data-icon-layer] defs > [id]")) {
+      if (!/^aw-icon-mask-\d+$/.test(el.id) || ids.has(el.id)) throw new Error(`invalid icon definition: ${el.id}`);
+      ids.set(el.id, `aw-icon-mask-${ids.size + 1}`);
+    }
+    function markupOf(root: Element) {
+      const copy = root.cloneNode(true) as Element;
+      for (const el of copy.querySelectorAll("[data-icon-layer], [data-icon-layer] *")) {
+        if (ids.has(el.id)) el.id = ids.get(el.id)!;
+        for (const attr of ["mask", "filter"]) {
+          const ref = /^url\(#(aw-icon-mask-\d+)\)$/.exec(el.getAttribute(attr) ?? "");
+          if (ref) { const target = ids.get(ref[1]!); if (!target) throw new Error(`missing icon definition: ${ref[1]}`); el.setAttribute(attr, `url(#${target})`); }
+        }
+      }
+      return copy.outerHTML;
+    }
+    return Array.from(document.querySelectorAll(selector), root => ({
+      // Includes the exact text, SVG paths/dash attributes, classes, tree order and inline styles.
+      markup: markupOf(root),
+      state: [root, ...root.querySelectorAll("*")].map(el => {
+        const css = getComputedStyle(el), rect = el.getBoundingClientRect();
+        return [el.checkVisibility({ visibilityProperty: true, opacityProperty: true }), css.visibility, css.display,
+          css.opacity, css.strokeDasharray, css.strokeDashoffset, rect.x, rect.y, rect.width, rect.height,
+          el instanceof HTMLInputElement || el instanceof HTMLSelectElement ? el.value : null];
+      }),
+    }));
+  }, overlayRoots);
+  const style = `${overlayRoots}, ${overlayRoots} * { visibility: hidden !important; }`;
+  const board = await page.screenshot({ type: "png", clip: crop, style });
+  return { board, dom };
+}
+
 /** Only coordinates that varied between the two controls in this run can vary in an optimized frame. */
 export function compareSavedFrames(dir: string, count: number) {
   let size: { width: number; height: number } | undefined;
   const pixels = (mode: string, k: number) => {
-    const image = PNG.sync.read(readFileSync(join(dir, `${mode}-${k}.png`)));
+    const image = PNG.sync.read(readFileSync(join(dir, `${mode}-${k}.board.png`)));
     size ??= { width: image.width, height: image.height };
     assert(image.width === size.width && image.height === size.height, `frame ${k}: ${mode} crop changed`);
     return image.data;
@@ -70,6 +111,9 @@ export function compareSavedFrames(dir: string, count: number) {
   };
   const controlRegion = new Set<number>(), hashes = new Set<string>();
   const results = Array.from({ length: count }, (_, k) => {
+    const dom = (mode: string) => readFileSync(join(dir, `${mode}-${k}.dom.json`), "utf8");
+    const beforeDom = dom("before");
+    for (const mode of ["control", "after"]) assert(dom(mode) === beforeDom, `frame ${k}: ${mode} overlay DOM differs`);
     const base = pixels("before", k), after = pixels("after", k);
     const control = diffs(base, pixels("control", k));
     for (const pixel of control) controlRegion.add(pixel);
@@ -117,7 +161,9 @@ async function main() {
             const mid = from + Math.round(j * d / n);
             if (mid > pos) await c.page.clock.runFor(mid - pos);
             pos = mid;
-            r = await c.page.evaluate(() => window.__antwar.frame());
+            r = await c.page.evaluate(async () => {
+              const result = window.__antwar.frame(); await window.__antwarClipIcons!.settled(); return result;
+            });
           }
         }
         const jpeg = await c.page.screenshot({ type: "jpeg", quality: 95, clip: c.crop });
@@ -129,10 +175,11 @@ async function main() {
         assert.equal(r!.playbackMs, to - RENDER_DELAY_MS + firstTick * TICK_MS);
         assert.equal(r!.playbackTick, Math.floor(r!.playbackMs / TICK_MS));
         assert.equal(state.quality.tier, 0); assert.equal(state.board, "3d"); assert.match(state.legend!, /recording/i);
-        const png = await c.page.screenshot({ type: "png", clip: c.crop });
-        assert(png.length > 400_000, "board should be settled and painted");
+        const { board, dom } = await captureLayers(c.page, c.crop);
+        assert(board.length > 400_000, "board should be settled and painted");
         console.log(JSON.stringify({ k, mode, draws: observedDraws, clock: r!.clockMs, tick: r!.playbackTick, tier: state.quality.tier, seconds: times[mode].at(-1) }));
-        writeFileSync(join(dir, `${mode}-${k}.png`), png);
+        writeFileSync(join(dir, `${mode}-${k}.board.png`), board);
+        writeFileSync(join(dir, `${mode}-${k}.dom.json`), JSON.stringify(dom));
         if (mode === "after") jpegs.push(jpeg);
         from = to;
       }

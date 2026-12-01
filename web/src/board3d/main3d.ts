@@ -403,8 +403,9 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   const pixi = new Application();
   await pixi.init({ width: w, height: h, backgroundAlpha: 0, preference: "webgl", antialias: false, autoStart: false, resolution, autoDensity: true });
   pixi.ticker.stop();
-  mountIconDom(document);
-  void loadIcons();
+  const clipIcons = capture && replay ? window.__antwarClipIcons : undefined;
+  mountIconDom(document, clipIcons);
+  const iconLoads = loadIcons();
   pixi.canvas.style.cssText += ";position:fixed;left:0;top:0;pointer-events:none";
   document.body.append(pixi.canvas);
   pixi.canvas.addEventListener("webglcontextlost", () => giveUp("the overlay's WebGL context was lost"));
@@ -944,6 +945,7 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   window.__antwar = api;
 
   overlays.mountHud({ deck: true, replay: controls?.el ?? null, teamView: teamViewSelect, waiting: null });
+  if (clipIcons) { await iconLoads; await clipIcons.settled(); }
   client.resolveReady({
     rendererString,
     webgl2: engine.webGLVersion === 2,

@@ -16,10 +16,17 @@ export function domIcon(key: IconKey, markup: string, colour = "currentColor", r
   if (!definitions.has(markup)) definitions.set(markup, { key, markup, colour, region });
   return markup;
 }
+/** The clip harness can wait for mask I/O and its two paints without moving game time. */
+export interface ClipIconClock extends Pick<Window, "requestAnimationFrame" | "cancelAnimationFrame"> {
+  begin(): () => void;
+  settled(): Promise<void>;
+}
+declare global { interface Window { __antwarClipIcons?: ClipIconClock } }
 /** Only the watch view mounts this; shared close markup on other pages stays untouched. */
-export function mountIconDom(doc: Document): () => void {
+export function mountIconDom(doc: Document, clip?: ClipIconClock): () => void {
   const win = doc.defaultView;
   if (!win || !win.MutationObserver) return () => {};
+  const paints = clip ?? win;
   const state = iconMasks();
   const drawings: { def: Definition; svg: Element }[] = [];
   const parsed = new Set<string>();
@@ -46,6 +53,7 @@ export function mountIconDom(doc: Document): () => void {
     ink.append(flood, composite); defs.append(ink); layer.setAttribute("filter", `url(#${ink.id})`);
     const opaque = `rgb(from ${colour} r g b / 1)`;
     let cancelled = false, broken = false, remaining = urls.length, frame = 0;
+    const done = clip?.begin();
     const cleanups: (() => void)[] = [], starts: (() => void)[] = [];
     for (const [index, src] of urls.entries()) {
       const mask = doc.createElementNS(ns, "mask"), image = doc.createElementNS(ns, "image");
@@ -64,20 +72,20 @@ export function mountIconDom(doc: Document): () => void {
         if (cancelled || broken || --remaining !== 0) return;
         // These are the actual rendered mask images, not a separate cache probe.
         layer.style.removeProperty("visibility");
-        frame = win!.requestAnimationFrame(() => {
-          frame = win!.requestAnimationFrame(() => { if (!cancelled && node.isConnected) hide(); });
+        frame = paints.requestAnimationFrame(() => {
+          frame = paints.requestAnimationFrame(() => { if (!cancelled && node.isConnected) hide(); done?.(); });
         });
       };
-      const error = () => { broken = true; failed.add(src); };
+      const error = () => { broken = true; failed.add(src); done?.(); };
       image.addEventListener("load", loaded, { once: true }); image.addEventListener("error", error, { once: true });
       cleanups.push(() => { image.removeEventListener("load", loaded); image.removeEventListener("error", error); });
-      starts.push(() => { if (failed.has(src)) broken = true; else image.setAttribute("href", src); });
+      starts.push(() => { if (failed.has(src)) { broken = true; done?.(); } else image.setAttribute("href", src); });
       mask.append(image); defs.append(mask); layer.append(rect);
     }
     return {
       layer,
       start: () => { for (const start of starts) start(); },
-      restore: () => { cancelled = true; win!.cancelAnimationFrame(frame); for (const cleanup of cleanups) cleanup(); layer.remove(); },
+      restore: () => { cancelled = true; paints.cancelAnimationFrame(frame); done?.(); for (const cleanup of cleanups) cleanup(); layer.remove(); },
     };
   }
   function index() {
