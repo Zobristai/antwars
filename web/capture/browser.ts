@@ -109,7 +109,7 @@ export function chromiumLaunch(browser: Browser): ChromiumLaunch {
 function hardwareRenderer(name: string): boolean {
   // Fail closed on masked strings, virtual/software adapters and unknown devices.
   if (/swiftshader|llvmpipe|softpipe|software|swrast|lavapipe|basic render|virtualbox|svga3d|virgl|warp\b|synthetic|emulat/i.test(name)) return false;
-  return /\b(?:Apple (?:M\d+|A\d+|GPU)|NVIDIA|GeForce|Quadro|Radeon|Intel(?:\(R\))? (?:Arc|Iris|U?HD|Graphics)|Adreno|Mali|PowerVR)\b/i.test(name);
+  return /\b(?:Apple (?:M\d+|A\d+|GPU)|NVIDIA|GeForce|Quadro|Radeon|Intel(?:\(R\))? (?:Arc|Iris|Xe|U?HD|Graphics)|Adreno|Mali|PowerVR)\b/i.test(name);
 }
 
 /** webgl false deliberately disables WebGL for evidence checks. Only clip capture probes the GPU. */

@@ -23,6 +23,14 @@ describe("clip browser", () => {
     expect(checkRenderer(software, undefined, browser)).not.toBeNull();
     expect(checkRenderer(gpu)).not.toBeNull(); // independent software-only evidence
   });
+  it("keeps the probed Intel Xe adapter", async () => {
+    const xe = "ANGLE (Intel, Intel(R) Xe Graphics, OpenGL 4.6)";
+    const probe = fakeBrowser(xe), launch = vi.spyOn(chromium, "launch").mockResolvedValue(probe as unknown as Browser);
+    const browser = await launchBrowser({ clip: true });
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(checkRenderer(xe, undefined, browser)).toBeNull();
+    expect(checkRenderer(software, undefined, browser)).not.toBeNull();
+  });
   it.each(["", "WebKit WebGL", "ANGLE (unknown device)", "WebGL 2.0", "ANGLE (Mesa, softpipe)", software, "Mesa llvmpipe", "ANGLE (Microsoft Basic Render Driver)"])("relaunches in verified SwiftShader on %j", async name => {
     const probe = fakeBrowser(name), fallback = fakeBrowser(software);
     const launch = vi.spyOn(chromium, "launch").mockResolvedValueOnce(probe as unknown as Browser).mockResolvedValueOnce(fallback as unknown as Browser);
