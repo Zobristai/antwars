@@ -36,6 +36,7 @@ export const HOUSE_LABELS: Readonly<Record<string, HouseLabel>> = Object.freeze(
   "glm-5-4-low": label("GLM-5.4", "low"),
   "glm-5-4-high": label("GLM-5.4", "high"),
   "glm-5-4-max": label("GLM-5.4", "max"),
+  "global-amazon-ergo-1-0": label("Amazon Ergo", null, "standard"),
   "k3-1-pro": label("K3.1 Pro", "max"),
   "muse-spark-1-3": label("Muse Spark 1.3", "max"),
   "muse-wonder-1-0": label("Muse Wonder 1.0", "max"),

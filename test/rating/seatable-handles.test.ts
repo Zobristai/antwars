@@ -98,6 +98,11 @@ describe("every seatable handle has a HOUSE_LABELS row", () => {
     expect(houseLabel(`antwars/${handle}`)).toEqual({ thinkingLevel: level, serviceTier: "fast" });
   });
 
+  it("labels Amazon Ergo with no effort and the Standard tier", () => {
+    expect(houseDisplayName("antwars/global-amazon-ergo-1-0")).toBe("Amazon Ergo");
+    expect(houseLabel("antwars/global-amazon-ergo-1-0")).toEqual({ thinkingLevel: null, serviceTier: "standard" });
+  });
+
   it("fails for a seatable handle without a row, naming it", () => {
     expect(unlabelled([...SEATABLE, "new-model-without-a-row"])).toEqual(["new-model-without-a-row"]);
     expect(unlabelled(["toString", "constructor"])).toEqual(["toString", "constructor"]);
