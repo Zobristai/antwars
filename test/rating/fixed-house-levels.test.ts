@@ -32,6 +32,7 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "glm-5-4-low": ["low", null, "GLM-5.4", ["low", "retired"]],
   "glm-5-4-high": ["high", null, "GLM-5.4", ["high", "retired"]],
   "glm-5-4-max": ["max", null, "GLM-5.4", ["max"]],
+  "global-amazon-ergo-1-0": [null, "standard", "Amazon Ergo", []],
   "k3-1-pro": ["max", null, "K3.1 Pro", ["max"]],
   "muse-spark-1-3": ["max", null, "Muse Spark 1.3", ["max"]],
   "muse-wonder-1-0": ["max", null, "Muse Wonder 1.0", ["max"]],
