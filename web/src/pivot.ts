@@ -70,6 +70,7 @@ interface RedrawInputs {
   facings?: ReadonlyMap<number, FacingTrail>;
   travel?: ReadonlyMap<number, Trail>; // absent across a gap, even when facing carries through
   hasLookahead: boolean;
+  waypoints?: readonly { index: Tick["index"]; ants: Pick<StreamAnts, "x" | "y"> }[];
 }
 interface Interval { trails: Map<number, Trail>; facings: Map<number, FacingTrail>; span: number; full: boolean; redraw?: RedrawInputs }
 export interface TravelFrame {
@@ -367,6 +368,9 @@ export class Pivots {
     // Never infer motion across a missing message. A full snapshot resets the owner.
     if (span > TICK_MS) { this.intervals.set(A, result); return result; }
     const ground = this.ground(A.board.setup), obstacles = ground.obstacles;
+    const waypointTicks = redraw?.waypoints ?? ticks;
+    const waypointAt = redraw?.waypoints ? waypointTicks.length - 1 : at;
+    const waypointStart = Math.max(0, waypointAt - 8);
     for (let i = 0; i < A.ants.count; i++) {
       const id = A.ants.id[i]!, j = B?.index.get(id), z = C?.index.get(id);
       const ax = A.ants.x[i]! / SUB_TILE, ay = A.ants.y[i]! / SUB_TILE;
@@ -477,8 +481,13 @@ export class Pivots {
           if (!visible(s.x, s.y, tx, ty, obstacles)) {
             tx = s.x; ty = s.y;
             // Follow a visible recorded waypoint instead of cutting across water.
-            for (let q = at; q >= Math.max(0, at - 8); q--) {
-              const tick = ticks[q]!, p = tick.index.get(id);
+            // A skipped interval only needs this history if it actually consults it. Keep the
+            // original bounded window of positions, not whole ticks with boards and trail grids.
+            if (result.redraw && !result.redraw.waypoints) {
+              result.redraw.waypoints = ticks.slice(waypointStart, at + 1).map(({ index, ants: { x, y } }) => ({ index, ants: { x, y } }));
+            }
+            for (let q = waypointAt; q >= waypointStart; q--) {
+              const tick = waypointTicks[q]!, p = tick.index.get(id);
               if (p === undefined) continue;
               const x = tick.ants.x[p]! / SUB_TILE, y = tick.ants.y[p]! / SUB_TILE;
               if (distanceOf(x - s.x, y - s.y) > 1e-8 && visible(s.x, s.y, x, y, obstacles)) { tx = x; ty = y; break; }

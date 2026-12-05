@@ -128,6 +128,27 @@ it("redraws with the lookahead available on the first pass, not a later arrival"
   expect(pose(sample(pb, 450))).toEqual(expected);
 });
 
+it("redraws a blocked travel chord with the same visible waypoints after trimming", () => {
+  const points = [[4.6, 6.05], [5.8, 6.05], [5.8, 6.05], [6.05, 6.05], [6.05, 4.2], [5.8, 3.95],
+    [6.05, 3.95], [6.05, 4.2], [6.05, 3.95], [5.8, 3.95], [5.8, 3.95]] as const;
+  const rows = points.map(([x, y], tick) => {
+    const row = message(tick, { full: tick === 0 });
+    if (row.full) row.full.setup.terrain = { mapId: "water", mapName: "Water", water: [[4, 4, 2, 2]] };
+    row.ants = { count: 1, id: Uint32Array.of(1), x: Uint16Array.of(Math.round(x * SUB_TILE)), y: Uint16Array.of(Math.round(y * SUB_TILE)),
+      heading: Uint8Array.of(0), colony: Uint8Array.of(0), agent: Int16Array.of(-1), carrying: Uint8Array.of(0), caste: Uint8Array.of(0) };
+    return row;
+  });
+  const direct = sample(playback(rows), 599), pb = playback(rows);
+  sample(pb, 900);
+  const backward = sample(pb, 599);
+  // Both orders draw this position and walk frame on main.
+  expect(direct.drawX![0]).toBeCloseTo(6.008963012740501, 10);
+  expect(direct.drawY![0]).toBeCloseTo(4.8922293188362245, 10);
+  expect(direct.walk[0]).toBe(1);
+  expect(pose(backward)).toEqual(pose(direct));
+  expect(backward.walk[0]).toBe(direct.walk[0]);
+});
+
 it("retains main's body-turn cap beyond the legacy bounds on the 128×96 board", () => {
   const rows = Array.from({ length: 12 }, (_, tick) => {
     const row = message(tick, { full: tick === 0, heading: tick ? 128 : 0, x: 100 });
