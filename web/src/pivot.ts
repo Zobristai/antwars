@@ -3,6 +3,7 @@
  * the same trajectory, rather than integrating a different filter per renderer.
  */
 import { SUB_TILE, type StreamAnts, type StreamSetup } from "../../src/live/format.ts";
+import { MAX_BOARD_SIDE_TILES } from "../../src/sim/mapBoard.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
 import { adjacentWithSlack, type Engagement } from "./bite.ts";
 import { isAirborne } from "./flyer-state.ts";
@@ -20,6 +21,8 @@ const POSITION_STEER_PER_MS = Math.PI / 200;
 const CATCHUP_PER_MS = 0.0042;
 const MOVE_CONE = Math.PI / 3; // 30 degrees spare for a rounded 30 fps observation.
 const EPS = 1e-6;
+/** Shared, never written: an interval built without dense samples keeps only its end state. */
+const NO_VALUES = new Float64Array(0), NO_MOVING = new Uint8Array(0);
 const delta = (a: number, b: number) => {
   const d = (b - a) % (2 * Math.PI);
   return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d;
@@ -68,16 +71,57 @@ export interface TravelFrame {
   walk: Uint8Array;
 }
 
+/** One rectangle's chord test, unchanged: the chord [a, b] meets [x, x + w] x [y, y + h]. */
+function cuts(ax: number, ay: number, bx: number, by: number, x: number, y: number, w: number, h: number): boolean {
+  let lo = 0, hi = 1;
+  const dx = bx - ax, dy = by - ay;
+  if (Math.abs(dx) < 1e-12) { if (ax < x || ax >= x + w) return false; }
+  else { const a = (x - ax) / dx, b = (x + w - ax) / dx; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b)); }
+  if (Math.abs(dy) < 1e-12) { if (ay < y || ay >= y + h) return false; }
+  else { const a = (y - ay) / dy, b = (y + h - ay) / dy; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b)); }
+  return hi >= lo && hi >= 0 && lo <= 1;
+}
+
+/** Cache only a broad phase. The margin includes chords and rectangles touching a bucket boundary;
+ * the original per-rectangle predicate still decides visibility. */
+const INDEX_CELL = 4, INDEX_MARGIN = 1e-6;
+const bucket = (v: number) => Math.floor(v / INDEX_CELL);
+interface RectIndex { rects: readonly Rect[]; cols: number; rows: number; cells: Rect[][] | null }
+function rectIndex(rects: readonly Rect[], setup: StreamSetup): RectIndex {
+  const cols = bucket(setup.mapW) + 1, rows = bucket(setup.mapH) + 1;
+  const index: RectIndex = { rects, cols, rows, cells: null };
+  // A nonstandard recording must not turn remote coordinates into a large allocation.
+  if (!rects.length || setup.mapW > MAX_BOARD_SIDE_TILES || setup.mapH > MAX_BOARD_SIDE_TILES) return index;
+  const cells: Rect[][] = Array.from({ length: cols * rows }, () => []);
+  let entries = 0;
+  for (const rect of rects) {
+    const [x, y, w, h] = rect;
+    if (x < 0 || y < 0 || x + w > setup.mapW || y + h > setup.mapH) return index;
+    const left = Math.max(0, bucket(x - INDEX_MARGIN)), right = Math.min(cols - 1, bucket(x + w + INDEX_MARGIN));
+    const top = Math.max(0, bucket(y - INDEX_MARGIN)), bottom = Math.min(rows - 1, bucket(y + h + INDEX_MARGIN));
+    entries += (right - left + 1) * (bottom - top + 1);
+    // Keep index storage linear even for maps made of many overlapping, board-sized obstacles.
+    if (entries > cells.length + 16 * rects.length) return index;
+    for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) cells[r * cols + c]!.push(rect);
+  }
+  return { rects, cols, rows, cells };
+}
+
 /** A catch-up chord may not cut an obstacle corner, even if its endpoints are dry. */
-function visible(ax: number, ay: number, bx: number, by: number, rects: readonly Rect[]): boolean {
-  for (const [x, y, w, h] of rects) {
-    let lo = 0, hi = 1;
-    const dx = bx - ax, dy = by - ay;
-    if (Math.abs(dx) < 1e-12) { if (ax < x || ax >= x + w) continue; }
-    else { const a = (x - ax) / dx, b = (x + w - ax) / dx; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b)); }
-    if (Math.abs(dy) < 1e-12) { if (ay < y || ay >= y + h) continue; }
-    else { const a = (y - ay) / dy, b = (y + h - ay) / dy; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b)); }
-    if (hi >= lo && hi >= 0 && lo <= 1) return false;
+function visible(ax: number, ay: number, bx: number, by: number, index: RectIndex): boolean {
+  if (!index.rects.length) return true;
+  const left = Math.max(0, bucket(Math.min(ax, bx) - INDEX_MARGIN)), right = Math.min(index.cols - 1, bucket(Math.max(ax, bx) + INDEX_MARGIN));
+  const top = Math.max(0, bucket(Math.min(ay, by) - INDEX_MARGIN)), bottom = Math.min(index.rows - 1, bucket(Math.max(ay, by) + INDEX_MARGIN));
+  if (!index.cells || !Number.isFinite(ax + ay + bx + by)) {
+    for (const q of index.rects) if (cuts(ax, ay, bx, by, q[0], q[1], q[2], q[3])) return false;
+    return true;
+  }
+  for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) {
+    const list = index.cells[r * index.cols + c]!;
+    for (let k = 0; k < list.length; k++) {
+      const q = list[k]!;
+      if (cuts(ax, ay, bx, by, q[0], q[1], q[2], q[3])) return false;
+    }
   }
   return true;
 }
@@ -85,7 +129,7 @@ function visible(ax: number, ay: number, bx: number, by: number, rects: readonly
 type Point = readonly [number, number];
 interface GroundRoute { points: readonly Point[]; length: number }
 interface GroundPaths {
-  rects: readonly Rect[];
+  obstacles: RectIndex;
   clear(a: Point, b: Point): boolean;
   route(a: Point, b: Point): GroundRoute | null;
 }
@@ -154,7 +198,7 @@ function groundPaths(setup: StreamSetup): GroundPaths {
     }
     return { points, length: points.slice(1).reduce((sum, p, i) => sum + pointDistance(points[i]!, p), 0) };
   };
-  return { rects, clear, route };
+  return { obstacles: rectIndex(rects, setup), clear, route };
 }
 
 function groundPoint(route: GroundRoute, distance: number): Point {
@@ -189,7 +233,7 @@ export class Pivots {
     let result: Interval | undefined;
     for (let q = from; q <= at; q++) {
       const old = this.intervals.get(ticks[q]!);
-      result = old && (q !== at || old.full) ? old : this.build(ticks, q, q >= at - 8);
+      result = old && (q !== at || old.full) ? old : this.build(ticks, q, q === at);
       // A cold jump through a long recording needs only occasional end-state
       // checkpoints. Do not retain thousands of per-ant intermediate states.
       const previous = ticks[q - 1];
@@ -312,7 +356,7 @@ export class Pivots {
     const result: Interval = { trails: new Map(), facings: this.facing(A, B, C, prior, span, full, pairs), span, full };
     // Never infer motion across a missing message. A full snapshot resets the owner.
     if (span > TICK_MS) { this.intervals.set(A, result); return result; }
-    const ground = this.ground(A.board.setup), water = ground.rects;
+    const ground = this.ground(A.board.setup), obstacles = ground.obstacles;
     for (let i = 0; i < A.ants.count; i++) {
       const id = A.ants.id[i]!, j = B?.index.get(id), z = C?.index.get(id);
       const ax = A.ants.x[i]! / SUB_TILE, ay = A.ants.y[i]! / SUB_TILE;
@@ -323,10 +367,8 @@ export class Pivots {
       const ah = A.ants.heading[i]! / 256 * 2 * Math.PI;
       const bh = j === undefined ? ah : B!.ants.heading[j]! / 256 * 2 * Math.PI;
       const s: State = before ? { ...before } : { x: ax, y: ay, rotation: A.facing.get(id)?.rotation ?? ah, since: null, recovering: false };
-      // A jump need only advance old state, not allocate every unsampled frame.
-      // Retain dense samples for the reachable seek window; old intervals can
-      // regenerate them from their cached predecessor if explicitly requested.
-      const values = new Float64Array(full ? (span + 1) * 3 : 0), moving = new Uint8Array(full ? span + 1 : 0);
+      // Unsampled intervals carry only end state. A later sample rebuilds from the predecessor.
+      const values = full ? new Float64Array((span + 1) * 3) : NO_VALUES, moving = full ? new Uint8Array(span + 1) : NO_MOVING;
       let vx = z === undefined ? bx - ax : C!.ants.x[z]! / SUB_TILE - bx;
       let vy = z === undefined ? by - ay : C!.ants.y[z]! / SUB_TILE - by;
       if (distanceOf(vx, vy) < 1e-8) { vx = bx - ax; vy = by - ay; }
@@ -381,7 +423,7 @@ export class Pivots {
       if (span > 0 && facing?.target == null && !s.recovering && distanceOf(s.x - ax, s.y - ay) < 1e-10 &&
         distance / span <= CATCHUP_PER_MS && (distance === 0 ||
           (Math.abs(delta(s.rotation, motion)) <= MOVE_CONE && Math.abs(delta(guide, motion)) <= MOVE_CONE)) &&
-        visible(ax, ay, bx, by, water)) {
+        visible(ax, ay, bx, by, obstacles)) {
         const dh = delta(s.rotation, guide), initial = s.rotation;
         if (full) for (let ms = 1; ms <= span; ms++) {
           values[ms * 3] = ax + dx * ms / span; values[ms * 3 + 1] = ay + dy * ms / span;
@@ -396,7 +438,7 @@ export class Pivots {
         const time = A.tick * TICK_MS + ms, u = ms / span;
         const sx = ax + (bx - ax) * u, sy = ay + (by - ay) * u;
         const oldX = s.x, oldY = s.y;
-        const groundBlocked = !visible(oldX, oldY, sx, sy, water);
+        const groundBlocked = !visible(oldX, oldY, sx, sy, obstacles);
         const targetX = targetA === undefined ? 0 : A.ants.x[targetA]! + ((targetB === undefined ? A.ants.x[targetA]! : B!.ants.x[targetB]!) - A.ants.x[targetA]!) * u;
         const targetY = targetA === undefined ? 0 : A.ants.y[targetA]! + ((targetB === undefined ? A.ants.y[targetA]! : B!.ants.y[targetB]!) - A.ants.y[targetA]!) * u;
         // Bites checks interpolated adjacency too. A tick-confirmed pair that
@@ -417,19 +459,19 @@ export class Pivots {
           const dx = sx - s.x, dy = sy - s.y, distance = distanceOf(dx, dy);
           if (distance > 1e-8 && Math.abs(delta(s.rotation, Math.atan2(dy, dx))) <= MOVE_CONE) {
             const step = Math.min(CATCHUP_PER_MS, distance), x = s.x + dx / distance * step, y = s.y + dy / distance * step;
-            if (visible(s.x, s.y, x, y, water)) { s.x = x; s.y = y; }
+            if (visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
           }
           s.since = null;
         } else {
           let tx = sx, ty = sy;
-          if (!visible(s.x, s.y, tx, ty, water)) {
+          if (!visible(s.x, s.y, tx, ty, obstacles)) {
             tx = s.x; ty = s.y;
             // Follow a visible recorded waypoint instead of cutting across water.
             for (let q = at; q >= Math.max(0, at - 8); q--) {
               const tick = ticks[q]!, p = tick.index.get(id);
               if (p === undefined) continue;
               const x = tick.ants.x[p]! / SUB_TILE, y = tick.ants.y[p]! / SUB_TILE;
-              if (distanceOf(x - s.x, y - s.y) > 1e-8 && visible(s.x, s.y, x, y, water)) { tx = x; ty = y; break; }
+              if (distanceOf(x - s.x, y - s.y) > 1e-8 && visible(s.x, s.y, x, y, obstacles)) { tx = x; ty = y; break; }
             }
           }
           const ex = tx - s.x, ey = ty - s.y, distance = distanceOf(ex, ey);
@@ -451,7 +493,7 @@ export class Pivots {
           if (distance > 1e-8 && Math.abs(delta(s.rotation, Math.atan2(ey, ex))) <= MOVE_CONE) {
             const step = Math.min(CATCHUP_PER_MS, distance);
             const x = s.x + ex / distance * step, y = s.y + ey / distance * step;
-            if (visible(s.x, s.y, x, y, water)) { s.x = x; s.y = y; }
+            if (visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
           }
           if (distanceOf(sx - s.x, sy - s.y) <= EPS) s.since = null;
         }
