@@ -963,12 +963,16 @@ export class TickPreparation {
   private state: SpectatorState | null = null;
   private previous: { tick: number; board: Board } | null = null;
   private trailSeed = new Float32Array(0);
+  /** Indices of the seed's non-zero cells (any order): decay leaves a zero cell zero, so only these need it. */
+  private trailLive = new Int32Array(0);
+  private trailLiveCount = 0;
 
   prepare(m: StreamMessage): PreparedTick | null {
     if (m.full !== null) {
       this.state = new SpectatorState(cloneFull(m.full), m.tick, m.ants);
       this.previous = null;
       this.trailSeed = new Float32Array(0);
+      this.trailLiveCount = 0;
     } else {
       if (this.state === null || (this.previous && m.tick <= this.previous.tick)) return null;
       this.state.apply(m);
@@ -981,15 +985,27 @@ export class TickPreparation {
     const tw = board.setup.mapW * TRAIL_RES;
     const colonies = board.setup.queens.length;
     const size = tw * board.setup.mapH * TRAIL_RES * colonies;
-    if (this.trailSeed.length !== size) this.trailSeed = new Float32Array(size);
-    else if (prev) {
+    if (this.trailSeed.length !== size) {
+      this.trailSeed = new Float32Array(size);
+      this.trailLive = new Int32Array(size);
+      this.trailLiveCount = 0;
+    } else if (prev) {
       const decay = TRAIL_DECAY_PER_TICK ** (m.tick - prev.tick);
-      for (let i = 0; i < size; i++) this.trailSeed[i] = this.trailSeed[i]! * decay;
+      const seed = this.trailSeed, live = this.trailLive;
+      let n = this.trailLiveCount;
+      for (let q = 0; q < n;) {
+        const i = live[q]!;
+        seed[i] = seed[i]! * decay;
+        if (seed[i] === 0) live[q] = live[--n]!;
+        else q++;
+      }
+      this.trailLiveCount = n;
     }
     for (let i = 0; i < ants.count; i++) {
       const tx = Math.floor(ants.x[i]! * TRAIL_RES / SUB_TILE);
       const ty = Math.floor(ants.y[i]! * TRAIL_RES / SUB_TILE);
       const k = (ty * tw + tx) * colonies + ants.colony[i]!;
+      if (this.trailSeed[k] === 0) this.trailLive[this.trailLiveCount++] = k;
       this.trailSeed[k] = Math.min(1, this.trailSeed[k]! + TRAIL_DEPOSIT);
     }
     // Retain one reusable seed; transfer the tick's copy without detaching future preparation.

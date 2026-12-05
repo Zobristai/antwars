@@ -115,3 +115,7 @@ Run `node --import ./src/ts-resolve.mjs test/spectator/clip-capture-compare.ts` 
 - A snapshot of the unhidden overlay DOM. Text, SVG ring dash values, visibility, bounds and form state must match both controls exactly. Generated mask IDs are compared by the definitions they reference, not by their allocation numbers. Overlay compositing pixels are not compared.
 
 The diagnostic writes its comparison evidence and, on success, a decoded-and-checked MP4 under `out/clip-compare/`.
+
+### Checking late replay reconstruction
+
+Run `node --import ./src/ts-resolve.mjs test/spectator/replay-walk-digest.ts` with Node 24 for an opt-in check against the original replay output. It downloads the public match used above, verifies its SHA-256, then walks playback in steps of at most 250 ms. At every sample it hashes the clock, ant count, IDs, drawn positions, facing, walk frames and the complete trail array. The cumulative digests must match the pinned values at ticks 2,000 and 9738. The last step stops at the exact tick rather than stepping past it. This checks playback state, not browser pixels or rendering time.

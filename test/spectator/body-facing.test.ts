@@ -94,6 +94,61 @@ it("uses the selected continuous 540-degree/s rate, completing a half-turn after
   }
 });
 
+it("redraws the retained half-turn start after its predecessor is trimmed", () => {
+  const rows = Array.from({ length: 12 }, (_, tick) => message(tick, { full: tick === 0, heading: tick ? 128 : 0 }));
+  const pb = playback(rows);
+  sample(pb, 500);
+  const ordered = pose(sample(playback(rows), 100));
+  expect(ordered[5]).toBe(0);
+  expect(pose(sample(pb, 100))).toEqual(ordered);
+});
+
+it("redraws a skipped interval's position, facing and walk after a long forward walk", () => {
+  const rows = Array.from({ length: 68 }, (_, tick) => message(tick, {
+    full: tick === 0, x: 2 + Math.min(tick, 120 - tick) / 8,
+  }));
+  const pb = playback(rows), ordered = playback(rows);
+  for (let ms = 0; ms <= 6500; ms += 250) sample(pb, ms);
+  for (let ms = 0; ms <= 6100; ms += 100) sample(ordered, ms);
+  // Tick 61, in the middle of the reversal, is now the oldest retained tick.
+  for (const ms of [6100, 6142.5, 6199]) {
+    const got = sample(pb, ms), want = sample(ordered, ms);
+    expect(got.tick).toBe(61);
+    for (const id of [1, 2, 3]) expect(pose(got, id)).toEqual(pose(want, id));
+    expect(got.walk.subarray(0, got.count)).toEqual(want.walk.subarray(0, want.count));
+  }
+});
+
+it("redraws with the lookahead available on the first pass, not a later arrival", () => {
+  const rows = Array.from({ length: 6 }, (_, tick) => message(tick, { full: tick === 0, x: 2 + tick / 8 }));
+  const pb = playback(rows), ordered = playback(rows);
+  const expected = pose(sample(ordered, 450));
+  sample(pb, 500); // build tick 4 with its successor but no second lookahead message
+  pb.push(message(6, { x: 2 }), 600);
+  expect(pose(sample(pb, 450))).toEqual(expected);
+});
+
+it("redraws a blocked travel chord with the same visible waypoints after trimming", () => {
+  const points = [[4.6, 6.05], [5.8, 6.05], [5.8, 6.05], [6.05, 6.05], [6.05, 4.2], [5.8, 3.95],
+    [6.05, 3.95], [6.05, 4.2], [6.05, 3.95], [5.8, 3.95], [5.8, 3.95]] as const;
+  const rows = points.map(([x, y], tick) => {
+    const row = message(tick, { full: tick === 0 });
+    if (row.full) row.full.setup.terrain = { mapId: "water", mapName: "Water", water: [[4, 4, 2, 2]] };
+    row.ants = { count: 1, id: Uint32Array.of(1), x: Uint16Array.of(Math.round(x * SUB_TILE)), y: Uint16Array.of(Math.round(y * SUB_TILE)),
+      heading: Uint8Array.of(0), colony: Uint8Array.of(0), agent: Int16Array.of(-1), carrying: Uint8Array.of(0), caste: Uint8Array.of(0) };
+    return row;
+  });
+  const direct = sample(playback(rows), 599), pb = playback(rows);
+  sample(pb, 900);
+  const backward = sample(pb, 599);
+  // Both orders draw this position and walk frame on main.
+  expect(direct.drawX![0]).toBeCloseTo(6.008963012740501, 10);
+  expect(direct.drawY![0]).toBeCloseTo(4.8922293188362245, 10);
+  expect(direct.walk[0]).toBe(1);
+  expect(pose(backward)).toEqual(pose(direct));
+  expect(backward.walk[0]).toBe(direct.walk[0]);
+});
+
 it("retains main's body-turn cap beyond the legacy bounds on the 128×96 board", () => {
   const rows = Array.from({ length: 12 }, (_, tick) => {
     const row = message(tick, { full: tick === 0, heading: tick ? 128 : 0, x: 100 });
