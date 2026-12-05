@@ -64,7 +64,14 @@ function finishTravelTurn(history: FacingHistory, rotation: number): void {
   history.pending = null;
 }
 
-interface Interval { trails: Map<number, Trail>; facings: Map<number, FacingTrail>; span: number; full: boolean }
+// A skipped tick may become the oldest retained tick before it is first drawn. Keep the
+// original inputs by reference, not the predecessor Interval (which would chain history).
+interface RedrawInputs {
+  facings?: ReadonlyMap<number, FacingTrail>;
+  travel?: ReadonlyMap<number, Trail>; // absent across a gap, even when facing carries through
+  hasLookahead: boolean;
+}
+interface Interval { trails: Map<number, Trail>; facings: Map<number, FacingTrail>; span: number; full: boolean; redraw?: RedrawInputs }
 export interface TravelFrame {
   count: number; id: Uint32Array; x: Float32Array; y: Float32Array;
   drawX: Float64Array | null; drawY: Float64Array | null; drawRotation: Float64Array | null;
@@ -226,6 +233,7 @@ export class Pivots {
   private prepare(ticks: readonly Tick[], at: number): Interval {
     const cached = this.intervals.get(ticks[at]!);
     if (cached?.full) return cached;
+    if (cached?.redraw) return this.build(ticks, at, true, cached.redraw);
     let from = at;
     // Facing holds across a missing message; positional history still resets at
     // that boundary in build(). Reconstruct both from the nearest checkpoint.
@@ -242,13 +250,13 @@ export class Pivots {
     return result!;
   }
 
-  private facing(A: Tick, B: Tick | undefined, C: Tick | undefined, previous: Interval | undefined,
+  private facing(A: Tick, B: Tick | undefined, C: Tick | undefined, previous: ReadonlyMap<number, FacingTrail> | undefined,
     span: number, full: boolean, pairs: ReadonlyMap<number, Engagement>): Map<number, FacingTrail> {
     const trails = new Map<number, FacingTrail>();
     const reach = gridScale(A.board.setup);
     for (let i = 0; i < A.ants.count; i++) {
       const id = A.ants.id[i]!, j = B?.index.get(id), z = C?.index.get(id);
-      let rotation = previous?.facings.get(id)?.end ?? A.ants.heading[i]! / 256 * 2 * Math.PI;
+      let rotation = previous?.get(id)?.end ?? A.ants.heading[i]! / 256 * 2 * Math.PI;
       if (span > TICK_MS) {
         // No inferred facing or retained bite through missing messages. Keep
         // the last known body angle until a fresh tick supplies a new target.
@@ -268,7 +276,7 @@ export class Pivots {
       const targetA = pair ? A.index.get(pair.b) : undefined, targetB = pair ? B?.index.get(pair.b) : undefined;
       const values = full ? new Float64Array(span + 1) : null;
       if (values) values[0] = rotation;
-      const before = previous?.facings.get(id)?.history;
+      const before = previous?.get(id)?.history;
       // Nested records are immutable; rebuilding a cold interval cannot mutate
       // the checkpoint that a later seek will reconstruct from.
       const history: FacingHistory = before ? { ...before } : { canonical: null, goal: null, pending: null, qualified: null };
@@ -344,16 +352,18 @@ export class Pivots {
     return trails;
   }
 
-  private build(ticks: readonly Tick[], at: number, full: boolean): Interval {
+  private build(ticks: readonly Tick[], at: number, full: boolean, redraw?: RedrawInputs): Interval {
     const A = ticks[at]!, B = ticks[at + 1];
     const reach = gridScale(A.board.setup);
     const prior = at > 0 ? this.intervals.get(ticks[at - 1]!) : undefined;
-    const previous = at > 0 && ticks[at - 1]!.tick + 1 === A.tick ? prior : undefined;
+    const facings = redraw ? redraw.facings : prior?.facings;
+    const travel = redraw ? redraw.travel : at > 0 && ticks[at - 1]!.tick + 1 === A.tick ? prior?.trails : undefined;
     const span = B ? (B.tick - A.tick) * TICK_MS : 0;
-    const candidate = ticks[at + 2];
+    const candidate = redraw?.hasLookahead === false ? undefined : ticks[at + 2];
     const C = B && candidate?.tick === B.tick + 1 ? candidate : undefined;
     const pairs = new Map(A.engagements.map(p => [p.a, p]));
-    const result: Interval = { trails: new Map(), facings: this.facing(A, B, C, prior, span, full, pairs), span, full };
+    const result: Interval = { trails: new Map(), facings: this.facing(A, B, C, facings, span, full, pairs), span, full };
+    if (!full) result.redraw = { facings, travel, hasLookahead: !!C };
     // Never infer motion across a missing message. A full snapshot resets the owner.
     if (span > TICK_MS) { this.intervals.set(A, result); return result; }
     const ground = this.ground(A.board.setup), obstacles = ground.obstacles;
@@ -361,7 +371,7 @@ export class Pivots {
       const id = A.ants.id[i]!, j = B?.index.get(id), z = C?.index.get(id);
       const ax = A.ants.x[i]! / SUB_TILE, ay = A.ants.y[i]! / SUB_TILE;
       const bx = j === undefined ? ax : B!.ants.x[j]! / SUB_TILE, by = j === undefined ? ay : B!.ants.y[j]! / SUB_TILE;
-      const before = previous?.trails.get(id)?.end;
+      const before = travel?.get(id)?.end;
       let groundRouteUsed = false;
       if (!before && ax === bx && ay === by) continue; // Legacy stationary/combat-only frames need no travel filter.
       const ah = A.ants.heading[i]! / 256 * 2 * Math.PI;

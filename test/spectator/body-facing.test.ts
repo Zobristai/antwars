@@ -94,6 +94,40 @@ it("uses the selected continuous 540-degree/s rate, completing a half-turn after
   }
 });
 
+it("redraws the retained half-turn start after its predecessor is trimmed", () => {
+  const rows = Array.from({ length: 12 }, (_, tick) => message(tick, { full: tick === 0, heading: tick ? 128 : 0 }));
+  const pb = playback(rows);
+  sample(pb, 500);
+  const ordered = pose(sample(playback(rows), 100));
+  expect(ordered[5]).toBe(0);
+  expect(pose(sample(pb, 100))).toEqual(ordered);
+});
+
+it("redraws a skipped interval's position, facing and walk after a long forward walk", () => {
+  const rows = Array.from({ length: 68 }, (_, tick) => message(tick, {
+    full: tick === 0, x: 2 + Math.min(tick, 120 - tick) / 8,
+  }));
+  const pb = playback(rows), ordered = playback(rows);
+  for (let ms = 0; ms <= 6500; ms += 250) sample(pb, ms);
+  for (let ms = 0; ms <= 6100; ms += 100) sample(ordered, ms);
+  // Tick 61, in the middle of the reversal, is now the oldest retained tick.
+  for (const ms of [6100, 6142.5, 6199]) {
+    const got = sample(pb, ms), want = sample(ordered, ms);
+    expect(got.tick).toBe(61);
+    for (const id of [1, 2, 3]) expect(pose(got, id)).toEqual(pose(want, id));
+    expect(got.walk.subarray(0, got.count)).toEqual(want.walk.subarray(0, want.count));
+  }
+});
+
+it("redraws with the lookahead available on the first pass, not a later arrival", () => {
+  const rows = Array.from({ length: 6 }, (_, tick) => message(tick, { full: tick === 0, x: 2 + tick / 8 }));
+  const pb = playback(rows), ordered = playback(rows);
+  const expected = pose(sample(ordered, 450));
+  sample(pb, 500); // build tick 4 with its successor but no second lookahead message
+  pb.push(message(6, { x: 2 }), 600);
+  expect(pose(sample(pb, 450))).toEqual(expected);
+});
+
 it("retains main's body-turn cap beyond the legacy bounds on the 128×96 board", () => {
   const rows = Array.from({ length: 12 }, (_, tick) => {
     const row = message(tick, { full: tick === 0, heading: tick ? 128 : 0, x: 100 });
