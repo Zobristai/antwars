@@ -31,6 +31,7 @@ const RATED_OUTSIDE_DRAW: readonly string[] = [
   "qwen4-max-low", "qwen4-max-high", "qwen4-max-xhigh",
   "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
   "glm-5-4-low", "glm-5-4-high", "glm-5-4-max",
+  "gpt-6-2-sol-high", "gpt-6-3-astra-high",
 ];
 
 /** Every seatable handle: the launchable list, the index draw and the rated seats outside the draw, each once. */
@@ -101,6 +102,15 @@ describe("every seatable handle has a HOUSE_LABELS row", () => {
   it("labels Amazon Ergo with no effort and the Standard tier", () => {
     expect(houseDisplayName("antwars/global-amazon-ergo-1-0")).toBe("Amazon Ergo");
     expect(houseLabel("antwars/global-amazon-ergo-1-0")).toEqual({ thinkingLevel: null, serviceTier: "standard" });
+  });
+
+  it.each([
+    ["gpt-6-2-sol-high", "GPT-6.2 Sol"],
+    ["gpt-6-3-astra-high", "GPT-6.3 Astra"],
+  ])("names %s %s at high on the Standard tier", (handle, name) => {
+    expect(SEATABLE).toContain(handle);
+    expect(houseDisplayName(`antwars/${handle}`)).toBe(name);
+    expect(houseLabel(`antwars/${handle}`)).toEqual({ thinkingLevel: "high", serviceTier: "standard" });
   });
 
   it("fails for a seatable handle without a row, naming it", () => {
