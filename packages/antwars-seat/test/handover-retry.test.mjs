@@ -126,6 +126,38 @@ describe("a successful response ends without the requested reply", () => {
     expect(s.clock.now() - lost.at).toBeLessThan(60_000);
   });
 
+  it("repeats the handshake and resends the same rejoin if its reply and session are lost", async () => {
+    const s = await joinedSeat();
+    s.fake.expireSessions(); // The saved observe session is gone, so a rejoin is needed.
+    s.fake.outage({ ...noReply, ms: 1_000, on: "join" });
+    let replaced = false;
+    s.clock.onAdvance(() => {
+      if (!replaced && s.fake.outageHits.length) {
+        replaced = true;
+        s.fake.expireSessions(); // The new session is retired during that rejoin.
+      }
+    });
+    const result = await run(s, "observe", "--raw");
+    expect(result.exit).toBe(0);
+    expectSeatView(result.output);
+    expect(result.calls).toEqual(["initialize", "initialize", "join", "observe"]);
+    const [lost] = s.fake.outageHits;
+    expect(lost.callId).toEqual(expect.any(String));
+    expect(s.fake.toolCalls("join").at(-1).callId).toBe(lost.callId);
+    expect(result.elapsedMs).toBeLessThan(60_000);
+  });
+
+  it("does not send an order past its deadline when not_applied follows a missing reply", async () => {
+    const s = await joinedSeat({ notApplied: { tool: "order", times: 1, retryAfterMs: 70_000 } });
+    s.fake.outage({ ...noReply, ms: 1_000, on: "order" });
+    const result = await run(s, "order", "--ants", "[1,2]", "--tileX", "7", "--tileY", "1");
+    expect(result.exit).toBe(1);
+    expect(result.output).toContain("timeout");
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBe(60_000);
+    expect(s.fake.toolCalls("order")).toHaveLength(1); // Only the not_applied response.
+    expect(s.fake.orders()).toEqual([]);
+  });
+
   it("reports the missing reply when empty responses exhaust the original deadline", async () => {
     const s = await joinedSeat();
     s.fake.outage({ status: 204, rawBody: "", ms: 120_000, on: "observe" });
