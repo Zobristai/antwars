@@ -102,6 +102,52 @@ describe.each([500, 502, 504])("a transient HTTP %i during the first join", (sta
   });
 });
 
+describe("a successful response ends without the requested reply", () => {
+  const noReply = { status: 200, rawBody: ": keepalive\n\n", contentType: "text/event-stream" };
+
+  it("finishes the first join through a reply-less stream, a 503 and a forgotten session", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ ...noReply, ms: 1_000, on: "join", matchOnly: true });
+    s.fake.outage({ status: 503, ms: 1_000, on: "join", matchOnly: true });
+    // The replacement server does not know the session that opened the stream.
+    s.clock.onAdvance(() => { if (s.fake.outageHits.length === 1) s.fake.expireSessions(); });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits.map((hit) => hit.kind)).toEqual([200, 503]);
+    const [lost, retried] = s.fake.outageHits;
+    expect(lost.callId).toEqual(expect.any(String));
+    expect(retried.callId).toBe(lost.callId);
+    expect(retried.at - lost.at).toBeGreaterThanOrEqual(1_000);
+    expect(progressEntries(s).filter((e) => e.step === "session_gone").map((e) => e.method)).toEqual(["tools/call"]);
+    const joins = s.fake.toolCalls("join");
+    expect(joins).toHaveLength(2); // The fresh session's re-join, then the original command.
+    expect(joins[1].callId).toBe(lost.callId);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - lost.at).toBeLessThan(60_000);
+  });
+
+  it("reports the missing reply when empty responses exhaust the original deadline", async () => {
+    const s = await joinedSeat();
+    s.fake.outage({ status: 204, rawBody: "", ms: 120_000, on: "observe" });
+    const result = await run(s, "observe");
+    expect(result.exit).toBe(1);
+    expect(result.output).toBe("antwars-seat observe: tools/call: no JSON-RPC reply in response\n");
+    const hits = s.fake.outageHits;
+    expect(hits.length).toBeGreaterThan(1);
+    expect(s.clock.now() - hits[0].at).toBe(60_000);
+    expect(hits.at(-1).at - hits[0].at).toBeLessThan(60_000);
+  });
+
+  it("does not retry a reply-less entry response", async () => {
+    const s = await joinedSeat();
+    s.fake.outage({ ...noReply, ms: 60_000, on: "queue_status" });
+    const result = await run(s, "leave");
+    expect(result.exit).toBe(1);
+    expect(result.output).toBe("antwars-seat leave: tools/call: no JSON-RPC reply in response\n");
+    expect(s.fake.outageHits).toHaveLength(1);
+  });
+});
+
 describe("terminal match HTTP failures", () => {
   it("keeps a short-key seat playable and omits the failure body from logs and status", async () => {
     const key = "Q~!";
