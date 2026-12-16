@@ -126,6 +126,19 @@ describe("a successful response ends without the requested reply", () => {
     expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "entry", method: "initialize", kind: 200 })]);
   });
 
+  it("joins with the original call id after a truncated JSON reply", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: '{"jsonrpc":"2.0","id":', contentType: "application/json", ms: 1_000, on: "join", matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits).toHaveLength(1);
+    const [lost] = s.fake.outageHits;
+    expect(lost.callId).toMatch(/\S/);
+    expect(s.fake.toolCalls("join")).toEqual([expect.objectContaining({ callId: lost.callId })]);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - lost.at).toBeLessThan(60_000);
+  });
+
   it("finishes the first join through a reply-less stream, a 503 and a forgotten session", async () => {
     const s = await preparedSeat();
     s.fake.outage({ ...noReply, ms: 1_000, on: "join", matchOnly: true });

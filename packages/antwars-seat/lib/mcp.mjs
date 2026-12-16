@@ -250,8 +250,13 @@ export class McpClient {
       }
       let reply;
       if (failure === null && response.ok && expectReply) {
-        // A retiring server can end a successful HTTP response before sending the reply.
-        reply = this.inCommand && text.trim() === "" ? null : rpcReply(response.headers.get("content-type"), text, body.id);
+        try {
+          reply = rpcReply(response.headers.get("content-type"), text, body.id);
+        } catch (error) {
+          // A retiring match server can end a successful response partway through its JSON.
+          if (!this.inCommand || !(error instanceof SyntaxError)) throw error;
+          reply = null;
+        }
         if (reply === null) {
           if (this.inCommand) this.missingReplyMet = true;
           failure = new Error(`${body.method}: no JSON-RPC reply in response`);
