@@ -4,6 +4,7 @@
 // No dependencies, so it runs from an empty seat folder.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { STATUS_CODES } from "node:http";
 import { redact } from "./redact.mjs";
 
 export const PROTOCOL_VERSION = "2025-06-18";
@@ -264,12 +265,12 @@ export class McpClient {
     return this.clock.timeout ? this.clock.timeout(ms) : AbortSignal.timeout(ms);
   }
 
-  /** Only log a match HTTP failure once recovery is exhausted. Redact before cutting through a possible key. */
+  /** On final failure, recognize known status text but never copy arbitrary response bytes into the log. */
   #httpError(method, response, text, label = method) {
     if (!response.ok && this.retryWindowMs > 0) {
-      const detail = this.allowBodyExcerpt
-        ? { bodyExcerpt: redact(text).slice(0, BODY_EXCERPT_LIMIT) }
-        : { note: "Response body omitted: seat key cannot be redacted." };
+      const phrase = this.allowBodyExcerpt && [STATUS_CODES[response.status], `HTTP ${response.status}`]
+        .find((candidate) => candidate && text.includes(candidate));
+      const detail = phrase ? { bodyExcerpt: redact(phrase).slice(0, BODY_EXCERPT_LIMIT) } : { note: "Response body omitted." };
       this.log("http_failure", { method, status: response.status, ...detail });
     }
     return new McpHttpError(response.status, `${label} failed: HTTP ${response.status}`);

@@ -111,6 +111,10 @@ function withStatusLock(env, fn) {
   }
 }
 
+// A fresh run starts over. Outside one, only an explicit setup, lobby creation or queue departure
+// starts a different activity. Leave observer, transport and other diagnostics in history after match_over.
+const NEW_ACTIVITIES = new Set(["setup", "lobby_created", "left_queue"]);
+
 function writeProgress(step, detail, env, status) {
   const at = new Date().toISOString();
   const line = redact(JSON.stringify({ at, step, ...detail }));
@@ -127,7 +131,9 @@ function writeProgress(step, detail, env, status) {
 export function progress(step, detail = {}, env = process.env, { fresh = false, historyOnly = false } = {}) {
   return withStatusLock(env, () => {
     if (historyOnly) return writeProgress(step, detail, env);
-    return writeProgress(step, detail, env, fresh ? {} : readJson(statePath("status.json", env), {}));
+    const current = fresh ? {} : readJson(statePath("status.json", env), {});
+    if (current.step === "match_over" && !NEW_ACTIVITIES.has(step)) return writeProgress(step, detail, env);
+    return writeProgress(step, detail, env, current);
   });
 }
 

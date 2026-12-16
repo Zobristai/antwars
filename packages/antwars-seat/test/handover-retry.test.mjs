@@ -62,9 +62,13 @@ async function joinedSeat(fakeOptions = {}) {
   return s;
 }
 
-function httpFailures(s) {
+function progressEntries(s) {
   return readFileSync(join(s.dir, "state", "progress.log"), "utf8").trim().split("\n")
-    .map((line) => JSON.parse(line)).filter((event) => event.step === "http_failure");
+    .map((line) => JSON.parse(line));
+}
+
+function httpFailures(s) {
+  return progressEntries(s).filter((event) => event.step === "http_failure");
 }
 
 /** One agent command: exit code, fake time taken, everything printed, and the requests the fake answered normally. */
@@ -117,6 +121,25 @@ describe("terminal match HTTP failures", () => {
     }
   });
 
+  it("omits an unrecognized failure body containing a JSON-escaped seat key", async () => {
+    const s = await joinedSeat();
+    const encoded = "\\u0073" + KEY.slice(1);
+    const rawBody = `{"detail":"${encoded}"}`;
+    expect(JSON.parse(rawBody).detail).toBe(KEY);
+    s.fake.outage({ status: 403, ms: 1, on: "observe", rawBody });
+    expect((await run(s, "observe")).exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ status: 403, note: "Response body omitted." });
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), status.output]) {
+      expect(output).not.toContain(KEY.slice(1)); // common to the plain and escaped spelling
+    }
+  });
+
   it("appends a failure after match_over without replacing the terminal status", async () => {
     const s = await joinedSeat({ matchOverAfterObserves: 1 });
     expect((await run(s, "observe")).exit).toBe(0);
@@ -130,18 +153,32 @@ describe("terminal match HTTP failures", () => {
     expect(s.state("status.json")).toEqual(before);
   });
 
-  it.each(["initialize", "notifications/initialized", "join"])("logs only the last response to %s, redacting before truncation", async (on) => {
+  it("keeps retry and recovery notices in history after match_over", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    const before = s.state("status.json");
+    expect(before.step).toBe("match_over");
+    const seenDuringRetry = [];
+    s.clock.onAdvance(() => seenDuringRetry.push(s.state("status.json")));
+    s.fake.outage({ status: 502, ms: 1_000, on: "observe" });
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(progressEntries(s).slice(-2).map((e) => e.step)).toEqual(["server_unavailable", "server_available"]);
+    expect(seenDuringRetry.length).toBeGreaterThan(0);
+    for (const state of seenDuringRetry) expect(state).toEqual(before);
+    expect(s.state("status.json")).toEqual(before);
+  });
+
+  it.each(["initialize", "notifications/initialized", "join"])("logs only known HTTP text from the last response to %s", async (on) => {
     const s = await preparedSeat();
-    // The JSON opening quote counts too: the key starts at offset 245, across the excerpt boundary.
     const prefix = "x".repeat(244);
     s.fake.outage({ status: 502, ms: 1_000, on, matchOnly: true, payload: "first attempt" });
-    s.fake.outage({ status: 504, ms: 120_000, on, matchOnly: true, payload: prefix + KEY + "end of response" });
+    s.fake.outage({ status: 504, ms: 120_000, on, matchOnly: true, payload: prefix + KEY + "Gateway Timeout" });
     const result = await run(s, "go");
     expect(result.exit).toBe(1);
     expect(s.clock.now() - s.fake.outageHits[0].at).toBeLessThanOrEqual(60_000);
     expect(s.fake.outageHits.at(-1).kind).toBe(504);
     expect(httpFailures(s)).toEqual([expect.objectContaining({
-      server: "match", method: on === "join" ? "tools/call" : on, status: 504, bodyExcerpt: `"${prefix}[redacted]e`,
+      server: "match", method: on === "join" ? "tools/call" : on, status: 504, bodyExcerpt: "Gateway Timeout",
     })]);
   });
 });
