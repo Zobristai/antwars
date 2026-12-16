@@ -4,6 +4,7 @@
 // No dependencies, so it runs from an empty seat folder.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { redact } from "./redact.mjs";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 /**
@@ -17,9 +18,9 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** How long one match command rides out a server handover, from its first send. */
 export const HANDOVER_RETRY_MS = 60_000;
 const RETRY_DELAY_MS = 1_000;
-// A handover, seen from here: the retiring server's or Cloud Run's own 503 and 429, a request that gets no
-// answer in time, and connections refused or cut while one server replaces another.
-const TRANSIENT_STATUSES = new Set([429, 503]);
+// Either the match server or its gateway can fail temporarily during a handover.
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+const BODY_EXCERPT_LIMIT = 256;
 const TRANSIENT_CONNECTION_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"]);
 /** Match-server answers that mean the call was not applied and may be sent again after retryAfterMs. */
 const RESEND_CODES = new Set(["call_rate", "not_applied"]);
@@ -133,7 +134,7 @@ export function errorCode(data) {
  * handshake again inside a command's retry window (see initialize).
  * With retryWindowMs (the match client), each command (callTool, listTools)
  * fixes a deadline that far after its first send, and every send inside it,
- * including a reconnect's initialize and re-join, retries 503, 429, timeouts
+ * including a reconnect's initialize and re-join, retries transient HTTP statuses, timeouts
  * and refused or cut connections until then (see post).
  */
 export class McpClient {
@@ -176,7 +177,7 @@ export class McpClient {
    * lobby_loading resend): wait ms, then send. That one send keeps the answer's
    * own bound, so it is made even past the command's deadline. A
    * lobby_loading answer to a reconnect's re-join also lets the call that
-   * completes that reconnect go. Once the command has met a 503, 429, timeout or
+   * completes that reconnect go. Once the command has met a transient HTTP status, timeout or
    * refused or cut connection, lobby_loading lifts nothing: the 60 s deadline
    * stays, and the wait ends at it, where the call reports the error.
    */
@@ -193,7 +194,7 @@ export class McpClient {
   }
 
   /**
-   * One HTTP send. Inside a command's retry window a 503, 429, timeout or
+   * One HTTP send. Inside a command's retry window a transient HTTP status, timeout or
    * refused or cut connection is sent again every second while the deadline
    * has not passed; then the last answer or error is reported exactly as
    * without retrying. An attempt times out at min(30 s, time left). Once the
@@ -203,7 +204,7 @@ export class McpClient {
    * timeout error. The one exception is a send the server asked for
    * (resendAfter): it keeps that answer's own bound past the deadline,
    * as a single 30 s attempt, as today; the sends after it do not. A lobby_loading
-   * answer met after a 503, 429, timeout or refused or cut connection in the
+   * answer met after a transient HTTP status, timeout or refused or cut connection in the
    * same command is no such exception.
    */
   async post(body, { withSession = true } = {}) {
@@ -262,6 +263,14 @@ export class McpClient {
     return this.clock.timeout ? this.clock.timeout(ms) : AbortSignal.timeout(ms);
   }
 
+  /** Only log a match HTTP failure once recovery is exhausted. Redact before cutting through a possible key. */
+  #httpError(method, response, text, label = method) {
+    if (!response.ok && this.retryWindowMs > 0) {
+      this.log("http_failure", { method, status: response.status, bodyExcerpt: redact(text).slice(0, BODY_EXCERPT_LIMIT) });
+    }
+    return new McpHttpError(response.status, `${label} failed: HTTP ${response.status}`);
+  }
+
   /**
    * initialize, then the initialized notification. With retryWindowMs (the match client), a 404
    * to the notification means the server it reached does not know the session the initialize
@@ -276,16 +285,16 @@ export class McpClient {
       const { response, text } = await this.post({ jsonrpc: "2.0", id, method: "initialize",
         params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO } }, { withSession: false });
       const sessionId = response.headers.get("mcp-session-id");
-      if (!response.ok || sessionId === null) throw new McpHttpError(response.status, `initialize failed: HTTP ${response.status}`);
+      if (!response.ok || sessionId === null) throw this.#httpError("initialize", response, text);
       const reply = rpcReply(response.headers.get("content-type"), text, id);
       this.session = { sessionId, protocolVersion: reply?.result?.protocolVersion ?? PROTOCOL_VERSION };
-      const { response: ack } = await this.post({ jsonrpc: "2.0", method: "notifications/initialized" });
+      const { response: ack, text: ackText } = await this.post({ jsonrpc: "2.0", method: "notifications/initialized" });
       if (ack.status === 404 && this.deadline !== null) {
         this.log("session_gone", { method: "notifications/initialized" });
         this.session = null;
         continue;
       }
-      if (!ack.ok && ack.status !== 202) throw new McpHttpError(ack.status, `initialized notification failed: HTTP ${ack.status}`);
+      if (!ack.ok && ack.status !== 202) throw this.#httpError("notifications/initialized", ack, ackText, "initialized notification");
       this.onSession(this.session);
       return this.session;
     }
@@ -311,7 +320,7 @@ export class McpClient {
       this.rejoinLoaded = false;
       return this.request(method, params, { recover: false });
     }
-    if (!response.ok) throw new McpHttpError(response.status, `${method} failed: HTTP ${response.status}`);
+    if (!response.ok) throw this.#httpError(method, response, text);
     const reply = rpcReply(response.headers.get("content-type"), text, id);
     if (reply === null) throw new Error(`${method}: no JSON-RPC reply in response`);
     if (reply.error) throw new Error(`${method}: JSON-RPC error ${reply.error.code}: ${reply.error.message}`);
