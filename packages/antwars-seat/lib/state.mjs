@@ -111,10 +111,6 @@ function withStatusLock(env, fn) {
   }
 }
 
-// A fresh run starts over. Outside one, only an explicit setup, lobby creation or queue departure
-// starts a different activity. Leave observer, transport and other diagnostics in history after match_over.
-const NEW_ACTIVITIES = new Set(["setup", "lobby_created", "left_queue"]);
-
 function writeProgress(step, detail, env, status) {
   const at = new Date().toISOString();
   const line = redact(JSON.stringify({ at, step, ...detail }));
@@ -126,13 +122,13 @@ function writeProgress(step, detail, env, status) {
 /**
  * One timestamped line in progress.log; also mirrored to status.json, which keeps the
  * earlier fields of the current run. fresh starts status.json over (a new go or join-lobby run).
- * historyOnly records a diagnostic without reading or replacing the current match state.
+ * historyOnly skips current state entirely. A transport diagnostic is also history-only once the match has ended.
  */
-export function progress(step, detail = {}, env = process.env, { fresh = false, historyOnly = false } = {}) {
+export function progress(step, detail = {}, env = process.env, { fresh = false, historyOnly = false, diagnostic = false } = {}) {
   return withStatusLock(env, () => {
     if (historyOnly) return writeProgress(step, detail, env);
     const current = fresh ? {} : readJson(statePath("status.json", env), {});
-    if (current.step === "match_over" && !NEW_ACTIVITIES.has(step)) return writeProgress(step, detail, env);
+    if (diagnostic && current.fromServer?.matchOver === true) return writeProgress(step, detail, env);
     return writeProgress(step, detail, env, current);
   });
 }

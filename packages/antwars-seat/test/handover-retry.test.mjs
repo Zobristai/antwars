@@ -145,12 +145,21 @@ describe("terminal match HTTP failures", () => {
     expect((await run(s, "observe")).exit).toBe(0);
     const before = s.state("status.json");
     expect(before.step).toBe("match_over");
-    s.fake.outage({ status: 403, ms: 1, on: "observe" });
+    s.fake.outage({ status: 403, ms: 1, on: "observe", payload: "Forbidden" });
     expect((await run(s, "observe")).exit).toBe(1);
-    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 403, bodyExcerpt: expect.stringContaining("HTTP 403") })]);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 403, bodyExcerpt: "Forbidden" })]);
     expect(s.state("status.json")).toEqual(before);
     expect((await run(s, "observe")).exit).toBe(0);
     expect(s.state("status.json")).toEqual(before);
+  });
+
+  it("still records an ordinary leave_nothing update after match_over", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(s.state("status.json").step).toBe("match_over");
+    expect((await run(s, "leave")).exit).toBe(0);
+    expect(s.state("status.json")).toMatchObject({ step: "leave_nothing", queue: "matched" });
+    expect(progressEntries(s).at(-1).step).toBe("leave_nothing");
   });
 
   it("keeps retry and recovery notices in history after match_over", async () => {
@@ -372,7 +381,10 @@ describe("other HTTP 4xx answers", () => {
     expect(r.exit).toBe(1);
     expect(r.output).toBe(`antwars-seat observe: tools/call failed: HTTP ${status}\n`);
     expect(s.fake.outageHits).toHaveLength(1);
-    expect(httpFailures(s)).toEqual([expect.objectContaining({ status, bodyExcerpt: expect.stringContaining(`HTTP ${status}`) })]);
+    // The fake body says `HTTP <number>`, not the standard reason phrase.
+    const failures = httpFailures(s);
+    expect(failures).toEqual([expect.objectContaining({ status, note: "Response body omitted." })]);
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
     expect(r.elapsedMs).toBeLessThan(1_000);
   });
 });

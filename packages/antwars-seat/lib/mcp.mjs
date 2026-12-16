@@ -268,9 +268,9 @@ export class McpClient {
   /** On final failure, recognize known status text but never copy arbitrary response bytes into the log. */
   #httpError(method, response, text, label = method) {
     if (!response.ok && this.retryWindowMs > 0) {
-      const phrase = this.allowBodyExcerpt && [STATUS_CODES[response.status], `HTTP ${response.status}`]
-        .find((candidate) => candidate && text.includes(candidate));
-      const detail = phrase ? { bodyExcerpt: redact(phrase).slice(0, BODY_EXCERPT_LIMIT) } : { note: "Response body omitted." };
+      const phrase = STATUS_CODES[response.status];
+      const detail = this.allowBodyExcerpt && phrase && text.includes(phrase)
+        ? { bodyExcerpt: redact(phrase).slice(0, BODY_EXCERPT_LIMIT) } : { note: "Response body omitted." };
       this.log("http_failure", { method, status: response.status, ...detail });
     }
     return new McpHttpError(response.status, `${label} failed: HTTP ${response.status}`);
