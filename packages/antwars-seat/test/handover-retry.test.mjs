@@ -121,6 +121,23 @@ describe("terminal match HTTP failures", () => {
     }
   });
 
+  it("logs only the standard 503 phrase for a short-key seat", async () => {
+    const key = "Q~!";
+    const marker = "test-response-marker";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 503, ms: 120_000, on: "observe", payload: `${marker}: Service Unavailable (${key})` });
+    const observe = await run(s, "observe");
+    expect(observe.exit).toBe(1);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 503, bodyExcerpt: "Service Unavailable" })]);
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), observe.output, status.output]) {
+      expect(output).not.toContain(key);
+      expect(output).not.toContain(marker);
+    }
+  });
+
   it("omits an unrecognized failure body containing a JSON-escaped seat key", async () => {
     const s = await joinedSeat();
     const encoded = "\\u0073" + KEY.slice(1);
