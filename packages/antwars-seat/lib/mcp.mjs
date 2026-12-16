@@ -136,7 +136,8 @@ export function errorCode(data) {
  * With retryWindowMs (the match client), each command (callTool, listTools)
  * fixes a deadline that far after its first send, and every send inside it,
  * including a reconnect's initialize and re-join, retries transient HTTP statuses, timeouts
- * and refused or cut connections until then (see post).
+ * and refused or cut connections until then (see post). A request whose stream ends
+ * without its JSON-RPC reply is treated as a cut connection.
  */
 export class McpClient {
   constructor({ url, clock, limiter = async () => {}, session = null, onSession = () => {}, onReinit = async () => {}, log = () => {}, canLogStatusPhrase = () => true, fetchImpl = globalThis.fetch, retryWindowMs = 0, allowHttp = false }) {
@@ -157,6 +158,7 @@ export class McpClient {
     this.resendAsked = false;
     this.rejoinLoaded = false;
     this.transientMet = false;
+    this.missingReplyMet = false;
   }
 
   /** One command: its first send fixes the retry deadline; a command run inside it (the re-join's join) shares it. */
@@ -171,6 +173,7 @@ export class McpClient {
       this.resendAsked = false;
       this.rejoinLoaded = false;
       this.transientMet = false;
+      this.missingReplyMet = false;
     }
   }
 
@@ -181,10 +184,11 @@ export class McpClient {
    * lobby_loading answer to a reconnect's re-join also lets the call that
    * completes that reconnect go. Once the command has met a transient HTTP status, timeout or
    * refused or cut connection, lobby_loading lifts nothing: the 60 s deadline
-   * stays, and the wait ends at it, where the call reports the error.
+   * stays, and the wait ends at it, where the call reports the error. After a
+   * missing reply, that same deadline bounds every server-requested resend.
    */
   async resendAfter(ms, { loading = false } = {}) {
-    if (this.inCommand && loading && this.transientMet) {
+    if (this.inCommand && (this.missingReplyMet || (loading && this.transientMet))) {
       await this.clock.sleep(Math.max(0, Math.min(ms, this.deadline - this.clock.now())));
       return;
     }
@@ -209,7 +213,7 @@ export class McpClient {
    * answer met after a transient HTTP status, timeout or refused or cut connection in the
    * same command is no such exception.
    */
-  async post(body, { withSession = true } = {}) {
+  async post(body, { withSession = true, expectReply = false } = {}) {
     const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
     if (withSession && this.session) {
       headers["mcp-session-id"] = this.session.sessionId;
@@ -244,16 +248,31 @@ export class McpClient {
         if (!transientFailure(error)) throw error;
         failure = error;
       }
+      let reply;
+      if (failure === null && response.ok && expectReply) {
+        try {
+          reply = rpcReply(response.headers.get("content-type"), text, body.id);
+        } catch (error) {
+          // A retiring match server can end a successful response partway through its JSON.
+          if (!this.inCommand || !(error instanceof SyntaxError)) throw error;
+          reply = null;
+        }
+        if (reply === null) {
+          if (this.inCommand) this.missingReplyMet = true;
+          failure = new Error(`${body.method}: no JSON-RPC reply in response`);
+        }
+      }
       if (failure === null && !TRANSIENT_STATUSES.has(response.status)) {
         if (unavailableSince !== null) this.log("server_available", { method: body.method, waitedMs: this.clock.now() - unavailableSince });
-        return { response, text };
+        return { response, text, reply };
       }
       last = { response, text, failure };
       if (this.inCommand) this.transientMet = true;
       if (this.deadline === null || this.clock.now() >= this.deadline) return report();
       if (unavailableSince === null) {
         unavailableSince = this.clock.now();
-        this.log("server_unavailable", { method: body.method, reason: failure === null ? `HTTP ${response.status}` : (failure.cause?.code ?? failure.name) });
+        const reason = reply === null ? "no JSON-RPC reply" : failure === null ? `HTTP ${response.status}` : (failure.cause?.code ?? failure.name);
+        this.log("server_unavailable", { method: body.method, reason });
       }
       await this.clock.sleep(Math.min(RETRY_DELAY_MS, this.deadline - this.clock.now()));
     }
@@ -287,11 +306,11 @@ export class McpClient {
   async initialize() {
     for (;;) {
       const id = this.nextId++;
-      const { response, text } = await this.post({ jsonrpc: "2.0", id, method: "initialize",
-        params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO } }, { withSession: false });
+      const { response, text, reply: checkedReply } = await this.post({ jsonrpc: "2.0", id, method: "initialize",
+        params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO } }, { withSession: false, expectReply: this.inCommand });
       const sessionId = response.headers.get("mcp-session-id");
       if (!response.ok || sessionId === null) throw this.#httpError("initialize", response, text);
-      const reply = rpcReply(response.headers.get("content-type"), text, id);
+      const reply = checkedReply ?? rpcReply(response.headers.get("content-type"), text, id);
       this.session = { sessionId, protocolVersion: reply?.result?.protocolVersion ?? PROTOCOL_VERSION };
       const { response: ack, text: ackText } = await this.post({ jsonrpc: "2.0", method: "notifications/initialized" });
       if (ack.status === 404 && this.deadline !== null) {
@@ -308,13 +327,16 @@ export class McpClient {
   async request(method, params, { recover = true } = {}) {
     if (!this.session) await this.initialize();
     const id = this.nextId++;
-    const { response, text } = await this.post({ jsonrpc: "2.0", id, method, params });
-    if (response.status === 404 && recover && !this.reinitializing) {
+    const { response, text, reply } = await this.post({ jsonrpc: "2.0", id, method, params }, { expectReply: true });
+    if (response.status === 404 && ((recover && !this.reinitializing) || this.missingReplyMet)) {
       this.log("session_gone", { method });
+      this.session = null;
+      // If the replacement forgot the interrupted rejoin, this request *is* the
+      // rejoin. Repeat its handshake and resend its params, not a new onReinit.
+      if (this.reinitializing) return this.request(method, params, { recover: false });
       this.reinitializing = true;
       this.rejoinLoaded = false;
       try {
-        this.session = null;
         await this.initialize();
         await this.onReinit(this);
       } finally {
@@ -326,8 +348,6 @@ export class McpClient {
       return this.request(method, params, { recover: false });
     }
     if (!response.ok) throw this.#httpError(method, response, text);
-    const reply = rpcReply(response.headers.get("content-type"), text, id);
-    if (reply === null) throw new Error(`${method}: no JSON-RPC reply in response`);
     if (reply.error) throw new Error(`${method}: JSON-RPC error ${reply.error.code}: ${reply.error.message}`);
     return reply.result;
   }

@@ -102,6 +102,118 @@ describe.each([500, 502, 504])("a transient HTTP %i during the first join", (sta
   });
 });
 
+describe("a successful response ends without the requested reply", () => {
+  const noReply = { status: 200, rawBody: ": keepalive\n\n", contentType: "text/event-stream" };
+
+  it("joins after the first match initialize returns an empty 200 without a session header", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: "", ms: 1_000, on: "initialize", matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "match", method: "initialize", kind: 200 })]);
+    expect(s.fake.calls.filter((call) => call.server === "match" && call.method === "initialize")).toHaveLength(1);
+    expect(s.fake.toolCalls("join")).toHaveLength(1);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBeLessThan(60_000);
+  });
+
+  it("still fails immediately on an empty entry initialize without a session header", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: "", ms: 1_000, on: "initialize" });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(1);
+    expect(result.output).toContain("initialize failed: HTTP 200");
+    expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "entry", method: "initialize", kind: 200 })]);
+  });
+
+  it("joins with the original call id after a truncated JSON reply", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: '{"jsonrpc":"2.0","id":', contentType: "application/json", ms: 1_000, on: "join", matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits).toHaveLength(1);
+    const [lost] = s.fake.outageHits;
+    expect(lost.callId).toMatch(/\S/);
+    expect(s.fake.toolCalls("join")).toEqual([expect.objectContaining({ callId: lost.callId })]);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - lost.at).toBeLessThan(60_000);
+  });
+
+  it("finishes the first join through a reply-less stream, a 503 and a forgotten session", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ ...noReply, ms: 1_000, on: "join", matchOnly: true });
+    s.fake.outage({ status: 503, ms: 1_000, on: "join", matchOnly: true });
+    // The replacement server does not know the session that opened the stream.
+    s.clock.onAdvance(() => { if (s.fake.outageHits.length === 1) s.fake.expireSessions(); });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits.map((hit) => hit.kind)).toEqual([200, 503]);
+    const [lost, retried] = s.fake.outageHits;
+    expect(lost.callId).toEqual(expect.any(String));
+    expect(retried.callId).toBe(lost.callId);
+    expect(retried.at - lost.at).toBeGreaterThanOrEqual(1_000);
+    expect(progressEntries(s).filter((e) => e.step === "session_gone").map((e) => e.method)).toEqual(["tools/call"]);
+    const joins = s.fake.toolCalls("join");
+    expect(joins).toHaveLength(2); // The fresh session's re-join, then the original command.
+    expect(joins[1].callId).toBe(lost.callId);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - lost.at).toBeLessThan(60_000);
+  });
+
+  it("repeats the handshake and resends the same rejoin if its reply and session are lost", async () => {
+    const s = await joinedSeat();
+    s.fake.expireSessions(); // The saved observe session is gone, so a rejoin is needed.
+    s.fake.outage({ ...noReply, ms: 1_000, on: "join" });
+    let replaced = false;
+    s.clock.onAdvance(() => {
+      if (!replaced && s.fake.outageHits.length) {
+        replaced = true;
+        s.fake.expireSessions(); // The new session is retired during that rejoin.
+      }
+    });
+    const result = await run(s, "observe", "--raw");
+    expect(result.exit).toBe(0);
+    expectSeatView(result.output);
+    expect(result.calls).toEqual(["initialize", "initialize", "join", "observe"]);
+    const [lost] = s.fake.outageHits;
+    expect(lost.callId).toEqual(expect.any(String));
+    expect(s.fake.toolCalls("join").at(-1).callId).toBe(lost.callId);
+    expect(result.elapsedMs).toBeLessThan(60_000);
+  });
+
+  it("does not send an order past its deadline when not_applied follows a missing reply", async () => {
+    const s = await joinedSeat({ notApplied: { tool: "order", times: 1, retryAfterMs: 70_000 } });
+    s.fake.outage({ ...noReply, ms: 1_000, on: "order" });
+    const result = await run(s, "order", "--ants", "[1,2]", "--tileX", "7", "--tileY", "1");
+    expect(result.exit).toBe(1);
+    expect(result.output).toContain("timeout");
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBe(60_000);
+    expect(s.fake.toolCalls("order")).toHaveLength(1); // Only the not_applied response.
+    expect(s.fake.orders()).toEqual([]);
+  });
+
+  it("reports the missing reply when empty responses exhaust the original deadline", async () => {
+    const s = await joinedSeat();
+    s.fake.outage({ status: 204, rawBody: "", ms: 120_000, on: "observe" });
+    const result = await run(s, "observe");
+    expect(result.exit).toBe(1);
+    expect(result.output).toBe("antwars-seat observe: tools/call: no JSON-RPC reply in response\n");
+    const hits = s.fake.outageHits;
+    expect(hits.length).toBeGreaterThan(1);
+    expect(s.clock.now() - hits[0].at).toBe(60_000);
+    expect(hits.at(-1).at - hits[0].at).toBeLessThan(60_000);
+  });
+
+  it("does not retry a reply-less entry response", async () => {
+    const s = await joinedSeat();
+    s.fake.outage({ ...noReply, ms: 60_000, on: "queue_status" });
+    const result = await run(s, "leave");
+    expect(result.exit).toBe(1);
+    expect(result.output).toBe("antwars-seat leave: tools/call: no JSON-RPC reply in response\n");
+    expect(s.fake.outageHits).toHaveLength(1);
+  });
+});
+
 describe("terminal match HTTP failures", () => {
   it("keeps a short-key seat playable and omits the failure body from logs and status", async () => {
     const key = "Q~!";

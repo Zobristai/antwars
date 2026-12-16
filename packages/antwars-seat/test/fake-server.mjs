@@ -83,10 +83,10 @@ export const UPDATE_SEAT_CLIENT_MESSAGE = `This server no longer accepts seat cl
  * (params._meta["antwars/callId"]) per seat with its result; a repeat of that id
  * returns the original result with no second effect.
  *
- * fake.outage({ status | hold | refuse, ms, on, matchOnly, payload, rawBody }) queues a server outage (needs the fake clock). It starts at
+ * fake.outage({ status | hold | refuse, ms, on, matchOnly, payload, rawBody, contentType }) queues a server outage (needs the fake clock). It starts at
  * the next request matching `on` (an MCP method or tool name; any request when omitted) and lasts ms of fake
  * time. With matchOnly it skips entry requests. Requests in the outage are: answered HTTP `status` with a
- * JSON error (or the given payload/serialized rawBody); held unanswered
+ * JSON error (or the given payload/serialized rawBody and contentType); held unanswered
  * (`hold`: an attempt whose timeout falls inside the span times out, a later one is answered at the span's
  * end); or cut, with new connections refused until the span ends (`refuse`). Queued outages run one after
  * another; fake.outageHits lists every request an outage took.
@@ -316,14 +316,14 @@ export async function startFake(options = {}) {
     };
     const outage = outageFor(body, isMatch);
     if (outage !== null) {
-      outageHits.push({ server: isMatch ? "match" : "entry", kind: outage.refuse ? "refuse" : outage.hold ? "hold" : outage.status, method: body?.method, tool: body?.params?.name, at: clock.now() });
+      outageHits.push({ server: isMatch ? "match" : "entry", kind: outage.refuse ? "refuse" : outage.hold ? "hold" : outage.status, method: body?.method, tool: body?.params?.name, callId: body?.params?._meta?.[CALL_ID], at: clock.now() });
       if (outage.refuse) {
         refusingUntil = outage.until;
         server.close();
         server.closeAllConnections();
         return;
       }
-      if (outage.rawBody !== undefined) return res.writeHead(outage.status, { "content-type": "application/json" }).end(outage.rawBody);
+      if (outage.rawBody !== undefined) return res.writeHead(outage.status, { "content-type": outage.contentType ?? "application/json" }).end(outage.rawBody);
       if (!outage.hold) return send(outage.status, outage.payload ?? { jsonrpc: "2.0", error: { code: -32000, message: `HTTP ${outage.status}` }, id: null });
       if (clock.pendingTimeout && clock.pendingTimeout.at <= outage.until) return clock.expireTimeout();
       clock.t = Math.max(clock.t, outage.until);
