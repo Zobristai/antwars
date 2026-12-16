@@ -115,16 +115,22 @@ function writeProgress(step, detail, env, status) {
   const at = new Date().toISOString();
   const line = redact(JSON.stringify({ at, step, ...detail }));
   appendFileSync(statePath("progress.log", env), line + "\n");
-  writeJson(statePath("status.json", env), { ...status, step, at, ...detail });
+  if (status !== undefined) writeJson(statePath("status.json", env), { ...status, step, at, ...detail });
   return line;
 }
 
 /**
  * One timestamped line in progress.log; also mirrored to status.json, which keeps the
  * earlier fields of the current run. fresh starts status.json over (a new go or join-lobby run).
+ * historyOnly skips current state entirely. A transport diagnostic is also history-only once the match has ended.
  */
-export function progress(step, detail = {}, env = process.env, { fresh = false } = {}) {
-  return withStatusLock(env, () => writeProgress(step, detail, env, fresh ? {} : readJson(statePath("status.json", env), {})));
+export function progress(step, detail = {}, env = process.env, { fresh = false, historyOnly = false, diagnostic = false } = {}) {
+  return withStatusLock(env, () => {
+    if (historyOnly) return writeProgress(step, detail, env);
+    const current = fresh ? {} : readJson(statePath("status.json", env), {});
+    if (diagnostic && current.fromServer?.matchOver === true) return writeProgress(step, detail, env);
+    return writeProgress(step, detail, env, current);
+  });
 }
 
 /**

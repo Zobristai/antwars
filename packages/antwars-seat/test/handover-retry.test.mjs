@@ -1,5 +1,5 @@
 // During a server handover the match client keeps a
-// seat call retrying for up to 60 s through 503, 429, timeouts and refused
+// seat call retrying for up to 60 s through transient HTTP statuses, timeouts and refused
 // connections, including on a reconnect's initialize and re-join, then
 // completes it in the same seat. Past 60 s, and for other HTTP 4xx answers,
 // the error is reported as today: lib/mcp.mjs throws `${method} failed: HTTP
@@ -33,12 +33,12 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** A seat that has run go against the fake and holds its seat on the fake match server. */
-async function joinedSeat(fakeOptions = {}) {
+/** A configured seat, ready for its first go against the fake. */
+async function preparedSeat({ key = KEY, ...fakeOptions } = {}) {
   const clock = fakeClock();
-  const fake = await startFake({ key: KEY, clock, pairAfterMs: 0, ...fakeOptions });
+  const fake = await startFake({ key, clock, pairAfterMs: 0, ...fakeOptions });
   const dir = mkdtempSync(join(tmpdir(), "antwars-handover-"));
-  writeFileSync(join(dir, "keys.env"), `${KEY_NAME}=${JSON.stringify(KEY)}\n`);
+  writeFileSync(join(dir, "keys.env"), `${KEY_NAME}=${JSON.stringify(key)}\n`);
   const env = { ANTWARS_KEY_FILE: join(dir, "keys.env"), ANTWARS_SEAT_STATE: join(dir, "state"), ANTWARS_ENTRY_URL: fake.url,
     ANTWARS_MIN_CALL_MS: "600", ANTWARS_POLL_MS: "3000" };
   seats.push({ fake, dir });
@@ -52,9 +52,23 @@ async function joinedSeat(fakeOptions = {}) {
   };
   expect(await cli("setup", "--handle", "antwars/test", "--key-name", KEY_NAME, "--mode", "house-1v1",
     "--model-label", "claude-opus-5-5", "--thinking-level", "max")).toBe(0);
-  expect(await cli("go")).toBe(0);
   const state = (name) => JSON.parse(readFileSync(join(dir, "state", name), "utf8"));
   return { clock, fake, cli, printed, state, dir };
+}
+
+async function joinedSeat(fakeOptions = {}) {
+  const s = await preparedSeat(fakeOptions);
+  expect(await s.cli("go")).toBe(0);
+  return s;
+}
+
+function progressEntries(s) {
+  return readFileSync(join(s.dir, "state", "progress.log"), "utf8").trim().split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+function httpFailures(s) {
+  return progressEntries(s).filter((event) => event.step === "http_failure");
 }
 
 /** One agent command: exit code, fake time taken, everything printed, and the requests the fake answered normally. */
@@ -70,6 +84,147 @@ async function run(s, ...argv) {
 function expectSeatView(output) {
   expect(JSON.parse(output)).toMatchObject({ view: { colony: 0, squad: [{ antId: 7 }] } });
 }
+
+describe.each([500, 502, 504])("a transient HTTP %i during the first join", (status) => {
+  it.each(["initialize", "join"])("recovers from one failed %s and joins within the command window", async (on) => {
+    const s = await preparedSeat();
+    s.fake.outage({ status, ms: 1_000, on, matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.fake.outageHits).toHaveLength(1);
+    const [hit] = s.fake.outageHits;
+    expect(hit.server).toBe("match");
+    expect(hit.tool ?? hit.method).toBe(on);
+    expect(s.clock.now() - hit.at).toBeLessThan(60_000);
+    expect(s.fake.toolCalls("join")).toHaveLength(1);
+    expect(httpFailures(s)).toEqual([]);
+  });
+});
+
+describe("terminal match HTTP failures", () => {
+  it("keeps a short-key seat playable and omits the failure body from logs and status", async () => {
+    const key = "Q~!";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 403, ms: 1, on: "observe", payload: `test-response-marker: ${key}` });
+    expect((await run(s, "observe")).exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ status: 403, note: expect.stringContaining("body omitted") });
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), status.output]) {
+      expect(output).not.toContain(key);
+      expect(output).not.toContain("test-response-marker");
+    }
+  });
+
+  it("logs only the standard 503 phrase for a short-key seat", async () => {
+    const key = "Q~!";
+    const marker = "test-response-marker";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 503, ms: 120_000, on: "observe", payload: `${marker}: Service Unavailable (${key})` });
+    const observe = await run(s, "observe");
+    expect(observe.exit).toBe(1);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 503, bodyExcerpt: "Service Unavailable" })]);
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), observe.output, status.output]) {
+      expect(output).not.toContain(key);
+      expect(output).not.toContain(marker);
+    }
+  });
+
+  it("omits the standard 502 phrase when it contains the seat key", async () => {
+    const key = "Bad";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 502, ms: 120_000, on: "observe", payload: "Bad Gateway" });
+    const observe = await run(s, "observe");
+    expect(observe.exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toEqual([expect.objectContaining({ status: 502, note: "Response body omitted." })]);
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), observe.output, status.output]) {
+      expect(output).not.toContain(key);
+    }
+  });
+
+  it("omits an unrecognized failure body containing a JSON-escaped seat key", async () => {
+    const s = await joinedSeat();
+    const encoded = "\\u0073" + KEY.slice(1);
+    const rawBody = `{"detail":"${encoded}"}`;
+    expect(JSON.parse(rawBody).detail).toBe(KEY);
+    s.fake.outage({ status: 403, ms: 1, on: "observe", rawBody });
+    expect((await run(s, "observe")).exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ status: 403, note: "Response body omitted." });
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), status.output]) {
+      expect(output).not.toContain(KEY.slice(1)); // common to the plain and escaped spelling
+    }
+  });
+
+  it("appends a failure after match_over without replacing the terminal status", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    const before = s.state("status.json");
+    expect(before.step).toBe("match_over");
+    s.fake.outage({ status: 403, ms: 1, on: "observe", payload: "Forbidden" });
+    expect((await run(s, "observe")).exit).toBe(1);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 403, bodyExcerpt: "Forbidden" })]);
+    expect(s.state("status.json")).toEqual(before);
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(s.state("status.json")).toEqual(before);
+  });
+
+  it("still records an ordinary leave_nothing update after match_over", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(s.state("status.json").step).toBe("match_over");
+    expect((await run(s, "leave")).exit).toBe(0);
+    expect(s.state("status.json")).toMatchObject({ step: "leave_nothing", queue: "matched" });
+    expect(progressEntries(s).at(-1).step).toBe("leave_nothing");
+  });
+
+  it("keeps retry and recovery notices in history after match_over", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    const before = s.state("status.json");
+    expect(before.step).toBe("match_over");
+    const seenDuringRetry = [];
+    s.clock.onAdvance(() => seenDuringRetry.push(s.state("status.json")));
+    s.fake.outage({ status: 502, ms: 1_000, on: "observe" });
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(progressEntries(s).slice(-2).map((e) => e.step)).toEqual(["server_unavailable", "server_available"]);
+    expect(seenDuringRetry.length).toBeGreaterThan(0);
+    for (const state of seenDuringRetry) expect(state).toEqual(before);
+    expect(s.state("status.json")).toEqual(before);
+  });
+
+  it.each(["initialize", "notifications/initialized", "join"])("logs only known HTTP text from the last response to %s", async (on) => {
+    const s = await preparedSeat();
+    const prefix = "x".repeat(244);
+    s.fake.outage({ status: 502, ms: 1_000, on, matchOnly: true, payload: "first attempt" });
+    s.fake.outage({ status: 504, ms: 120_000, on, matchOnly: true, payload: prefix + KEY + "Gateway Timeout" });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(1);
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBeLessThanOrEqual(60_000);
+    expect(s.fake.outageHits.at(-1).kind).toBe(504);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({
+      server: "match", method: on === "join" ? "tools/call" : on, status: 504, bodyExcerpt: "Gateway Timeout",
+    })]);
+  });
+});
 
 // [what the server does, fake outage, today's error message when a tools/call meets it]
 const OUTAGES = [
@@ -260,6 +415,10 @@ describe("other HTTP 4xx answers", () => {
     expect(r.exit).toBe(1);
     expect(r.output).toBe(`antwars-seat observe: tools/call failed: HTTP ${status}\n`);
     expect(s.fake.outageHits).toHaveLength(1);
+    // The fake body says `HTTP <number>`, not the standard reason phrase.
+    const failures = httpFailures(s);
+    expect(failures).toEqual([expect.objectContaining({ status, note: "Response body omitted." })]);
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
     expect(r.elapsedMs).toBeLessThan(1_000);
   });
 });
@@ -305,12 +464,13 @@ describe("a 404 to the initialized notification", () => {
 });
 
 describe("the entry client keeps today's behaviour", () => {
-  it("an entry call answered HTTP 503 is reported at once, not retried", async () => {
+  it.each([429, 500, 502, 503, 504])("an entry call answered HTTP %i is reported at once, not retried", async (status) => {
     const s = await joinedSeat();
-    s.fake.outage({ status: 503, ms: 60_000, on: "queue_status" });
+    s.fake.outage({ status, ms: 60_000, on: "queue_status" });
     const r = await run(s, "leave");
     expect(r.exit).toBe(1);
-    expect(r.output).toBe("antwars-seat leave: tools/call failed: HTTP 503\n");
+    expect(r.output).toBe(`antwars-seat leave: tools/call failed: HTTP ${status}\n`);
+    expect(httpFailures(s)).toEqual([]);
     expect(s.fake.outageHits).toHaveLength(1);
   });
 });
