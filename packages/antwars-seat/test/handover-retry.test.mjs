@@ -138,6 +138,23 @@ describe("terminal match HTTP failures", () => {
     }
   });
 
+  it("omits the standard 502 phrase when it contains the seat key", async () => {
+    const key = "Bad";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 502, ms: 120_000, on: "observe", payload: "Bad Gateway" });
+    const observe = await run(s, "observe");
+    expect(observe.exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toEqual([expect.objectContaining({ status: 502, note: "Response body omitted." })]);
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), observe.output, status.output]) {
+      expect(output).not.toContain(key);
+    }
+  });
+
   it("omits an unrecognized failure body containing a JSON-escaped seat key", async () => {
     const s = await joinedSeat();
     const encoded = "\\u0073" + KEY.slice(1);

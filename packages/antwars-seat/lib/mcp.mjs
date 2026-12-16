@@ -139,7 +139,7 @@ export function errorCode(data) {
  * and refused or cut connections until then (see post).
  */
 export class McpClient {
-  constructor({ url, clock, limiter = async () => {}, session = null, onSession = () => {}, onReinit = async () => {}, log = () => {}, fetchImpl = globalThis.fetch, retryWindowMs = 0, allowHttp = false }) {
+  constructor({ url, clock, limiter = async () => {}, session = null, onSession = () => {}, onReinit = async () => {}, log = () => {}, canLogStatusPhrase = () => true, fetchImpl = globalThis.fetch, retryWindowMs = 0, allowHttp = false }) {
     this.url = checkServerUrl(url, { allowHttp });
     this.clock = clock;
     this.limiter = limiter;
@@ -147,6 +147,7 @@ export class McpClient {
     this.onSession = onSession;
     this.onReinit = onReinit;
     this.log = log;
+    this.canLogStatusPhrase = canLogStatusPhrase;
     this.fetch = fetchImpl;
     this.nextId = 1;
     this.reinitializing = false;
@@ -268,7 +269,7 @@ export class McpClient {
   #httpError(method, response, text, label = method) {
     if (!response.ok && this.retryWindowMs > 0) {
       const phrase = STATUS_CODES[response.status];
-      const detail = phrase && text.includes(phrase)
+      const detail = phrase && text.includes(phrase) && this.canLogStatusPhrase(phrase)
         ? { bodyExcerpt: redact(phrase).slice(0, BODY_EXCERPT_LIMIT) } : { note: "Response body omitted." };
       this.log("http_failure", { method, status: response.status, ...detail });
     }

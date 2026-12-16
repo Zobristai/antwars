@@ -51,6 +51,7 @@ export function matchClient(ctx, mcpUrl) {
   const saved = readJson(sessionFile);
   const client = new McpClient({
     url: mcpUrl, clock: ctx.clock, limiter: ctx.limiter, retryWindowMs: HANDOVER_RETRY_MS, allowHttp: allowHttp(ctx),
+    canLogStatusPhrase: (phrase) => !phrase.includes(ctx.key),
     session: saved && saved.mcpUrl === mcpUrl ? { sessionId: saved.sessionId, protocolVersion: saved.protocolVersion } : null,
     onSession: (session) => writeJson(sessionFile, { mcpUrl, ...session }),
     log: (step, detail) => progress(step, { server: "match", ...detail }, ctx.env, { diagnostic: true, historyOnly: step === "http_failure" }),
