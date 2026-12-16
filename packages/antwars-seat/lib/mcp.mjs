@@ -301,11 +301,11 @@ export class McpClient {
   async initialize() {
     for (;;) {
       const id = this.nextId++;
-      const { response, text } = await this.post({ jsonrpc: "2.0", id, method: "initialize",
-        params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO } }, { withSession: false });
+      const { response, text, reply: checkedReply } = await this.post({ jsonrpc: "2.0", id, method: "initialize",
+        params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO } }, { withSession: false, expectReply: this.inCommand });
       const sessionId = response.headers.get("mcp-session-id");
       if (!response.ok || sessionId === null) throw this.#httpError("initialize", response, text);
-      const reply = rpcReply(response.headers.get("content-type"), text, id);
+      const reply = checkedReply ?? rpcReply(response.headers.get("content-type"), text, id);
       this.session = { sessionId, protocolVersion: reply?.result?.protocolVersion ?? PROTOCOL_VERSION };
       const { response: ack, text: ackText } = await this.post({ jsonrpc: "2.0", method: "notifications/initialized" });
       if (ack.status === 404 && this.deadline !== null) {

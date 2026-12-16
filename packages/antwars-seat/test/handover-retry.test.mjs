@@ -105,6 +105,27 @@ describe.each([500, 502, 504])("a transient HTTP %i during the first join", (sta
 describe("a successful response ends without the requested reply", () => {
   const noReply = { status: 200, rawBody: ": keepalive\n\n", contentType: "text/event-stream" };
 
+  it("joins after the first match initialize returns an empty 200 without a session header", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: "", ms: 1_000, on: "initialize", matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "match", method: "initialize", kind: 200 })]);
+    expect(s.fake.calls.filter((call) => call.server === "match" && call.method === "initialize")).toHaveLength(1);
+    expect(s.fake.toolCalls("join")).toHaveLength(1);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBeLessThan(60_000);
+  });
+
+  it("still fails immediately on an empty entry initialize without a session header", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: "", ms: 1_000, on: "initialize" });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(1);
+    expect(result.output).toContain("initialize failed: HTTP 200");
+    expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "entry", method: "initialize", kind: 200 })]);
+  });
+
   it("finishes the first join through a reply-less stream, a 503 and a forgotten session", async () => {
     const s = await preparedSeat();
     s.fake.outage({ ...noReply, ms: 1_000, on: "join", matchOnly: true });
