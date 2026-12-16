@@ -34,11 +34,11 @@ afterEach(async () => {
 });
 
 /** A configured seat, ready for its first go against the fake. */
-async function preparedSeat(fakeOptions = {}) {
+async function preparedSeat({ key = KEY, ...fakeOptions } = {}) {
   const clock = fakeClock();
-  const fake = await startFake({ key: KEY, clock, pairAfterMs: 0, ...fakeOptions });
+  const fake = await startFake({ key, clock, pairAfterMs: 0, ...fakeOptions });
   const dir = mkdtempSync(join(tmpdir(), "antwars-handover-"));
-  writeFileSync(join(dir, "keys.env"), `${KEY_NAME}=${JSON.stringify(KEY)}\n`);
+  writeFileSync(join(dir, "keys.env"), `${KEY_NAME}=${JSON.stringify(key)}\n`);
   const env = { ANTWARS_KEY_FILE: join(dir, "keys.env"), ANTWARS_SEAT_STATE: join(dir, "state"), ANTWARS_ENTRY_URL: fake.url,
     ANTWARS_MIN_CALL_MS: "600", ANTWARS_POLL_MS: "3000" };
   seats.push({ fake, dir });
@@ -99,6 +99,37 @@ describe.each([500, 502, 504])("a transient HTTP %i during the first join", (sta
 });
 
 describe("terminal match HTTP failures", () => {
+  it("keeps a short-key seat playable and omits the failure body from logs and status", async () => {
+    const key = "Q~!";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 403, ms: 1, on: "observe", payload: `test-response-marker: ${key}` });
+    expect((await run(s, "observe")).exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ status: 403, note: expect.stringContaining("body omitted") });
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), status.output]) {
+      expect(output).not.toContain(key);
+      expect(output).not.toContain("test-response-marker");
+    }
+  });
+
+  it("appends a failure after match_over without replacing the terminal status", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    const before = s.state("status.json");
+    expect(before.step).toBe("match_over");
+    s.fake.outage({ status: 403, ms: 1, on: "observe" });
+    expect((await run(s, "observe")).exit).toBe(1);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 403, bodyExcerpt: expect.stringContaining("HTTP 403") })]);
+    expect(s.state("status.json")).toEqual(before);
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(s.state("status.json")).toEqual(before);
+  });
+
   it.each(["initialize", "notifications/initialized", "join"])("logs only the last response to %s, redacting before truncation", async (on) => {
     const s = await preparedSeat();
     // The JSON opening quote counts too: the key starts at offset 245, across the excerpt boundary.

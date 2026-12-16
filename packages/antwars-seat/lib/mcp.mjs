@@ -138,7 +138,7 @@ export function errorCode(data) {
  * and refused or cut connections until then (see post).
  */
 export class McpClient {
-  constructor({ url, clock, limiter = async () => {}, session = null, onSession = () => {}, onReinit = async () => {}, log = () => {}, fetchImpl = globalThis.fetch, retryWindowMs = 0, allowHttp = false }) {
+  constructor({ url, clock, limiter = async () => {}, session = null, onSession = () => {}, onReinit = async () => {}, log = () => {}, fetchImpl = globalThis.fetch, retryWindowMs = 0, allowBodyExcerpt = false, allowHttp = false }) {
     this.url = checkServerUrl(url, { allowHttp });
     this.clock = clock;
     this.limiter = limiter;
@@ -150,6 +150,7 @@ export class McpClient {
     this.nextId = 1;
     this.reinitializing = false;
     this.retryWindowMs = retryWindowMs;
+    this.allowBodyExcerpt = allowBodyExcerpt;
     this.inCommand = false;
     this.deadline = null;
     this.resendAsked = false;
@@ -266,7 +267,10 @@ export class McpClient {
   /** Only log a match HTTP failure once recovery is exhausted. Redact before cutting through a possible key. */
   #httpError(method, response, text, label = method) {
     if (!response.ok && this.retryWindowMs > 0) {
-      this.log("http_failure", { method, status: response.status, bodyExcerpt: redact(text).slice(0, BODY_EXCERPT_LIMIT) });
+      const detail = this.allowBodyExcerpt
+        ? { bodyExcerpt: redact(text).slice(0, BODY_EXCERPT_LIMIT) }
+        : { note: "Response body omitted: seat key cannot be redacted." };
+      this.log("http_failure", { method, status: response.status, ...detail });
     }
     return new McpHttpError(response.status, `${label} failed: HTTP ${response.status}`);
   }

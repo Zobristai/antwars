@@ -4,6 +4,7 @@
 // Only the match client rides out a server handover (HANDOVER_RETRY_MS per
 // command); the entry client reports a failed send at once, as before.
 import { ALLOW_HTTP_ENV, HANDOVER_RETRY_MS, McpClient, errorCode } from "./mcp.mjs";
+import { MIN_SECRET_LENGTH } from "./redact.mjs";
 import { dropped, envNumber, makeLimiter, progress, progressFrom, readJson, readKey, statePath, writeJson } from "./state.mjs";
 
 export const DEFAULT_MIN_CALL_MS = 600;
@@ -51,9 +52,10 @@ export function matchClient(ctx, mcpUrl) {
   const saved = readJson(sessionFile);
   const client = new McpClient({
     url: mcpUrl, clock: ctx.clock, limiter: ctx.limiter, retryWindowMs: HANDOVER_RETRY_MS, allowHttp: allowHttp(ctx),
+    allowBodyExcerpt: ctx.key.length >= MIN_SECRET_LENGTH,
     session: saved && saved.mcpUrl === mcpUrl ? { sessionId: saved.sessionId, protocolVersion: saved.protocolVersion } : null,
     onSession: (session) => writeJson(sessionFile, { mcpUrl, ...session }),
-    log: (step, detail) => progress(step, { server: "match", ...detail }, ctx.env),
+    log: (step, detail) => progress(step, { server: "match", ...detail }, ctx.env, { historyOnly: step === "http_failure" }),
     onReinit: async (fresh) => {
       const joined = await joinSeat(fresh, ctx, { recover: false });
       progress(joined.ok ? "rejoined" : "rejoin_refused", joined.ok ? {} : { error: errorCode(joined.data) }, ctx.env);
