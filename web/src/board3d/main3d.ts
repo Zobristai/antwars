@@ -33,7 +33,7 @@ import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js";
 import "@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineManagerSceneComponent.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { Application } from "pixi.js";
+import { Application, Ticker } from "pixi.js";
 import { streamQueens } from "../../../src/live/format.ts";
 import { openingBounds, openingPhase } from "../start-framing.ts";
 import { fitOpeningPose } from "./start-framing.ts";
@@ -403,6 +403,12 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   const pixi = new Application();
   await pixi.init({ width: w, height: h, backgroundAlpha: 0, preference: "webgl", antialias: false, autoStart: false, resolution, autoDensity: true });
   pixi.ticker.stop();
+  // A capture page runs no animation loop, so Pixi's system ticker (pointer hover refresh and resource cleanup) stops too:
+  // each of its frame callbacks costs the capture tool a real wait while it steps the page clock.
+  if (capture) {
+    Ticker.system.autoStart = false;
+    Ticker.system.stop();
+  }
   const clipIcons = capture && replay ? window.__antwarClipIcons : undefined;
   mountIconDom(document, clipIcons);
   const iconLoads = loadIcons();
