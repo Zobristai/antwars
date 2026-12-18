@@ -293,6 +293,7 @@ describe("marks as ground markers", () => {
     const soldier: StreamMark = { ...base, caste: "soldier" };
     expect(boardLabel(soldier)).toEqual({ figure: "10/10", caste: "soldier" });
     expect(boardLabel({ ...base, caste: "worker" })).toEqual({ figure: "10/10", caste: "worker" });
+    expect(boardLabel({ ...base, caste: "flyer" })).toEqual({ figure: "10/10", caste: "flyer" });
     expect(boardLabel({ ...base, caste: "any" })).toEqual({ figure: "10/10", caste: null });
     expect(boardLabel(base)).toEqual({ figure: "10/10", caste: null });
     expect(boardLabel({ ...base, claimed: undefined })).toBeNull();
@@ -301,7 +302,7 @@ describe("marks as ground markers", () => {
     const iconPaths = (w: Words) => ((w.layer.children[1] as Graphics).context.instructions as unknown as Ins[])
       .filter((i) => i.action === "stroke")
       .flatMap((i) => i.data.path.instructions.filter((p) => p.action === "addPath").map((p) => ({ style: i.data.style, path: p.data[0] as GraphicsPath, at: p.data[1] as Matrix })));
-    for (const caste of ["soldier", "worker"] as const) {
+    for (const caste of ["soldier", "worker", "flyer"] as const) {
       const words = new Words({ w: 1920, h: 1080 });
       words.update(frameOf([{ ...base, caste }]), toScreen, [], "v1");
       const [label] = words.drawnLabels();

@@ -3,7 +3,7 @@
 // fill/ is the whole footprint, drawn in the icon's runtime colour, and second/ is its darker part, painted solid at
 // 70% of that colour above the fill. Both are recoloured at runtime; board draws add the dark outline.
 import { agentGlyph } from "../compose.ts";
-export const iconKeys = ["close", "zoom-out", "zoom-in", "whole", "chevron", "info", "idle", "flag", "worker", "soldier",
+export const iconKeys = ["close", "zoom-out", "zoom-in", "whole", "chevron", "info", "idle", "flag", "worker", "soldier", "flyer",
   "order-attack", "order-forage", "order-hold", "order-follow_trail", "order-go_to", "order-guard", "crown",
   "mark-DEFEND", "mark-FORAGE", "mark-ATTACK", "mark-GATHER", "mark-LINE",
   "glyph-diamond", "glyph-triangle", "glyph-square", "glyph-circle", "glyph-star", "glyph-hexagon", "glyph-chevron", "glyph-cross"] as const;
@@ -28,6 +28,7 @@ export const iconSet: IconSet = {
   flag: mask(new URL("./fill/flag.png", import.meta.url), new URL("./second/flag.png", import.meta.url)),
   worker: mask(new URL("./fill/worker.png", import.meta.url), new URL("./second/worker.png", import.meta.url)),
   soldier: mask(new URL("./fill/soldier.png", import.meta.url), new URL("./second/soldier.png", import.meta.url)),
+  flyer: mask(new URL("./fill/flyer.png", import.meta.url), new URL("./second/flyer.png", import.meta.url)),
   "order-attack": mask(new URL("./fill/order-attack.png", import.meta.url), new URL("./second/order-attack.png", import.meta.url)),
   "order-forage": mask(new URL("./fill/order-forage.png", import.meta.url), new URL("./second/order-forage.png", import.meta.url)),
   "order-hold": mask(new URL("./fill/order-hold.png", import.meta.url), new URL("./second/order-hold.png", import.meta.url)),
