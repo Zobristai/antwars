@@ -67,7 +67,7 @@ Wording, case and whether a part belongs on a tile at all are not measured: they
 
 ## The held list (`held.json`)
 
-Failures already on main are held: each entry holds one finding (one rule on one element and text of one surface, width, text size and typeface) at the extent it was found, with the reason. A finding fails the check when it is not held, or when it measures further than its held extent: a held clipped name cut further, a held band grown taller. Held failures show as warnings. `--update-held` rewrites the list to this run's failures; changes to it are reviewed like code. The report lists held entries not matched (fixed, or now worse), so the list can shrink as fixes land.
+Findings are held against main: failures already on main when the check or its coverage was added, and allowances the maintainer ruled acceptable (each entry's reason says which). Each entry holds one finding (one rule on one element and text of one surface, width, text size and typeface) at the extent it was found, with the reason. A finding fails the check when it is not held, or when it measures further than its held extent: a held clipped name cut further, a held band grown taller. Held failures show as warnings. `--update-held` rewrites the list to this run's failures; changes to it are reviewed like code. The report lists held entries not matched (fixed, or now worse), so the list can shrink as fixes land.
 
 ## Options
 

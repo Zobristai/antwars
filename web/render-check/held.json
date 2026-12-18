@@ -1,5 +1,5 @@
 {
- "note": "Failures already on main when the render check or its width and text-size coverage was added, reviewed. Each entry holds one finding: one rule on one element and text of one surface, width, text size and typeface, at the extent it was found (lines for wrap, tiles missing the part for part-uneven, otherwise px). A finding not held here, or found further than its held extent, fails the check; held findings show as warnings. Changes to this file are reviewed like code; shrink it as fixes land.",
+ "note": "Findings held against main: failures already on main when the render check or its width and text-size coverage was added, reviewed, and allowances the maintainer ruled acceptable, such as phone identity rows moving whole items to a second line at doubled text. Each entry's why says which. Each entry holds one finding: one rule on one element and text of one surface, width, text size and typeface, at the extent it was found (lines for wrap, tiles missing the part for part-uneven, otherwise px). A finding not held here, or found further than its held extent, fails the check; held findings show as warnings. Changes to this file are reviewed like code; shrink it as fixes land, and drop a ruled allowance only when its ruling changes.",
  "held": [
   {
    "surface": "landing",
