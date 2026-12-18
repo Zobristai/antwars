@@ -6,7 +6,7 @@
  * and opacity, fading only over the mark's 180 s life (compose.ts MARK_DOT),
  * holding its command symbol, or its owner's glyph without a verb.
  * Beside a count mark's marker, where the layout has room, its label in the owner's shade on a translucent backing:
- * its caste's icon, then its answered/requested count, the count alone with no caste. Labels can be hidden without
+ * its caste's icon (worker, soldier or flyer), then its answered/requested count, the count alone with no caste. Labels can be hidden without
  * hiding markers or badges. Word marks have their marker only. Hovering or tapping
  * a marker, or tapping a label (the label is its own target, never shadowed by
  * an ant), shows a tooltip
@@ -288,7 +288,7 @@ export type LabelCaste = keyof typeof CASTE_ICON_PATH;
  */
 export function boardLabel(m: { words: readonly number[]; verb?: string; count?: number; claimed?: number; caste?: string }): { figure: string; caste: LabelCaste | null } | null {
   if (markLabel(m) === null) return null;
-  const caste = m.caste === "worker" || m.caste === "soldier" ? m.caste : null;
+  const caste = m.caste === "worker" || m.caste === "soldier" || m.caste === "flyer" ? m.caste : null;
   return { figure: `${m.claimed}/${m.count}`, caste };
 }
 
@@ -351,7 +351,8 @@ export const LABEL_PLATE_ALPHA = 0.4;
 const ICON_STROKE = 2.6;
 const ICON_OUTLINE_PX = 1.25;
 /** Each caste's icon path, parsed once. */
-const CASTE_PATHS: Record<LabelCaste, GraphicsPath> = { worker: new GraphicsPath(CASTE_ICON_PATH.worker), soldier: new GraphicsPath(CASTE_ICON_PATH.soldier) };
+const CASTE_PATHS: Record<LabelCaste, GraphicsPath> = { worker: new GraphicsPath(CASTE_ICON_PATH.worker), soldier: new GraphicsPath(CASTE_ICON_PATH.soldier),
+  flyer: new GraphicsPath(CASTE_ICON_PATH.flyer) };
 
 /**
  * Each standing queen's nest on screen, her tile and the queen zone's radius around it, as a rect for the layout to
