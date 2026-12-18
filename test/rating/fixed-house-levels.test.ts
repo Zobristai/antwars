@@ -78,6 +78,11 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   // Parked: no longer launched, so the retired badge follows the level; low is the one Qwen4 Max level still played.
   "qwen4-max-high": ["high", null, "Qwen4 Max", ["high", "retired"]],
   "qwen4-max-xhigh": ["xhigh", null, "Qwen4 Max", ["xhigh", "retired"]],
+  // A separate model from Qwen4 Max: one handle per level, each at the standard tier, so no Fast badge.
+  "qwen4-35b-a3b-minimal": ["minimal", "standard", "Qwen4 35B A3B", ["minimal"]],
+  "qwen4-35b-a3b-low": ["low", "standard", "Qwen4 35B A3B", ["low"]],
+  "qwen4-35b-a3b-medium": ["medium", "standard", "Qwen4 35B A3B", ["medium"]],
+  "qwen4-35b-a3b-high": ["high", "standard", "Qwen4 35B A3B", ["high"]],
   // Parked: no longer launched, so the retired badge follows the level; high is the one Neon level still played.
   "gemini-4-neon-low": ["low", null, "Gemini 4 Neon", ["low", "retired"]],
   "gemini-4-neon-medium": ["medium", null, "Gemini 4 Neon", ["medium", "retired"]],
