@@ -365,6 +365,7 @@ export class Ants3D {
   /** Flyers by wing pose and colony: landed (grounded or locked out), flying, hovering, each one herd per colony. */
   private readonly flyers: Herd[];
   private readonly flight = new FlightPoses();
+  /** Each ant's drawn height above the relief (ground.heightAt) where it is above it: a nest mound's rise plus any flight lift. */
   private readonly drawnLifts = new Map<number, number>();
   /** herds then flyers, indexed by each ant's group. */
   private readonly bodies: Herd[];
@@ -546,7 +547,9 @@ export class Ants3D {
       const flyer = group >= 2 * colonies ? flyerOf(frame, i) : null;
       const f = flyer && this.flight.forFlyer(id, flyer.state);
       const by = gy + 0.02 + (f ? f.height * (AIR_LIFT_3D_TILES - 0.02) + size * f.bob : 0);
-      if (f && f.height > 0) this.drawnLifts.set(id, by - gy);
+      // Published for the fight effects, which sit on the relief at the contact: the mound's rise and the flight lift.
+      const lift = gy - this.ground.heightAt(drawX, drawY) + (f && f.height > 0 ? by - gy : 0);
+      if (lift > 0) this.drawnLifts.set(id, lift);
       herd.wing[k] = !aloft || !f ? 0 : f.look === 2 ? (f.frame === 0 ? 0 : 0.65) : [0.95, 0, -0.48][f.frame]!;
       writeMatrix(herd.matrices, k * 16, size * grow, rotation, drawX, by, this.ground.mapH - drawY, false);
       herd.walk[k] = aloft ? 0 : g.ph;
