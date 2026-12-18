@@ -537,11 +537,14 @@ it("reads a finished lobby's replay id only when the server names a valid one", 
 });
 
 /** A replay page with its own document over one tab's session storage, the external port a board change keeps. */
-function replayTab() {
+function replayTab(latest?: () => string) {
   const id = "2026-10-18T12-34-56-789Z-1";
-  vi.stubGlobal("fetch", async (input: string) => input === `/matches/${id}`
-    ? Response.json({ format: "antwar.match", version: 1, id, result: { tick: messages.at(-1)!.tick - 1 } })
-    : new Response(new Uint8Array(packMessages(packets))));
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (latest && input === "/matches") return Response.json({ matches: [{ id: latest() }], nextPageToken: null });
+    if (input.startsWith("/matches/")) return Response.json({ format: "antwar.match", version: 1,
+      id: input.slice("/matches/".length), result: { tick: messages.at(-1)!.tick - 1 } });
+    return new Response(new Uint8Array(packMessages(packets)));
+  });
   const saved = new Map<string, string>();
   const tab = {
     location: { pathname: "/", hash: "", origin: "http://localhost" },
@@ -666,6 +669,58 @@ it.each([
 });
 
 const BOARD_SWITCHES = [["2D to 3D", "2d", "3d"], ["3D to 2D", "3d", "2d"]] as const;
+
+it.each([
+  ["2D to 3D", "2d", "3d"], ["3D to 2D", "3d", "2d"],
+  ["pre-open 3D fallback", "2d", "2d"], ["ordinary refresh", "2d", "2d"],
+])("a bare replay link keeps its match and position only on a board change: %s", async (visit, from, to) => {
+  const older = "2026-10-18T12-34-56-789Z-1", newer = "2026-10-18T12-35-56-789Z-2";
+  let newest = older;
+  const t = replayTab(() => newest);
+  const first = await t.page({ replay: "", board: from });
+  expect(first.source.storedId).toBe(older);
+  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
+  first.source.recording!.seek(1000);
+  await t.settle(first.source);
+  first.leave();
+  newest = newer;
+  if (visit === "pre-open 3D fallback") carryReplayPositionToFallback(t.view, new URLSearchParams({ replay: "", board: "3d" }));
+  const second = await t.page({ replay: "", board: to });
+  try {
+    await t.settle(second.source);
+    const refresh = visit === "ordinary refresh";
+    expect(second.source.storedId).toBe(refresh ? newer : older);
+    expect(second.source.recording!.position).toBe(refresh ? 0 : 1000);
+  } finally { second.source.close(); }
+});
+
+it.each([
+  ["ahead of", 200, 3000], ["behind", 1500, 800],
+] as const)("when the replay length cannot load, hand over playback %s the unapplied target", async (where, target, playMs) => {
+  const t = replayTab();
+  let downloads = 0;
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (input !== `/replays/${t.id}`) return new Response(null, { status: 404 });
+    if (downloads++ > 0) return new Response(null, { status: 500 });
+    // Keep playback open so its download cannot supply the end tick when the independent scan fails.
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(packMessages(packets))); } }));
+  });
+  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, board: "2d", positionMs: target, at: Date.now() }));
+  const page = await t.page({ replay: t.id, board: "3d" });
+  const r = page.source.recording!;
+  try {
+    await vi.waitFor(() => expect(r.durationError).not.toBeNull());
+    for (let ms = 0; ms <= playMs; ms += 50) page.source.take(ms);
+    expect(r.duration).toBeNull();
+    expect(r.generation).toBe(0);
+    const reached = r.position;
+    expect(reached).toBeGreaterThan(0);
+    if (where === "ahead of") expect(reached).toBeGreaterThan(target);
+    else expect(reached).toBeLessThan(target);
+    page.leave();
+    expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(reached);
+  } finally { page.source.close(); }
+});
 
 it.each(BOARD_SWITCHES.flatMap(([name, from, to]) => [
   [name, "the first seek has landed", from, to, true],
