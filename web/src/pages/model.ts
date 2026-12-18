@@ -28,14 +28,19 @@ export function loadedText(at: number): string {
 }
 
 /** A list as the freshness line reads it: which list and its load state; never its rows or its continuation cursor. */
-export interface ListLoad { readonly id: string; readonly status: "loading" | "ready" | "error" }
+export interface ListLoad {
+  readonly id: string; readonly status: "loading" | "ready" | "error";
+  /** The list's data owner turned a Load more into a read of its first page (an expired cursor): no longer a Load more. */
+  readonly restarted?: boolean;
+}
 /** What the freshness line keeps of each list on the page: whether a load is in flight. */
 export type LoadsSeen = ReadonlyMap<string, boolean>;
 
 /** The freshness line says when the top of the lists was last read. It moves
  * when a list's first load or a Refresh succeeds, the same rows included: a list that was loading, or is new to the page,
  * stands ready. `continuing` names the lists whose load is the page's Load more, which reads an older page and never
- * moves the line, whether or not it adds rows. Loading, a failure and a new cursor alone move nothing. Returns whether the
+ * moves the line, whether or not it adds rows, unless its data owner restarts it from the first page, which then moves the
+ * line once it stands ready. Loading, a failure and a new cursor alone move nothing. Returns whether the
  * line moves, each present list's loading state, and the Load more lists still loading: one that settles, never starts
  * loading or leaves the page drops out. */
 export function loadsSettled(seen: LoadsSeen, lists: readonly ListLoad[], continuing: ReadonlySet<string>): {
@@ -46,9 +51,10 @@ export function loadsSettled(seen: LoadsSeen, lists: readonly ListLoad[], contin
   let moved = false;
   for (const list of lists) {
     const before = seen.get(list.id);
+    const more = continuing.has(list.id) && list.restarted !== true;
     loading.set(list.id, list.status === "loading");
-    if (list.status === "loading") { if (continuing.has(list.id)) still.add(list.id); continue; }
-    if (list.status === "ready" && before !== false && !continuing.has(list.id)) moved = true;
+    if (list.status === "loading") { if (more) still.add(list.id); continue; }
+    if (list.status === "ready" && before !== false && !more) moved = true;
   }
   return { moved, seen: loading, continuing: still };
 }
@@ -140,7 +146,7 @@ export const tableCount = (table: Pick<RankingView, "rows">): string | null =>
 
 /** Each table as the freshness line reads it, by its id: a table's Load more names that id. */
 export const leaderboardLists = (tables: readonly RankingView[]): ListLoad[] =>
-  tables.map(table => ({ id: table.id, status: table.status }));
+  tables.map(table => ({ id: table.id, status: table.status, ...(table.restarted ? { restarted: true } : {}) }));
 
 // ---------------------------------------------------------------- matches
 
