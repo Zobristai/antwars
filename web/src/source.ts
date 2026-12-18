@@ -373,8 +373,8 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
   view?.addEventListener("pagehide", () => {
     if (replay) {
       const recovery = isRecoveryReload?.() ?? false;
-      // During a seek the decoder starts again at zero. Recover at the viewer's target, not that cursor.
-      const seekTarget = recovery ? recording?.seekTarget : null;
+      // During a seek the decoder starts again at zero. Hand over the viewer's target, not that cursor.
+      const seekTarget = recording?.seekTarget ?? null;
       rememberReplayPosition(view, params, seekTarget ?? resumeAt ?? recording?.position ?? 0, recovery, storedId);
     }
     close();
