@@ -61,6 +61,8 @@ const PINNED: Readonly<Record<string, readonly [displayName: string, thinkingLev
   "gpt-6-2-astra-xhigh": ["GPT-6.2 Astra", "xhigh", "fast"],
   "gpt-6-2-astra-max": ["GPT-6.2 Astra", "max", "fast"],
   "gpt-6-2-astra-high-std": ["GPT-6.2 Astra", "high", null],
+  "gpt-6-2-sol-high": ["GPT-6.2 Sol", "high", "standard"],
+  "gpt-6-3-astra-high": ["GPT-6.3 Astra", "high", "standard"],
   "qwen4-max-low": ["Qwen4 Max", "low", null],
   "qwen4-max-high": ["Qwen4 Max", "high", null],
   "qwen4-max-xhigh": ["Qwen4 Max", "xhigh", null],
@@ -101,8 +103,8 @@ describe("House table pinned at main 3cad75d2", () => {
     expect(HOUSE_USERNAME).toBe("antwars");
   });
 
-  it("lists exactly 68 handles, each with its display name, level and tier", () => {
-    expect(Object.keys(HOUSE_LABELS)).toHaveLength(69);
+  it("lists exactly 71 handles, each with its display name, level and tier", () => {
+    expect(Object.keys(HOUSE_LABELS)).toHaveLength(71);
     expect(Object.keys(HOUSE_LABELS)).toEqual(Object.keys(PINNED));
     const shown = Object.fromEntries(Object.entries(HOUSE_LABELS)
       .map(([handle, label]) => [handle, [label.displayName, label.thinkingLevel, label.serviceTier]]));
