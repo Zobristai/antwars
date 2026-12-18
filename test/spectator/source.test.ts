@@ -551,10 +551,10 @@ function replayTab() {
       removeItem: (key: string) => saved.delete(key),
     },
   };
-  const page = async (params: Record<string, string>) => {
+  const page = async (params: Record<string, string>, options: { isRecoveryReload?: () => boolean } = {}) => {
     const { doc, listeners } = documentPort();
     Object.assign(doc.defaultView!, tab);
-    const source = (await openSource(new URLSearchParams(params), { now: () => 0 }, doc, vi.fn()))!;
+    const source = (await openSource(new URLSearchParams(params), { now: () => 0 }, doc, vi.fn(), options))!;
     return { source, leave: () => listeners.get("pagehide")?.() };
   };
   /** Play at a steady clock until the length is known and any seek has landed. The seek replays from the start, so
@@ -662,5 +662,62 @@ it.each([
   try {
     await t.settle(second.source);
     expect(second.source.recording!.position).toBe(resumed);
+  } finally { second.source.close(); }
+});
+
+const BOARD_SWITCHES = [["2D to 3D", "2d", "3d"], ["3D to 2D", "3d", "2d"]] as const;
+
+it.each(BOARD_SWITCHES.flatMap(([name, from, to]) => [
+  [name, "the first seek has landed", from, to, true],
+  [name, "the first seek is replaced before it lands", from, to, false],
+] as const))("a board switch (%s) while the viewer's next seek is still being reached resumes at that seek, when %s", async (_, _when, from, to, firstLands) => {
+  const t = replayTab();
+  const first = await t.page({ replay: t.id, board: from });
+  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
+  first.source.recording!.seek(500);
+  if (firstLands) await t.settle(first.source);
+  first.source.recording!.seek(1000);
+  // The decoder starts again from zero, so the position it has reached is short of the chosen one.
+  expect(first.source.recording!.seeking).toBe(true);
+  expect(first.source.recording!.position).toBeLessThan(1000);
+  first.leave();
+  const second = await t.page({ replay: t.id, board: to });
+  try {
+    await t.settle(second.source);
+    expect(second.source.recording!.position).toBe(1000);
+  } finally { second.source.close(); }
+});
+
+it.each(BOARD_SWITCHES)("a board switch (%s) after a second seek has landed resumes at the landed position", async (_, from, to) => {
+  const t = replayTab();
+  const first = await t.page({ replay: t.id, board: from });
+  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
+  first.source.recording!.seek(500);
+  await t.settle(first.source);
+  first.source.recording!.seek(1000);
+  await t.settle(first.source);
+  expect(first.source.recording!.seeking).toBe(false);
+  first.leave();
+  expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(1000);
+  const second = await t.page({ replay: t.id, board: to });
+  try {
+    await t.settle(second.source);
+    expect(second.source.recording!.position).toBe(1000);
+  } finally { second.source.close(); }
+});
+
+it("a 2D recovery reload during a seek resumes at the chosen position", async () => {
+  const t = replayTab();
+  const first = await t.page({ replay: t.id, board: "3d" }, { isRecoveryReload: () => true });
+  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
+  first.source.recording!.seek(1000);
+  expect(first.source.recording!.seeking).toBe(true);
+  first.leave();
+  const record = JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!);
+  expect(record).toMatchObject({ board: "2d", recover2d: true, positionMs: 1000 });
+  const second = await t.page({ replay: t.id, board: "2d" });
+  try {
+    await t.settle(second.source);
+    expect(second.source.recording!.position).toBe(1000);
   } finally { second.source.close(); }
 });
