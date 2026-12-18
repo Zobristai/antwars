@@ -134,6 +134,12 @@ export async function serveSite(context: BrowserContext, o: ServeOptions): Promi
       const body = await builtFile(o.dist, url.pathname);
       if (body) return route.fulfill({ status: 200, contentType: TYPES[extname(url.pathname)] ?? "application/octet-stream", body });
     }
+    // Built assets the page fetches (such as icon masks) are part of the change under test, while the
+    // snapshot holds only responses recorded from the public site, so a built /assets/ file answers first.
+    if (url.pathname.startsWith("/assets/")) {
+      const body = await builtFile(o.dist, url.pathname);
+      if (body) return route.fulfill({ status: 200, contentType: TYPES[extname(url.pathname)] ?? "application/octet-stream", body });
+    }
     const recorded = o.snapshot.responses[key];
     if (recorded) {
       const body = await readFile(join(dir, "bodies", recorded.file));
