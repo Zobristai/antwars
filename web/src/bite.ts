@@ -129,7 +129,7 @@ export function renderedWorkerLength(frame: Frame): number | null {
   return drawn?.renderMs === frame.renderMs ? drawn.workerLength : null;
 }
 
-/** Height of the contact between the two drawn bodies, relative to the ground (tiles). */
+/** Height of the contact between the two drawn bodies, relative to the ground (tiles); on the 3D board this includes a nest mound's rise. */
 export function renderedFightLift(frame: Frame, a: number, b: number): number {
   const drawn = drawnContacts.get(frame);
   if (drawn?.renderMs !== frame.renderMs || !drawn.lifts) return 0;
