@@ -52,8 +52,8 @@ function consumeRendererHandover(view: Window | null, params: URLSearchParams): 
 export const REPLAY_POSITION_KEY = "antwar-replay-position";
 interface ReplayPosition { recordingId?: string; recover2d?: true; route: string; board: BoardMode; positionMs: number; at: number }
 function rememberReplayPosition(view: Window | null, params: URLSearchParams, positionMs: number, recover2d: boolean, storedId: string | null): void {
-  // A bare replay selects the latest match on each visit. Pin this selection only for the recovery reload.
-  const recordingId = recover2d && params.get("replay") === "" ? storedId ?? undefined : undefined;
+  // A bare link needs the selected match as well as its position; an ordinary refresh ignores the handover.
+  const recordingId = params.get("replay") === "" ? storedId ?? undefined : undefined;
   if (!view || (!recordingId && !(positionMs > 0))) return;
   try {
     view.sessionStorage.setItem(REPLAY_POSITION_KEY, JSON.stringify({
@@ -74,8 +74,7 @@ function pendingReplayPosition(raw: string | null | undefined, view: Window | nu
     !("positionMs" in value) || typeof value.positionMs !== "number" || !Number.isFinite(value.positionMs) || value.positionMs < 0) return null;
   let recordingId: string | undefined;
   if ("recordingId" in value) {
-    if (!("recover2d" in value && value.recover2d === true) || value.board !== "2d" || params.get("replay") !== "" ||
-      typeof value.recordingId !== "string" || replayDate(value.recordingId) === null) return null;
+    if (params.get("replay") !== "" || typeof value.recordingId !== "string" || replayDate(value.recordingId) === null) return null;
     recordingId = value.recordingId;
   }
   if (value.positionMs === 0 && !recordingId) return null;
@@ -368,14 +367,15 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       return null;
     }
   };
-  // Leaving an explicit replay keeps its position for a board switch or a recovery reload;
-  // a position not yet resumed is passed on as it was.
+  // Leaving an explicit replay keeps its position for a board switch or a recovery reload.
   view?.addEventListener("pagehide", () => {
     if (replay) {
       const recovery = isRecoveryReload?.() ?? false;
       // During a seek the decoder starts again at zero. Hand over the viewer's target, not that cursor.
       const seekTarget = recording?.seekTarget ?? null;
-      rememberReplayPosition(view, params, seekTarget ?? resumeAt ?? recording?.position ?? 0, recovery, storedId);
+      // While the length is loading, keep the pending resume. If discovery failed, playback continued without it.
+      const pending = recording?.duration === null && recording.durationError !== null ? null : resumeAt;
+      rememberReplayPosition(view, params, seekTarget ?? pending ?? recording?.position ?? 0, recovery, storedId);
     }
     close();
   }, { once: true });

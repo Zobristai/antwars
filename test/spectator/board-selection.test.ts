@@ -169,7 +169,7 @@ describe("entrypoint wiring", () => {
   it("both renderers share prepared live intake, recorded intake and presentation helpers", () => {
     for (const path of ["../../web/src/main.ts", "../../web/src/board3d/main3d.ts"]) {
       const source = readFileSync(new URL(path, import.meta.url), "utf8");
-      expect(source).toMatch(/import \{ openSource \} from "\.\.?\/source\.ts"/);
+      expect(source).toMatch(/import \{[^}]*\bopenSource\b[^}]*\} from "\.\.?\/source\.ts"/);
       expect(source).toMatch(/const input = await openSource\(params, clock, document,/);
       expect(source).toContain("for (const arrival of input.take(realMs)) {");
       expect(source).toMatch(/if \(arrival.kind === "prepared"\) (?:\{\s*)?playback.pushPrepared\(arrival.prepared, arrival.at\)/);
