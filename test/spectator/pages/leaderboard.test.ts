@@ -88,6 +88,23 @@ describe("the Loaded time", () => {
     expect(p.loaded()).toBe("Loaded 11:20 UTC");
     p.dispose();
   });
+
+  it("moves when an expired Free-for-all cursor makes Load more read the first page again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const p = page(); p.choose("Ranked Free-for-all");
+    at("12:00"); await p.answer("quadrants", reply(["Old"], "next"));
+    expect(p.loaded()).toBe("Loaded 12:00 UTC");
+    at("12:05"); p.more();
+    await p.answer("quadrants", new Response(null, { status: 410 }), "next", false);
+    await vi.waitFor(async () => p.answer("quadrants", reply(["New"], "next")));
+    expect(leaderboardCards(p.root)[0]!.names).toEqual(["New"]);
+    expect(p.loaded()).toBe("Loaded 12:05 UTC");
+    // The Load more after it is an ordinary one: the time stays.
+    at("12:10"); p.more(); await p.answer("quadrants", reply(["Older"]), "next");
+    expect(leaderboardCards(p.root)[0]!.names).toEqual(["New", "Older"]);
+    expect(p.loaded()).toBe("Loaded 12:05 UTC");
+    p.dispose();
+  });
 });
 
 describe("Last 5 links keep focus across a redraw", () => {
