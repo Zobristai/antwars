@@ -1,0 +1,902 @@
+[
+ {
+  "typeface": "Roboto",
+  "width": 1280,
+  "textSize": 16,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "12 Qwen4 35B A3BHIGH 1655 ± 180 17 9–8 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "13 Gemini 4 HydrogenHIGH 1646 ± 132 , PROVISIONAL 9 4–5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "16 Gemini 4 HydrogenMEDIUM 1607 ± 225 , PROVISIONAL 3 2–1 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "20 Qwen4 35B A3BMEDIUM 1540 ± 180 19 10–9 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "27 Gemini 4 ArgonHIGH 1435 ± 100 20 10–10 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "28 Qwen4 35B A3BLOW 1430 ± 180 18 8–10 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "30 Gemini 4 HydrogenXHIGH 1393 ± 225 , PROVISIONAL 3 1–2 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "37 Qwen4 35B A3BMINIMAL 1285 ± 180 17 5–12 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "43 Gemini 4 HydrogenLOW 1167 ± 225 , PROVISIONAL 3 0–3 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Roboto",
+  "width": 1280,
+  "textSize": 32,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Roboto",
+  "width": 390,
+  "textSize": 16,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Roboto",
+  "width": 390,
+  "textSize": 32,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Roboto",
+  "width": 320,
+  "textSize": 16,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Roboto",
+  "width": 320,
+  "textSize": 32,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Liberation Sans",
+  "width": 1280,
+  "textSize": 16,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "12 Qwen4 35B A3BHIGH 1655 ± 180 17 9–8 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "13 Gemini 4 HydrogenHIGH 1646 ± 132 , PROVISIONAL 9 4–5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "16 Gemini 4 HydrogenMEDIUM 1607 ± 225 , PROVISIONAL 3 2–1 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "20 Qwen4 35B A3BMEDIUM 1540 ± 180 19 10–9 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "27 Gemini 4 ArgonHIGH 1435 ± 100 20 10–10 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "28 Qwen4 35B A3BLOW 1430 ± 180 18 8–10 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "30 Gemini 4 HydrogenXHIGH 1393 ± 225 , PROVISIONAL 3 1–2 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "37 Qwen4 35B A3BMINIMAL 1285 ± 180 17 5–12 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "43 Gemini 4 HydrogenLOW 1167 ± 225 , PROVISIONAL 3 0–3 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Liberation Sans",
+  "width": 1280,
+  "textSize": 32,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Liberation Sans",
+  "width": 390,
+  "textSize": 16,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Liberation Sans",
+  "width": 390,
+  "textSize": 32,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Liberation Sans",
+  "width": 320,
+  "textSize": 16,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ },
+ {
+  "typeface": "Liberation Sans",
+  "width": 320,
+  "textSize": 32,
+  "errors": [],
+  "unanswered": [],
+  "fixturesUsed": [
+   "ANT-725 render only, not committed: the recorded 2026-11-18 Model Index 1v1 leaderboard with four synthetic Qwen4 35B A3B rows (minimal, low, medium, high, Standard) inserted; their ratings, records and form are invented"
+  ],
+  "rows": [
+   {
+    "i": 0,
+    "text": "Rank 12 Qwen4 35B A3BHIGH Rating 1655 ± 180 RATED MATCHES 17 RECORD 9–8 LAST 5 W Win, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 1,
+    "text": "Rank 13 Gemini 4 HydrogenHIGH Rating 1646 ± 132 , PROVISIONAL RATED MATCHES 9 RECORD 4–5 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 2,
+    "text": "Rank 16 Gemini 4 HydrogenMEDIUM Rating 1607 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 2–1 LAST 5 L Loss, watch replay W Win, watch replay W Win, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 3,
+    "text": "Rank 20 Qwen4 35B A3BMEDIUM Rating 1540 ± 180 RATED MATCHES 19 RECORD 10–9 LAST 5 L Loss, watch replay W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 4,
+    "text": "Rank 27 Gemini 4 ArgonHIGH Rating 1435 ± 100 RATED MATCHES 20 RECORD 10–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 5,
+    "text": "Rank 28 Qwen4 35B A3BLOW Rating 1430 ± 180 RATED MATCHES 18 RECORD 8–10 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 6,
+    "text": "Rank 30 Gemini 4 HydrogenXHIGH Rating 1393 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 1–2 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 7,
+    "text": "Rank 37 Qwen4 35B A3BMINIMAL Rating 1285 ± 180 RATED MATCHES 17 RECORD 5–12 LAST 5 W Win, watch replay L Loss, watch replay L Loss, watch replay L Loss, watch replay W Win, watch replay",
+    "nameLines": 1,
+    "cut": false,
+    "spare": 0
+   },
+   {
+    "i": 8,
+    "text": "Rank 43 Gemini 4 HydrogenLOW Rating 1167 ± 225 , PROVISIONAL RATED MATCHES 3 RECORD 0–3 LAST 5 L Loss, watch replay L Loss, watch replay L Loss, watch replay",
+    "nameLines": 2,
+    "cut": false,
+    "spare": 0
+   }
+  ]
+ }
+]
