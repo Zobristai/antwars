@@ -5,9 +5,9 @@ import { glyphIconKey, iconKeys, iconSet } from "../../../web/src/icons/set.ts";
 import { domIcon } from "../../../web/src/icons/dom.ts";
 
 describe("icon masks", () => {
-  it("keeps the 30 semantic keys, with the agent glyphs last in agent order", () => {
-    expect(iconKeys).toHaveLength(30);
-    expect(new Set(iconKeys).size).toBe(30);
+  it("keeps the 31 semantic keys, with the agent glyphs last in agent order", () => {
+    expect(iconKeys).toHaveLength(31);
+    expect(new Set(iconKeys).size).toBe(31);
     expect(Array.from({ length: 8 }, (_, i) => glyphIconKey(i))).toEqual(iconKeys.slice(-8));
   });
   it("loads the shipped set's fill then second mask for every key, once", async () => {
