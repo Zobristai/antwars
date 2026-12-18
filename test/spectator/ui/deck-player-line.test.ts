@@ -6,7 +6,7 @@ import { Frame, type Board } from "../../../web/src/buffer.ts";
 import { SUB_TILE, type StreamAgent, type StreamResult } from "../../../src/live/format.ts";
 import { mountTeams } from "../../../web/src/ui/deck/pane.ts";
 import type { HudActions, HudView } from "../../../web/src/ui/types.ts";
-import { dom, type ElementPort } from "../pages/dom.ts";
+import { dom, ElementPort } from "../pages/dom.ts";
 
 const TICK = 600;
 function agent(colony: 0 | 1, identity: StreamAgent["identity"] | null, model: string, extra: Partial<StreamAgent> = {}): StreamAgent {
@@ -27,13 +27,16 @@ function frameOf(agents: StreamAgent[], result: StreamResult | null = null): Fra
   return f;
 }
 
-function mounted() {
+function mounted(panel?: ElementPort) {
   const port = dom();
   const picked: number[] = [];
   const actions = { hover() {}, pointOrder() {}, select() {}, selectAgent: (index: number) => picked.push(index), focusMark() {} } as unknown as HudActions;
   const economy = [port.doc.createElement("div"), port.doc.createElement("div")] as unknown as [HTMLElement, HTMLElement];
-  const teams = mountTeams(port.doc, actions, { search: () => "", economy });
-  for (const team of teams.teams) port.body.append(team as unknown as ElementPort);
+  const teams = mountTeams(port.doc, actions, { search: () => "", economy, ...(panel ? { narrowScroller: panel as unknown as HTMLElement } : {}) });
+  // On a phone the colonies sit in the panel that scrolls below the board.
+  const holder = panel ?? port.body;
+  if (panel) port.body.append(panel);
+  for (const team of teams.teams) holder.append(team as unknown as ElementPort);
   const update = (frame: Frame, rosterHandles: ReadonlyMap<string, string> | undefined = new Map([["kite", "kite"]])) => teams.update({ frame, rosterHandles, connection: "live", board: "3d", selected: null, selectedAgent: picked.at(-1) ?? -1, mode: null, stalled: false } as HudView, false);
   const team = (colony: 0 | 1) => teams.teams[colony] as unknown as ElementPort;
   /** A part's visible words: hidden parts and screen-reader-only text left out. */
@@ -161,6 +164,56 @@ describe("a colony panel's player line", () => {
     const m = mounted();
     m.update(frameOf([agent(0, { displayName: "omp-dolphin", elo: 1351 }, "omp-dolphin/local"), agent(1, kite, "x")]));
     expect(m.shown(m.team(0).byClass("d1-who")[0]!)).toBe("omp-dolphin 1351");
+  });
+
+  it("keeps a tapped tip beside its rating tag or asterisk when the opened card scrolls the phone panel", () => {
+    const box = (top: number, bottom: number, left = 0) => ({ top, bottom, left, right: left + 33, width: 33, height: bottom - top });
+    const panel = Object.assign(new ElementPort(), { scrollHeight: 1200, clientHeight: 495, getBoundingClientRect: () => box(349, 844) });
+    const m = mounted(panel);
+    const frame = frameOf([agent(0, null, "anthropic/claude-haiku-5-5"), agent(1, kite, "openai/gpt-6.1-terra")]);
+    m.update(frame);
+    Object.assign(m.tip(), { offsetWidth: 60, offsetHeight: 30 });
+    const at = (node: ElementPort, top: number) => { node.getBoundingClientRect = () => box(top, top + 14, 175); };
+    const placed = () => [m.tip().hidden, m.tip().style.left, m.tip().style.top];
+    for (const [colony, part, words] of [[1, "d1-elo", "± 87"], [0, "d1-ast-mark", "Self-reported:"]] as const) {
+      const tag = m.team(colony).byClass("d1-who")[0]!.byClass(part)[0]!;
+      at(tag, 674);
+      tag.fire("click", { stopPropagation() {} });
+      expect(placed()).toEqual([false, "163px", "694px"]);
+      m.update(frame);
+      const card = m.team(colony).byClass("d1-selected")[0]!;
+      expect(card.focused).toBe(true);
+      // The card taking focus scrolls the panel: the tip follows its tag, still open past the pointer leaving.
+      at(tag, 374);
+      panel.fire("scroll");
+      expect(placed()).toEqual([false, "163px", "394px"]);
+      expect(m.tip().textContent).toContain(words);
+      tag.fire("pointerleave", { pointerType: "mouse", relatedTarget: card });
+      expect(m.tip().hidden).toBe(false);
+      // Wholly out of the panel's view, the tip hides with its tag and returns beside it.
+      at(tag, 330);
+      panel.fire("scroll");
+      expect(m.tip().hidden).toBe(true);
+      at(tag, 500);
+      panel.fire("scroll");
+      expect(placed()).toEqual([false, "163px", "520px"]);
+      // Escape closes it, even while it is hidden with its tag; a later scroll leaves it closed.
+      at(tag, 330);
+      panel.fire("scroll");
+      m.port.events.fire("keydown", { key: "Escape" });
+      at(tag, 500);
+      panel.fire("scroll");
+      expect(m.tip().hidden).toBe(true);
+    }
+    // A panel that does not scroll (the desktop layout) never hides the tip.
+    Object.assign(panel, { scrollHeight: 0, clientHeight: 0 });
+    const elo = m.team(1).byClass("d1-who")[0]!.byClass("d1-elo")[0]!;
+    at(elo, 200);
+    elo.fire("pointerenter", { pointerType: "mouse" });
+    expect(placed()).toEqual([false, "163px", "220px"]);
+    // A tap elsewhere still closes it.
+    m.port.events.fire("pointerdown", { target: panel });
+    expect(m.tip().hidden).toBe(true);
   });
 
   it("keeps the asterisk after a self-reported model and the seat icons' tips", () => {
