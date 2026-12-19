@@ -430,14 +430,23 @@ export function lineEnd(m: Pick<StreamMark, "verb" | "toTileX" | "toTileY">): { 
 const LINE_DOT_MIN_GAP = 0.5;
 
 /**
+ * The longest run of a LINE mark's samples, in tiles, that lineDots judges from its ends and middle alone: short
+ * against the 3D board's relief, whose heights it interpolates between points a third of a tile apart or more.
+ */
+const LINE_DOT_SPAN = 0.25;
+
+/**
  * The dotted line from a LINE mark's marker at screen (x, y) to its far end: points sampled in tile space between the
  * two tile centres and projected one by one through toScreen, so on the 3D board they follow the ground's relief, about
  * LINE_DOTS.step px apart on screen. Dots under the marker's ring or the end dot are left out; non-finite points too.
  * Only the dots that reach screen (padded by a dot and its outline) are drawn, each at least LINE_DOT_MIN_GAP from the
- * dot drawn before it. The samples are visited in order by halving the range between two samples, and a range is
- * skipped when the chord between its two ends misses the screen, when the ends are closer than that gap, or when
- * neither end projects. So a line that projects millions of px long near the 3D camera costs no more than the dots
- * on screen, and where the dots on screen are that gap or more apart they are exactly the samples drawn before.
+ * dot drawn before it. The samples are visited in order by halving the range between two samples. A range no longer
+ * than LINE_DOT_SPAN tiles is skipped when it is all but straight on screen and misses it: the two halves through its
+ * middle sample miss the screen widened by twice that sample's distance from the range's chord, as the relief can
+ * bend the line between samples; or when its ends and middle are all within that gap of each other. A range is also
+ * skipped when neither end projects. So a line that projects millions of px long near the 3D camera costs no more
+ * than its dots on screen and a few samples per tile of its length, and where the dots on screen are that gap or more
+ * apart they are exactly the samples drawn before.
  */
 export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE): { dots: [number, number][]; end: [number, number] } | null {
   const [ex, ey] = toScreen(end.tileX + 0.5, end.tileY + 0.5);
@@ -461,20 +470,34 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
     dots.push(p);
     last = p;
   };
+  // Samples per LINE_DOT_SPAN of the line, tile centre to tile centre.
+  const short = LINE_DOT_SPAN * n / Math.max(Math.hypot(end.tileX - m.tileX, end.tileY - m.tileY), LINE_DOT_SPAN);
+  const near = (p: readonly [number, number], q: readonly [number, number]) => Math.hypot(q[0] - p[0], q[1] - p[1]) < LINE_DOT_MIN_GAP;
   // The samples strictly between i = a and i = b, in order.
   const between = (a: number, pa: [number, number], b: number, pb: [number, number]): void => {
     const mid = Math.floor((a + b) / 2);
     if (mid <= a || mid >= b) return;
-    const fa = finite(pa), fb = finite(pb);
-    if (!fa && !fb) return;
-    if (fa && fb && (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < LINE_DOT_MIN_GAP || clipToRect(pa, pb, r) === null)) return;
+    if (!finite(pa) && !finite(pb)) return;
     const pm = at(mid);
+    if (b - a <= short && finite(pa) && finite(pb) && finite(pm)) {
+      if (near(pa, pb) && near(pa, pm) && near(pm, pb)) return;
+      const bend = 2 * offChord(pm, pa, pb);
+      const wide = { x0: r.x0 - bend, y0: r.y0 - bend, x1: r.x1 + bend, y1: r.y1 + bend };
+      if (clipToRect(pa, pm, wide) === null && clipToRect(pm, pb, wide) === null) return;
+    }
     between(a, pa, mid, pm);
     take(pm);
     between(mid, pm, b, pb);
   };
   between(0, at(0), n, at(n));
   return { dots, end: [ex, ey] };
+}
+
+/** How far point p lies from the segment a to b. */
+function offChord(p: readonly [number, number], a: readonly [number, number], b: readonly [number, number]): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }
 
 /**

@@ -16,6 +16,7 @@ import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words,
 import { Squads, squadCentres, squadTipText } from "../../web/src/squads.ts";
 import { Frame, MARK_LIFE_MS, Playback } from "../../web/src/buffer.ts";
 import { MIN_RADIUS, projector } from "../../web/src/board3d/view.ts";
+import { heightAt } from "../../web/src/board3d/noise.ts";
 import { decodeMessage } from "../../src/live/format.ts";
 import { playScripted, recordLog } from "../../src/live/record.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
@@ -519,6 +520,25 @@ describe("marks as ground markers", () => {
       expect(lineDots(from, to, x, y, ground, screen)!.dots).toEqual(before);
     }
 
+    // The board's own relief bends a long line onto the screen between ends that are both above it: drawn as before.
+    {
+      const long = { tileX: 35, tileY: 54 }, far = { tileX: 60, tileY: 67 };
+      const project = projector({ alpha: -2.0888734635063493, beta: 0.5814679244766012, radius: 6.36350098438561, target: [48.08677009190433, 0, 32.029034443199635] }, w, h);
+      const ground = (x: number, y: number): [number, number] => project([x, heightAt(x, y), mapH - y]) ?? [NaN, NaN];
+      const [x, y] = ground(long.tileX + 0.5, long.tileY + 0.5).map(Math.round) as [number, number];
+      const [ex, ey] = ground(far.tileX + 0.5, far.tileY + 0.5);
+      expect(y).toBeLessThan(0);
+      expect(ey).toBeLessThan(0);
+      const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step);
+      const before: [number, number][] = [];
+      for (let i = 1; i < n; i++) {
+        const p = ground(long.tileX + 0.5 + (far.tileX - long.tileX) * (i / n), long.tileY + 0.5 + (far.tileY - long.tileY) * (i / n));
+        if (onScreen(p) && gap(p, [x, y]) >= MARK_DOT.ring + LINE_DOTS.r + 1 && gap(p, [ex, ey]) >= LINE_DOTS.endR + LINE_DOTS.r + 1) before.push(p);
+      }
+      expect(before.length).toBeGreaterThan(50);
+      expect(lineDots(long, far, x, y, ground, screen)!.dots).toEqual(before);
+    }
+
     // The closest, steepest pose, panned so the line's end sits 0.001 tile in front of the camera's depth-0 plane: the end
     // projects millions of px away and the line had hundreds of thousands of samples, most piled sub-pixel on screen.
     const r = MIN_RADIUS, beta = 1.35, sb = Math.sin(beta), ey = r * Math.cos(beta), depth = 0.001;
@@ -532,8 +552,8 @@ describe("marks as ground markers", () => {
       const shown = before.filter(onScreen);
       const probe = counted(ground);
       const drawn = lineDots(from, to, x, y, probe.ground, screen)!;
-      // Bounded by the screen: a few thousand projections and dots at most.
-      expect(probe.calls).toBeLessThan(5_000);
+      // Bounded by the screen: thousands of projections and dots at most, where the line had hundreds of thousands of samples.
+      expect(probe.calls).toBeLessThan(10_000);
       expect(drawn.dots.length).toBeLessThan(3_000);
       expect(drawn.dots.length).toBeGreaterThan(100);
       // Each drawn dot is on screen, one of the line's own samples in order, and at least 0.5 px past the one before...
@@ -555,7 +575,7 @@ describe("marks as ground markers", () => {
       const live = counted(ground);
       words.projectMarkers(frameOf([line]), live.ground, "close");
       expect(words.drawnLines()).toEqual([{ id: 3, dots: drawn.dots, end: drawn.end }]);
-      expect(live.calls).toBeLessThan(5_000);
+      expect(live.calls).toBeLessThan(10_000);
     }
   });
 
