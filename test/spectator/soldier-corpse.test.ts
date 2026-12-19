@@ -7,6 +7,7 @@ import { decodeMessage, SUB_TILE, type StreamMessage } from "../../src/live/form
 import { TICK_MS } from "../../src/live/snapshot.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 import { CORPSE_FADE_MS, Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
+import { BITE_CONTACT_MS, headFront, renderedBiteContacts } from "../../web/src/bite.ts";
 import { Ants, SOLDIER_SCALE } from "../../web/src/ants.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
@@ -86,4 +87,44 @@ it("does not borrow a soldier caste from a previous match for an unseen ant", ()
   playback.push({ ...message(1), full: { ...full, match: 42 } }, TICK_MS);
   expect(playback.sample(TICK_MS + RENDER_DELAY_MS, frame)).toBe(true);
   expect(frame.corpses.map(c => c.caste)).toEqual([0, 0]);
+});
+
+it.each([0, 1])("meets the drawn head of a caste %i corpse as both attacker and target", caste => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const ants3d = new Ants3D(scene, new Ground(scene, 8, 8), 1, COLONY_RGB);
+  const frame = new Frame(); frame.ensure(1); frame.count = 1;
+  frame.tick = 11; frame.renderMs = 1000 + BITE_CONTACT_MS;
+  frame.id[0] = 1; frame.x[0] = 2; frame.y[0] = 2; frame.alpha[0] = 1;
+  const corpse = { antId: 2, caste, x: 3, y: 2, colony: 1, heading: Math.PI, ageMs: 50 };
+  frame.corpses = [corpse];
+  const attack = { a: 1, b: 2, tick: 10, terminalTick: 11 };
+  const scale = caste ? SOLDIER_SCALE : 1;
+  // Both heads are on the x axis. Apply the uploaded local head offset and instance transform.
+  const front = (name: string) => {
+    const mesh = scene.getMeshByName(name) as Mesh;
+    const m = mesh._thinInstanceDataStorage.matrixData!;
+    const offset = mesh.getVertexBuffer("aHead")!.getFloatData(2, true)![0]!;
+    return m[12]! + m[0]! * (headFront("3d", 0) + offset);
+  };
+  try {
+    frame.engagements = [attack, { a: 2, b: 1, tick: 10, terminalTick: 11, caste }];
+    ants3d.update(frame);
+    expect(front("corpses1")).toBeCloseTo(2.5, 5);
+    expect(front("ants0")).toBeCloseTo(2.5, 5);
+    expect(renderedBiteContacts(frame)[0]!.x).toBeCloseTo(2.5, 5);
+
+    // A different victim has no attack of its own and no residual lean from the first bite.
+    const victim = { ...corpse, antId: 3, x: caste ? 3.1 : 2.8 };
+    frame.corpses = [victim];
+    frame.engagements = [{ ...attack, b: victim.antId }];
+    ants3d.update(frame);
+    expect(front("corpses1")).toBeCloseTo(victim.x - scale * headFront("3d", 0), 5);
+    expect(front("ants0")).toBeCloseTo(front("corpses1"), 5);
+    expect(renderedBiteContacts(frame)[0]!.x).toBeCloseTo(front("corpses1"), 5);
+
+    const ants = new Ants({ generateTexture: () => Texture.WHITE } as unknown as Renderer, 10, 10);
+    ants.update(frame);
+    const head = ants.antLayer.particleChildren[1]!;
+    expect(head.x + headFront("2d", 0)).toBeCloseTo(victim.x - scale * headFront("2d", 0), 5);
+  } finally { scene.dispose(); engine.dispose(); }
 });

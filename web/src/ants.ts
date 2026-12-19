@@ -28,7 +28,7 @@ import { colonyTint } from "./colony-palette.ts";
 import { Container, Graphics, Particle, ParticleContainer, Rectangle, Texture, type Renderer } from "pixi.js";
 import { CORPSE_FADE_MS, type Frame } from "./buffer.ts";
 import { FOOD, FOOD_SHADE } from "./food.ts";
-import { Bites } from "./bite.ts";
+import { Bites, SOLDIER_SCALE } from "./bite.ts";
 import { AIR_LIFT_2D_LENGTHS, FlightPoses } from "./flyer-lift.ts";
 import { flyerOf } from "./flyer-state.ts";
 
@@ -236,8 +236,7 @@ function drawSoldier(g: Graphics, ox: number, oy: number, frame: number, accent:
   g.ellipse(ox + H.x - 1, cy - 4, 2.6, 1.2).fill({ color: 0xffffff, alpha: 0.45 });
 }
 
-/** A soldier's frames are baked this many times a worker's size. */
-export const SOLDIER_SCALE = 2;
+export { SOLDIER_SCALE };
 const SOLDIER_W = CELL_W * SOLDIER_SCALE;
 const SOLDIER_H = CELL_H * SOLDIER_SCALE;
 /**

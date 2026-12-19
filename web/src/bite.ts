@@ -1,6 +1,6 @@
 /** Event-confirmed combat with a readable visual chomp, independent of hit rate.
  * Drawing offsets never change stream/simulation coordinates. Missing hit attribution stays missing. */
-import type { Frame } from "./buffer.ts";
+import type { Corpse, Frame } from "./buffer.ts";
 import { SUB_TILE, type StreamMessage } from "../../src/live/format.ts";
 import { adjacentWithSlack, TICK_MS } from "../../src/live/snapshot.ts";
 import { gridScale } from "./grid-scale.ts";
@@ -98,7 +98,7 @@ export interface BitePose {
   contact: { x: number; y: number };
   contacting: boolean;
 }
-interface Actor { x: number; y: number; rotation: number; drawRotation?: number; caste: number; dead: boolean; alpha: number; ageMs?: number }
+interface Actor { x: number; y: number; rotation: number; drawRotation?: number; caste: number; alpha: number; corpse?: Corpse }
 interface Lean {
   x: number; y: number; at: number; since: number;
   fromX: number; fromY: number; event: string | null;
@@ -164,6 +164,8 @@ export function airFights(frame: Frame): Map<string, AirFight> {
 }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
+/** Soldier body length relative to a worker on both boards. */
+export const SOLDIER_SCALE = 2;
 export const headFront = (model: BiteModel, caste: number) => model === "2d" ? (caste ? 20.3 : 22.8) / 64 : caste ? 0.41 : 0.37;
 
 /** Stateless in playback time: a shared 250 ms visual clock keeps reciprocal
@@ -199,24 +201,23 @@ export class Bites {
     const period = 1000 / (frame.board?.setup.ticksPerSecond ?? 10);
     const reach = gridScale(frame.board?.setup ?? {});
     for (const c of frame.corpses) if (c.ageMs >= 0) {
-      this.actors.set(c.antId, { x: c.x, y: c.y, rotation: c.heading, caste: 0, dead: true, alpha: 1, ageMs: c.ageMs });
+      this.actors.set(c.antId, { x: c.x, y: c.y, rotation: c.heading, caste: c.caste ?? 0, alpha: 1, corpse: c });
     }
     for (let i = 0; i < frame.count; i++) this.actors.set(frame.id[i]!, {
-      x: frame.x[i]!, y: frame.y[i]!, rotation: frame.rotation[i]!, drawRotation: frame.drawRotation?.[i], caste: frame.caste[i]!, dead: false, alpha: frame.alpha[i]!,
+      x: frame.x[i]!, y: frame.y[i]!, rotation: frame.rotation[i]!, drawRotation: frame.drawRotation?.[i], caste: frame.caste[i]!, alpha: frame.alpha[i]!,
     });
     for (const p of frame.engagements) {
       const a = this.actors.get(p.a), b = this.actors.get(p.b);
       if (!a || !b || p.a === p.b || (p.terminalTick !== undefined && p.terminalTick !== frame.tick)) continue;
-      if (a.dead && (p.terminalTick === undefined || a.ageMs! >= period)) continue;
+      if (a.corpse && (p.terminalTick === undefined || a.corpse.ageMs >= period)) continue;
       if (p.terminalTick === undefined && !adjacentWithSlack(a.x * SUB_TILE, a.y * SUB_TILE, b.x * SUB_TILE, b.y * SUB_TILE, reach)) continue;
-      if (a.dead) a.caste = p.caste ?? 0;
       this.pairs.set(p.a, p);
     }
     // An ant biting a queen bites no ant this tick: the simulation lets it bite her only with no enemy ant in reach.
     this.queenPairs.clear();
     for (const q of frame.queenPulse) for (const id of q.biters) {
       const a = this.actors.get(id);
-      if (!a || a.dead) continue;
+      if (!a || a.corpse) continue;
       this.pairs.delete(id);
       this.queenPairs.set(id, { x: q.x, y: q.y });
     }
@@ -269,10 +270,12 @@ export class Bites {
       this.positions.set(id, { x: a.x + lean.x, y: a.y + lean.y });
     }
     const tip = (a: Actor) => {
-      // Existing 3D corpses use the worker mesh; preserve that geometry even
-      // during an explicit final bite. Live spawn scale affects the boundary.
-      const caste = model === "3d" && a.dead ? 0 : a.caste;
-      return headFront(model, caste) * workerLength * (caste ? 2 : 1) * (model === "3d" && !a.dead ? 0.35 + 0.65 * a.alpha : 1);
+      // Corpses keep their size, but use the worker mesh or curled cell.
+      // Only a final bite in 2D uses the soldier's own head shape.
+      const workerShape = a.corpse && (model === "3d" || !this.pairs.has(a.corpse.antId));
+      const size = workerLength * (a.caste ? SOLDIER_SCALE : 1);
+      const grow = model === "3d" && !a.corpse ? 0.35 + 0.65 * a.alpha : 1;
+      return headFront(model, workerShape ? 0 : a.caste) * size * grow;
     };
     const resolve = (id: number): BitePose | null => {
       const cached = this.poses.get(id); if (cached) return cached;
@@ -357,7 +360,7 @@ export class Bites {
   bodyPosition(index: number, bodyLength: number, model: BiteModel = "3d"): { x: number; y: number } | null {
     const f = this.frame;
     if (!f || index < 0 || index >= f.count) return null;
-    this.build(bodyLength / (f.caste[index] === 1 ? 2 : 1), model);
+    this.build(bodyLength / (f.caste[index] === 1 ? SOLDIER_SCALE : 1), model);
     return this.positions.get(f.id[index]!) ?? null;
   }
 
@@ -368,7 +371,7 @@ export class Bites {
   pose(index: number, bodyLength: number, model: BiteModel = "3d"): BitePose | null {
     const f = this.frame;
     if (!f || index < 0 || index >= f.count) return null;
-    this.build(bodyLength / (f.caste[index] === 1 ? 2 : 1), model);
+    this.build(bodyLength / (f.caste[index] === 1 ? SOLDIER_SCALE : 1), model);
     return this.poses.get(f.id[index]!) ?? null;
   }
 
