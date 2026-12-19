@@ -3,7 +3,7 @@ import { decodeMessage, encodeMessage, type StreamMessage } from "../../src/live
 import { packMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback, RENDER_DELAY_MS, resultShownAt } from "../../web/src/buffer.ts";
 import { excerptEnded } from "../../web/src/replay.ts";
-import { openRecording, RECORDING_AHEAD, RESUME_RETRY_MS, type Recording } from "../../web/src/recording.ts";
+import { openRecording, RECORDING_AHEAD, RESUME_RETRY_MS, SCAN_RETRY_MS, type Recording } from "../../web/src/recording.ts";
 import { recordedEndTick } from "../../web/src/source.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 
@@ -154,6 +154,40 @@ it.each(["finishes", "stalls"])("holds the apparent last frame, then reaches the
     expect(r.complete).toBe(true);
     if (state === "stalls") expect(r.events).toBeNull();
     expect(reads).toBe(3);
+  } finally { vi.useRealTimers(); }
+});
+
+it("drops a short marks end as playback passes it and restores seeking beyond it before playback EOF", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const corrected = Promise.withResolvers<Response>();
+    let reads = 0;
+    const r = open(async () => null, async () => {
+      if (++reads === 1) return new Response(stream(packMessages(messages.slice(0, 10).map(encodeMessage))));
+      if (reads === 2) return new Response(stream(packMessages(messages.slice(0, 16).map(encodeMessage))));
+      if (reads === 4) return corrected.promise;
+      return new Response(stream());
+    });
+    await settle();
+    expect(r.lastTick).toBe(first.tick + 15);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    // Read-ahead has passed the marks' cut, but is still far from playback EOF.
+    expect(r.stats.messages).toBe(RECORDING_AHEAD);
+    expect(r.lastTick).toBe(Infinity);
+    expect(r.duration).toBeNull();
+    expect(r.events).toBeNull();
+    await vi.advanceTimersByTimeAsync(SCAN_RETRY_MS[0]!); await settle();
+    expect(reads).toBe(4);
+    for (let real = 0; real <= 2500; real += 100) { r.take(real); await turn(); }
+    expect(r.position).toBeGreaterThan(1500);
+    expect(excerptEnded(first.tick + 20, r.lastTick)).toBe(false);
+    corrected.resolve(new Response(stream()));
+    await settle();
+    expect(r.complete).toBe(false);
+    expect(r.duration).toBe(6400);
+    expect(r.events).not.toBeNull();
+    expect((await seek(r, 4500)).tick).toBe(first.tick + 45);
+    expect(reads).toBe(5);
   } finally { vi.useRealTimers(); }
 });
 

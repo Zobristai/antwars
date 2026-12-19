@@ -299,7 +299,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   let closed = false;
   let error: Error | null = null;
   let durationError: string | null = null;
-  let events: readonly ReplayEvent[] | null = null;
+  let marks: MarksRead | null = null;
   let scanned = false;
   let marksWorker = options.marksWorker === undefined ? defaultMarksWorker : options.marksWorker;
   let time = 0;
@@ -384,9 +384,10 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           return new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => { slice = measurementNow(); });
         });
       if (closed) return;
+      if (read.lastTick < newestTick) return retryScan(attempt);
       noteEnd(read.lastTick);
       durationError = null;
-      events = read.events;
+      marks = read;
     } catch (cause) {
       if (closed) return;
       if (endTick === null) durationError = cause instanceof Error ? cause.message : String(cause);
@@ -395,9 +396,12 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         console.error("antwar: marks worker failed; reading marks on the page", cause);
         marksWorker = null;
       }
-      await retryWait(SCAN_RETRY_MS[Math.min(attempt, SCAN_RETRY_MS.length - 1)]!, lifetime.signal);
-      if (!closed) await scanWhole(attempt + 1);
+      return retryScan(attempt);
     }
+  };
+  const retryScan = async (attempt: number): Promise<void> => {
+    await retryWait(SCAN_RETRY_MS[Math.min(attempt, SCAN_RETRY_MS.length - 1)]!, lifetime.signal);
+    if (!closed) await scanWhole(attempt + 1);
   };
   const startScan = () => {
     if (scanned || closed || !options.controls) return;
@@ -448,6 +452,13 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         if (message.tick <= newestTick) continue;
         const m = restate ? restate(message) : message;
         newestTick = m.tick;
+        noteProgress(newestTick);
+        // Playback can disprove a clean end of the marks read too. Retry that scan once in the
+        // background, without holding this download or leaving the scrubber at the old end.
+        if (marks && newestTick > marks.lastTick) {
+          marks = null;
+          void retryScan(0);
+        }
         retries = 0; // Only a new playback tick resets the waits, not a same-tick EOF or scan progress.
         queue.push({ m, at: (m.tick - firstTick!) * TICK_MS, bytes });
         stats.messages++;
@@ -513,7 +524,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
     get error() { return error; },
     get duration() { return duration(); },
     get durationError() { return durationError; },
-    get events() { return events; },
+    get events() { return marks?.events ?? null; },
     get position() { return Math.min(duration() ?? Infinity, Math.max(0, time - RENDER_DELAY_MS)); },
     get seekTarget() { return seekTo === null ? null : seekTo - RENDER_DELAY_MS; },
     get rate() { return rate; },
