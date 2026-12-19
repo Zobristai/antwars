@@ -78,6 +78,7 @@ describe("a ground ant on an ATTACK mark at an enemy queen", () => {
     beginLocalGoals(state);
     countMarkDirection(state, buildGrid(state), [], ant, attack);
     expect(currentLocalGoals(state).get(ant.id)?.kind).not.toBe("combat");
+    if (condition === "grace") expect(currentLocalGoals(state).get(ant.id)).toMatchObject({ kind: "mark", targetId: attack.id });
   });
 });
 
