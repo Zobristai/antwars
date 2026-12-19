@@ -300,6 +300,18 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   /** The end tick recorded beside the recording, asked for once; null where there is none or it cannot be read. */
   const readRecordedEnd = () => recordedEnd ??= Promise.resolve().then(() => options.endTick?.(lifetime.signal) ?? null).then(
     known => known !== null && Number.isSafeInteger(known) && known >= firstTick! ? known : null, () => null);
+  // A clean playback EOF lets even a short recording finish without waiting for any other read. If a later
+  // read proves there is more, reopen just as for a cut detected at EOF. Only the first such read restarts
+  // playback; another can extend the known end but must not start a second download or shorten it again.
+  const noteEnd = (tick: number) => {
+    if (knownEnd !== null && tick < knownEnd) return;
+    knownEnd = endTick = tick;
+    if (!done || tick <= newestTick) return;
+    done = false;
+    // At EOF the clock runs on for the result card. Discard time spent beyond the last displayed frame.
+    time = Math.min(time, (newestTick - firstTick!) * TICK_MS + RENDER_DELAY_MS);
+    void pump(generation, abort.signal, true);
+  };
   // Duration discovery retains no messages or boards. Missing/private/legacy history
   // falls back to a cancellable streaming scan, independent of playback backpressure.
   const discoverEnd = async () => {
@@ -307,8 +319,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
       const known = await readRecordedEnd();
       if (closed || endTick !== null) return;
       if (known !== null) {
-        knownEnd ??= known;
-        endTick ??= known;
+        noteEnd(known);
         return;
       }
       const response = await request(url, { signal: lifetime.signal });
@@ -325,7 +336,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         if (++count % 100 === 0) await new Promise<void>(resolve => setTimeout(resolve, 0));
       }
       if (previous === null) throw new Error("Recording is empty.");
-      if (!closed) knownEnd = endTick = previous;
+      if (!closed) noteEnd(previous);
     } catch (cause) {
       if (!closed) durationError = cause instanceof Error ? cause.message : String(cause);
     }
@@ -352,8 +363,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           return new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => { slice = measurementNow(); });
         });
       if (closed) return;
-      knownEnd ??= read.lastTick;
-      endTick ??= read.lastTick;
+      noteEnd(read.lastTick);
       durationError = null;
       events = read.events;
     } catch (cause) {
@@ -430,7 +440,11 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           resolveFirst(m);
           if (m.full?.result) endTick = m.full.result.tick + 1;
           // Asked for once, beside playback, so a short download can be checked against it without waiting on it.
-          if (options.endTick) void readRecordedEnd().then(known => { if (known !== null && !closed) knownEnd ??= known; });
+          if (options.endTick) void readRecordedEnd().then(known => {
+            if (known === null || closed) return;
+            if (endTick === null) knownEnd = known; // Duration is published at backpressure or EOF.
+            else noteEnd(known);
+          });
         }
         // Short recordings reach EOF without any second request. Discover an end independently only when the
         // normal reader reaches backpressure; the marks' read follows the settled end (or a short recording's EOF).
@@ -447,11 +461,14 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   // Only a network failure (a fetch or read reports one as a TypeError), a body that ends short of the recording or a
   // refused reopen is tried again: an abort or cancellation from the request's signal reports its reason instead, and
   // stands at once, never reopened with that signal already aborted.
-  const pump = async (version: number, signal: AbortSignal) => {
-    let began = false;
+  const pump = async (version: number, signal: AbortSignal, reopen = false) => {
+    let began = reopen;
     let failures = 0;
-    let reopen = false;
     for (;;) {
+      if (reopen) {
+        await retryWait(RESUME_RETRY_MS[failures++]!, signal);
+        if (closed || version !== generation) return;
+      }
       const reached = newestTick;
       try {
         await download(version, signal, () => { began = true; }, reopen);
@@ -468,8 +485,6 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           onError(error);
           return;
         }
-        await retryWait(RESUME_RETRY_MS[failures++]!, signal);
-        if (closed || version !== generation) return;
         reopen = true;
       }
     }
@@ -519,7 +534,10 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         // Sampling each batch discards unreachable history; a fresh Playback on
         // generation change removes future story, trails and effect state.
         time = Math.min(seekTo, available + RENDER_DELAY_MS);
-      } else time = done ? time + elapsed : Math.min(time + elapsed, available);
+      } else if (done) time += elapsed;
+      // After a provisional EOF the last frame may already be on screen. Hold there rather than rewinding by
+      // the render delay while the reopened download catches up.
+      else if (time < available) time = Math.min(time + elapsed, available);
       const out: Arrival[] = [];
       while (queue.length && queue[0]!.at <= time) {
         const item = queue.shift()!;

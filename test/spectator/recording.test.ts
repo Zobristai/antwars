@@ -216,6 +216,67 @@ describe("a download that drops partway", () => {
     r.close();
   });
 
+  it.each([
+    { when: "discovery stalls", lookup: false, fail: false },
+    { when: "discovery and the first marks read fail", lookup: false, fail: true },
+    { when: "the recorded end lookup returns null and discovery stalls", lookup: true, fail: false },
+  ])("resumes after message 25 when $when and the marks reveal a longer recording", async ({ lookup, fail }) => {
+    let requests = 0;
+    const r = openRecording("/replays/cut", undefined, async () => {
+      if (++requests === 1) return new Response(ending(ends[25]!));
+      if (fail && requests <= 3) return new Response(null, { status: 500 });
+      if (requests === 2) return new Response(new ReadableStream<Uint8Array>());
+      return new Response(body(bytes));
+    }, { controls: true, endTick: lookup ? async () => null : undefined, marksWorker: null });
+    const played: number[] = [];
+    const clock = { real: 0 };
+    await playUntil(r, played, clock, () => played.length === 26);
+    expect(played).toEqual(ticks.slice(0, 26));
+    if (fail) {
+      expect(r.events).toBeNull();
+      await vi.advanceTimersByTimeAsync(SCAN_RETRY_MS[0]!); await settle();
+    }
+    expect(r.events).not.toBeNull();
+    expect(r.lastTick).toBe(ticks.at(-1));
+    expect(r.complete).toBe(false);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    await playUntil(r, played, clock, () => r.complete && r.stats.bufferedMessages === 0);
+    expect(played).toEqual(ticks);
+    expect(r.stats.peakBufferedMessages).toBeLessThanOrEqual(RECORDING_AHEAD);
+    expect(r.error).toBeNull();
+    expect(requests).toBe(fail ? 5 : 4);
+    r.close();
+  });
+
+  it("uses the bounded reopen waits when a late lookup proves a cut before read-ahead fills", async () => {
+    const lookup = Promise.withResolvers<number>();
+    const marks = Promise.withResolvers<Response>();
+    let requests = 0;
+    const r = openRecording("/replays/cut", undefined, async () => {
+      if (++requests === 1) return new Response(ending(ends[4]!));
+      if (requests === 2) return marks.promise;
+      return new Response(null, { status: 503 });
+    }, { controls: true, endTick: () => lookup.promise, marksWorker: null });
+    await settle();
+    expect(r.complete).toBe(true);
+    lookup.resolve(ticks.at(-1)!);
+    await settle();
+    expect(r.complete).toBe(false);
+    // The marks also find more than playback, but less than the lookup. Do not shorten or reopen twice.
+    marks.resolve(new Response(ending(ends[25]!)));
+    await settle();
+    expect(r.lastTick).toBe(ticks.at(-1));
+    for (const [i, wait] of RESUME_RETRY_MS.entries()) {
+      await vi.advanceTimersByTimeAsync(wait - 1); await settle();
+      expect(requests).toBe(2 + i);
+      expect(r.error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1); await settle();
+    }
+    expect(requests).toBe(2 + RESUME_RETRY_MS.length);
+    expect(r.error?.message).toMatch(/503/);
+    r.close();
+  });
+
   it("checks a clean end between messages early in the download against the recorded end before taking it as the end", async () => {
     let requests = 0;
     const errors: Error[] = [];
