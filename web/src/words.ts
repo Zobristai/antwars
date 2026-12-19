@@ -136,8 +136,9 @@ export class Placer {
   private *keys(r: Rect): Generator<number> {
     const cx0 = Math.max(0, Math.floor(r.x0 / CELL));
     const cy0 = Math.max(0, Math.floor(r.y0 / CELL));
-    const cx1 = Math.floor(r.x1 / CELL);
-    const cy1 = Math.floor(r.y1 / CELL);
+    // A nest near the 3D camera plane can project millions of pixels away. free() only queries the screen plus GAP.
+    const cx1 = Math.floor(Math.min(r.x1, this.w + GAP) / CELL);
+    const cy1 = Math.floor(Math.min(r.y1, this.h + GAP) / CELL);
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) yield cy * 4096 + cx;
   }
 }

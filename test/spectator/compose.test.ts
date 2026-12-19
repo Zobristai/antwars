@@ -15,6 +15,7 @@ import { CASTE_ICON_PATH } from "../../web/src/ui/deck/icons.ts";
 import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, leaderLine, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Rect } from "../../web/src/words.ts";
 import { Squads, squadCentres, squadTipText } from "../../web/src/squads.ts";
 import { Frame, MARK_LIFE_MS, Playback } from "../../web/src/buffer.ts";
+import { projector } from "../../web/src/board3d/view.ts";
 import { decodeMessage } from "../../src/live/format.ts";
 import { playScripted, recordLog } from "../../src/live/record.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
@@ -442,6 +443,51 @@ describe("marks as ground markers", () => {
     expect(onLabel).toEqual({ x0: 193, y0: 180, x1: 207, y1: 194 });
     for (const d of around) expect(overlaps(onLabel, d)).toBe(false);
     expect(placeBadges(new Placer(400, 400, [{ x0: 0, y0: 0, x1: 400, y1: 400 }]), [[0, 200, 200]], 7, []).get(0)).toEqual({ x0: 193, y0: 180, x1: 207, y1: 194 });
+  });
+
+  it("keeps labels and badges in place when close 3D tilt projects a nest far below the screen", () => {
+    const w = 1280, h = 800, mapH = 96;
+    const project = projector({ alpha: -Math.PI / 2, beta: 1, radius: 8, target: [100.5, 0, mapH - 72.5] }, w, h);
+    const ground = (x: number, y: number) => project([x, 0, mapH - y])!;
+    const nests = nestRects([{ x: 98.5 * 256, y: 79.5 * 256, lostTick: null }], 2, ground);
+    const nest = nests[0]!;
+    expect(nest.y0).toBeGreaterThan(h + 4);
+    expect(Math.floor(nest.x1 / 64) * Math.floor((nest.y1 - nest.y0) / 64)).toBeGreaterThan(2 ** 24);
+
+    // Probe both grid limits lazily before layout, so a regression fails without filling a Map with millions of cells.
+    const keys = new Placer(w, h)["keys"]({ ...nest, x0: 0, y0: 0 });
+    const limit = (1 + Math.floor((w + 4) / 64)) * (1 + Math.floor((h + 4) / 64));
+    for (let i = 0; i < limit; i++) keys.next();
+    expect(keys.next().done).toBe(true);
+
+    const frame = frameOf([{ ...mark(2, 100, 72, 0), words: [], verb: "DEFEND", count: 15, claimed: 12 }]);
+    const words = new Words({ w, h });
+    words.update(frame, ground, [], "start", [[0, 800, 400]], 7);
+    const labels = words.drawnLabels(), badges = words.badges;
+    expect(labels).toHaveLength(1);
+    expect(badges.size).toBe(1);
+    words.update(frame, ground, nests, "tilted", [[0, 800, 400]], 7);
+    expect(words.drawnLabels()).toEqual(labels);
+    expect(words.badges).toEqual(badges);
+    expect(words.placer.rects[0]).toEqual(nest);
+  });
+
+  it("matches direct overlap checks even across a cell boundary just beyond the screen", () => {
+    const w = 382, h = 254;
+    const blocked = [
+      { x0: 384, y0: 0, x1: 400, y1: 60 },
+      { x0: 0, y0: 256, x1: 60, y1: 270 },
+      { x0: 300, y0: 180, x1: 800, y1: 600 },
+    ];
+    const placer = new Placer(w, h, blocked);
+    for (const x1 of [16, 40, 296, 297, 380, 381, 382, 383]) {
+      for (const y1 of [16, 40, 176, 177, 252, 253, 254, 255]) {
+        const r = { x0: x1 - 20, y0: y1 - 20, x1, y1 };
+        const padded = { x0: r.x0 - 4, y0: r.y0 - 4, x1: x1 + 4, y1: y1 + 4 };
+        const inside = r.x0 >= 0 && r.y0 >= 0 && x1 <= w && y1 <= h;
+        expect(placer.free(r)).toBe(inside && !blocked.some((o) => overlaps(padded, o)));
+      }
+    }
   });
 
   // Regression caught: a fading mark's label fading plate and text
