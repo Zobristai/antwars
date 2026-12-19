@@ -424,22 +424,56 @@ export function lineEnd(m: Pick<StreamMark, "verb" | "toTileX" | "toTileY">): { 
 }
 
 /**
+ * The closest a LINE mark's dot is drawn to the dot drawn before it, CSS px. Closer dots would only pile onto the same
+ * solid bar, as they do where a line end near the 3D camera spreads the line's samples far past the screen.
+ */
+const LINE_DOT_MIN_GAP = 0.5;
+
+/**
  * The dotted line from a LINE mark's marker at screen (x, y) to its far end: points sampled in tile space between the
  * two tile centres and projected one by one through toScreen, so on the 3D board they follow the ground's relief, about
  * LINE_DOTS.step px apart on screen. Dots under the marker's ring or the end dot are left out; non-finite points too.
+ * Only the dots that reach screen (padded by a dot and its outline) are drawn, each at least LINE_DOT_MIN_GAP from the
+ * dot drawn before it. The samples are visited in order by halving the range between two samples, and a range is
+ * skipped when the chord between its two ends misses the screen, when the ends are closer than that gap, or when
+ * neither end projects. So a line that projects millions of px long near the 3D camera costs no more than the dots
+ * on screen, and where the dots on screen are that gap or more apart they are exactly the samples drawn before.
  */
-export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number]): { dots: [number, number][]; end: [number, number] } | null {
+export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE): { dots: [number, number][]; end: [number, number] } | null {
   const [ex, ey] = toScreen(end.tileX + 0.5, end.tileY + 0.5);
   if (!Number.isFinite(ex) || !Number.isFinite(ey)) return null;
   const n = Math.max(1, Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step));
   const dots: [number, number][] = [];
-  for (let i = 1; i < n; i++) {
+  if (!Number.isFinite(n)) return { dots, end: [ex, ey] };
+  const pad = LINE_DOTS.r + 2;
+  const r = { x0: screen.x0 - pad, y0: screen.y0 - pad, x1: screen.x1 + pad, y1: screen.y1 + pad };
+  const at = (i: number): [number, number] => {
     const t = i / n;
-    const [dx, dy] = toScreen(m.tileX + 0.5 + (end.tileX - m.tileX) * t, m.tileY + 0.5 + (end.tileY - m.tileY) * t);
-    if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
-    if (Math.hypot(dx - x, dy - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(dx - ex, dy - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) continue;
-    dots.push([dx, dy]);
-  }
+    return toScreen(m.tileX + 0.5 + (end.tileX - m.tileX) * t, m.tileY + 0.5 + (end.tileY - m.tileY) * t);
+  };
+  const finite = (p: readonly [number, number]) => Number.isFinite(p[0]) && Number.isFinite(p[1]);
+  let last: [number, number] | null = null;
+  const take = (p: [number, number]) => {
+    const [dx, dy] = p;
+    if (!finite(p) || dx < r.x0 || dx > r.x1 || dy < r.y0 || dy > r.y1) return;
+    if (Math.hypot(dx - x, dy - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(dx - ex, dy - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) return;
+    if (last !== null && Math.hypot(dx - last[0], dy - last[1]) < LINE_DOT_MIN_GAP) return;
+    dots.push(p);
+    last = p;
+  };
+  // The samples strictly between i = a and i = b, in order.
+  const between = (a: number, pa: [number, number], b: number, pb: [number, number]): void => {
+    const mid = Math.floor((a + b) / 2);
+    if (mid <= a || mid >= b) return;
+    const fa = finite(pa), fb = finite(pb);
+    if (!fa && !fb) return;
+    if (fa && fb && (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < LINE_DOT_MIN_GAP || clipToRect(pa, pb, r) === null)) return;
+    const pm = at(mid);
+    between(a, pa, mid, pm);
+    take(pm);
+    between(mid, pm, b, pb);
+  };
+  between(0, at(0), n, at(n));
   return { dots, end: [ex, ey] };
 }
 
@@ -903,7 +937,7 @@ export class Words {
         continue;
       }
       const end = lineEnd(m);
-      const line = end === null ? null : lineDots(m, end, p.x, p.y, toScreen);
+      const line = end === null ? null : lineDots(m, end, p.x, p.y, toScreen, screen);
       if (line === null) continue;
       this.lines.set(m.id, line);
       const h = LINE_DOTS.endR + 3;

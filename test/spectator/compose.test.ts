@@ -12,10 +12,10 @@ import { readFileSync } from "node:fs";
 import { Ants, COLONY_TINT, DIM_TINT, FALLEN_ALPHA, FALLEN_TINT, SOLDIER_ABDOMEN, SOLDIER_HEAD, SOLDIER_SCALE, antTint } from "../../web/src/ants.ts";
 import { agentHues, agentShade, cssColour } from "../../web/src/squads.ts";
 import { CASTE_ICON_PATH } from "../../web/src/ui/deck/icons.ts";
-import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, leaderLine, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Rect } from "../../web/src/words.ts";
+import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, leaderLine, lineDots, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Rect } from "../../web/src/words.ts";
 import { Squads, squadCentres, squadTipText } from "../../web/src/squads.ts";
 import { Frame, MARK_LIFE_MS, Playback } from "../../web/src/buffer.ts";
-import { projector } from "../../web/src/board3d/view.ts";
+import { MIN_RADIUS, projector } from "../../web/src/board3d/view.ts";
 import { decodeMessage } from "../../src/live/format.ts";
 import { playScripted, recordLog } from "../../src/live/record.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
@@ -470,6 +470,93 @@ describe("marks as ground markers", () => {
     expect(words.drawnLabels()).toEqual(labels);
     expect(words.badges).toEqual(badges);
     expect(words.placer.rects[0]).toEqual(nest);
+  });
+
+  it("keeps a ground LINE's dots to those on screen when close 3D tilt puts its end next to the camera, and draws an ordinary pose's dots as before", () => {
+    const w = 1280, h = 800, mapH = 96, screen = { x0: 0, y0: 0, x1: w, y1: h };
+    const from = { tileX: 50, tileY: 40 }, to = { tileX: 52, tileY: 52 };
+    const line: StreamMark = { ...mark(3, from.tileX, from.tileY, 0), verb: "LINE", toTileX: to.tileX, toTileY: to.tileY };
+    type Ground = (tx: number, ty: number) => [number, number];
+    const groundAt = (pose: Parameters<typeof projector>[0], relief: (x: number, y: number) => number): Ground => {
+      const project = projector(pose, w, h);
+      return (x, y) => project([x, relief(x, y), mapH - y]) ?? [NaN, NaN];
+    };
+    // Relief that is level at the line's end, so the end sits at the same depth on either ground.
+    const flat = () => 0, bumpy = (x: number, y: number) => 0.3 * Math.sin((x - to.tileX - 0.5) * 0.7) * Math.cos(y * 0.5);
+    // Every sample the line had before, each projected: about LINE_DOTS.step px apart over its whole projected length.
+    const samples = (ground: Ground, x: number, y: number): [number, number][] => {
+      const [ex, ey] = ground(to.tileX + 0.5, to.tileY + 0.5);
+      const n = Math.max(1, Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step));
+      const out: [number, number][] = [];
+      for (let i = 1; i < n; i++) {
+        const [dx, dy] = ground(from.tileX + 0.5 + (to.tileX - from.tileX) * (i / n), from.tileY + 0.5 + (to.tileY - from.tileY) * (i / n));
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+        if (Math.hypot(dx - x, dy - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(dx - ex, dy - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) continue;
+        out.push([dx, dy]);
+      }
+      return out;
+    };
+    const pad = LINE_DOTS.r + 2;
+    const onScreen = ([x, y]: readonly [number, number]) => x >= -pad && x <= w + pad && y >= -pad && y <= h + pad;
+    const gap = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // Counts its projections, and fails at once past any bound the screen could need, so a regression fails fast.
+    const counted = (ground: Ground) => {
+      const c = { calls: 0, ground: (x: number, y: number) => {
+        if (++c.calls > 50_000) throw new Error("unbounded LINE dot sampling");
+        return ground(x, y);
+      } };
+      return c;
+    };
+    const marker = (ground: Ground) => ground(from.tileX + 0.5, from.tileY + 0.5).map(Math.round) as [number, number];
+
+    // An ordinary pose, the line across the screen: every dot on screen is drawn exactly as before, in order.
+    for (const relief of [flat, bumpy]) {
+      const ground = groundAt({ alpha: -Math.PI / 2, beta: 0.6, radius: 30, target: [51, 0, mapH - 46] }, relief);
+      const [x, y] = marker(ground);
+      const before = samples(ground, x, y).filter(onScreen);
+      expect(before.length).toBeGreaterThan(20);
+      for (let i = 1; i < before.length; i++) expect(gap(before[i - 1]!, before[i]!)).toBeGreaterThanOrEqual(0.5);
+      expect(lineDots(from, to, x, y, ground, screen)!.dots).toEqual(before);
+    }
+
+    // The closest, steepest pose, panned so the line's end sits 0.001 tile in front of the camera's depth-0 plane: the end
+    // projects millions of px away and the line had hundreds of thousands of samples, most piled sub-pixel on screen.
+    const r = MIN_RADIUS, beta = 1.35, sb = Math.sin(beta), ey = r * Math.cos(beta), depth = 0.001;
+    const tz = mapH - (to.tileY + 0.5) + r * sb - (depth * r - ey * ey) / (r * sb);
+    for (const relief of [flat, bumpy]) {
+      const ground = groundAt({ alpha: -Math.PI / 2, beta, radius: r, target: [51, 0, tz] }, relief);
+      const [x, y] = marker(ground);
+      expect(onScreen([x, y])).toBe(true);
+      const before = samples(ground, x, y);
+      expect(before.length).toBeGreaterThan(100_000);
+      const shown = before.filter(onScreen);
+      const probe = counted(ground);
+      const drawn = lineDots(from, to, x, y, probe.ground, screen)!;
+      // Bounded by the screen: a few thousand projections and dots at most.
+      expect(probe.calls).toBeLessThan(5_000);
+      expect(drawn.dots.length).toBeLessThan(3_000);
+      expect(drawn.dots.length).toBeGreaterThan(100);
+      // Each drawn dot is on screen, one of the line's own samples in order, and at least 0.5 px past the one before...
+      let k = 0;
+      for (const [i, p] of drawn.dots.entries()) {
+        expect(onScreen(p)).toBe(true);
+        if (i > 0) expect(gap(drawn.dots[i - 1]!, p)).toBeGreaterThanOrEqual(0.5);
+        while (k < shown.length && (shown[k]![0] !== p[0] || shown[k]![1] !== p[1])) k++;
+        expect(k).toBeLessThan(shown.length);
+      }
+      // ...and every sample on screen before lies within 0.5 px of a drawn dot beside it, so the bar reads the same.
+      let j = 0;
+      for (const p of shown) {
+        while (j + 1 < drawn.dots.length && gap(drawn.dots[j + 1]!, p) <= gap(drawn.dots[j]!, p)) j++;
+        expect(gap(drawn.dots[j]!, p)).toBeLessThanOrEqual(0.5);
+      }
+      // The board draws the same bounded line.
+      const words = new Words({ w, h });
+      const live = counted(ground);
+      words.projectMarkers(frameOf([line]), live.ground, "close");
+      expect(words.drawnLines()).toEqual([{ id: 3, dots: drawn.dots, end: drawn.end }]);
+      expect(live.calls).toBeLessThan(5_000);
+    }
   });
 
   it("matches direct overlap checks even across a cell boundary just beyond the screen", () => {
