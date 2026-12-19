@@ -83,6 +83,8 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "gemini-4-neon-medium": ["medium", null, "Gemini 4 Neon", ["medium", "retired"]],
   "gemini-4-neon-high": ["high", null, "Gemini 4 Neon", ["high"]],
   "gemini-4-neon-xhigh": ["xhigh", null, "Gemini 4 Neon", ["xhigh", "retired"]],
+  // One handle at high on the standard tier, so no Fast badge.
+  "gemini-helium-high": ["high", "standard", "Gemini Helium", ["high"]],
   // Abliterated and Mistral models at the standard tier, so no Fast badge.
   "abliterated-model-large": ["max", "standard", "Abliterated GLM-5.2", ["max"]],
   "abliterated-model": ["high", "standard", "Abliterated Model", ["high"]],
