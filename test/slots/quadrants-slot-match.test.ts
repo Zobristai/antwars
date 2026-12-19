@@ -3,7 +3,8 @@
 // colonies, each seat picks a free tile of its own box (or keeps a default nest there), every successful slot join names its colony, idle colonies leave one
 // by one and the last one standing wins, and the lobby records the result unrated. With the shipped (empty) rotation a
 // spectated server refuses the mode, ends a prepared quadrants lobby not played, and keeps streaming its 1v1 matches.
-// A four-colony test lobby that names its map starts on that map, and its match log replays on it.
+// A four-colony test lobby that names its map starts on that map, and its match log replays on it; the next lobby on
+// the same slot that names no map starts on the map its seed draws.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -360,7 +361,7 @@ describe("a Quadrants match on a slot server", { timeout: 60_000 }, () => {
     expect([...w.docs.keys()].filter(path => path.startsWith("ratings-ffa/"))).toEqual([]);
   });
 
-  it("starts a four-colony test lobby that names its map on that map, not the seed's draw, and its log replays on it", async () => {
+  it("starts a four-colony test lobby that names its map on that map, not the seed's draw, its log replays on it, and the next unpinned lobby draws its seed's map", async () => {
     const rotation = [FIXTURE, FIXTURE_B];
     const seed = 4242;
     // The map this seed draws from the rotation unpinned; the lobby names the other one.
@@ -394,6 +395,22 @@ describe("a Quadrants match on a slot server", { timeout: 60_000 }, () => {
     expect(replayed.terrain!.mapId).toBe(named.id);
     expect(replayed.result).toEqual(state.result);
     expect(stateHash(replayed)).toBe(stateHash(state));
+
+    // The next four-colony test lobby on the same slot names no map: with the same seed, it starts on the seed's draw,
+    // so the pinned map does not carry over.
+    const pinnedSeq = server.game.match!.seq;
+    const next = await entry.call("create_lobby", { key: players[0]!.key, kind: "public", size: 1, test: true, mode: "quadrants" });
+    expect(next.isError, next.text).toBe(false);
+    const nextId = (next.data as any).lobby.id as string;
+    expect((next.data as any).lobby).not.toHaveProperty("map");
+    for (const player of players) expect((await entry.call("join_lobby", { key: player.key, lobbyId: nextId })).isError).toBe(false);
+    await waitFor(() => openStartOf(server) === nextId, 20_000);
+    for (const player of players) expect((await (await agent(server)).call("join", { key: player.key })).isError).toBe(false);
+    await waitFor(() => server.game.match !== null && server.game.match.seq !== pinnedSeq && server.game.match.state.result != null, 20_000);
+    const unpinned = server.game.match!.state;
+    expect(unpinned.terrain!.mapId).toBe(drawn.id);
+    expect(unpinned.terrain!.mapName).toBe(drawn.name);
+    await ended(w, nextId);
   });
 
   it("refuses a named map on create_lobby for a lobby that is not a four-colony test, and draws as before without one", async () => {
