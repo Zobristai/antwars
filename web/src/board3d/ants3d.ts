@@ -610,15 +610,16 @@ export class Ants3D {
       const herd = this.dead[k.colony]!;
       const j = ca[k.colony]!++;
       const t = k.ageMs / CORPSE_FADE_MS;
+      const size = L * (k.caste === 1 ? SOLDIER_SCALE : 1);
       // Stay entirely above the relief for the shared 3000 ms lifetime; fade, never sink.
       const pose = this.bites.corpsePose(k.antId, L);
       const position = this.bites.corpsePosition(k.antId, L);
       const x = position?.x ?? k.x, z = position?.y ?? k.y;
-      const y = this.ground.standAt(x, z, L * BODY_REACH) + (pose ? 0.02 : L * 0.36 + 0.05);
-      writeMatrix(herd.matrices, j * 16, L, pose?.rotation ?? k.heading, x, y, this.ground.mapH - z, !pose);
+      const y = this.ground.standAt(x, z, size * BODY_REACH) + (pose ? 0.02 : size * 0.36 + 0.05);
+      writeMatrix(herd.matrices, j * 16, size, pose?.rotation ?? k.heading, x, y, this.ground.mapH - z, !pose);
       herd.walk[j] = 0; herd.bite[j] = pose?.jawOpen ?? 0;
-      herd.head[j * 2] = (pose?.headOffset ?? 0) / L;
-      herd.head[j * 2 + 1] = -(pose?.headSideOffset ?? 0) / L;
+      herd.head[j * 2] = (pose?.headOffset ?? 0) / size;
+      herd.head[j * 2 + 1] = -(pose?.headSideOffset ?? 0) / size;
       const color = herd.color!, ci = j * 4;
       color[ci] = color[ci + 1] = color[ci + 2] = 1;
       color[ci + 3] = 0.9 * (1 - t);
