@@ -839,10 +839,12 @@ export function squadDirections(
       case "go_to":
         dirs.set(ant.id, toward(ant, tileCentre(order.tileX), tileCentre(order.tileY), state));
         break;
-      case "attack":
-        dirs.set(ant.id, queenAttackDirection(state, grid, ant, order.tileX, order.tileY)
-          ?? attackDirection(state, grid, ant, order.tileX, order.tileY, state.config.attackRadiusTiles));
+      case "attack": {
+        const queen = queenAttackDirection(state, grid, ant, order.tileX, order.tileY);
+        dirs.set(ant.id, queen.dir
+          ?? attackDirection(state, grid, ant, order.tileX, order.tileY, state.config.attackRadiusTiles, queen.enemy));
         break;
+      }
     }
   }
   return { dirs, foraging };
@@ -865,30 +867,38 @@ function visibleQueenApproach(state: SimState, ant: Ant, tileX: number, tileY: n
 }
 
 /**
+ * The queen approach's direction (null when it does not apply) and, when it looked one up, the
+ * enemy nearest the ant near the target, so the attack fallback need not look it up again.
+ */
+interface QueenAttack { readonly dir: Vec | null; readonly enemy?: Ant | null }
+
+/**
  * Squad attacks and ATTACK marks keep approaching a queen after spacing breaks bite contact.
  * Enemy contact comes first. Ground ants also chase defenders near the target before the queen.
  */
-function queenAttackDirection(state: SimState, grid: Grid, ant: Ant, tileX: number, tileY: number): Vec | null {
+function queenAttackDirection(state: SimState, grid: Grid, ant: Ant, tileX: number, tileY: number): QueenAttack {
   const radius = state.config.attackRadiusTiles;
-  if (ant.flyer && (state.config.flyers === undefined || ant.air !== undefined)) return null;
-  if (!withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), tileX, tileY, radius)) return null;
-  if (hasAdjacentEnemy(state, grid, ant)) return null;
-  if (!ant.flyer && nearestEnemyNearTarget(state, grid, ant, tileX, tileY, radius) !== null) return null;
+  if (ant.flyer && (state.config.flyers === undefined || ant.air !== undefined)) return { dir: null };
+  if (!withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), tileX, tileY, radius)) return { dir: null };
+  if (hasAdjacentEnemy(state, grid, ant)) return { dir: null };
+  const enemy = ant.flyer ? undefined : nearestEnemyNearTarget(state, grid, ant, tileX, tileY, radius);
+  if (enemy) return { dir: null, enemy };
   const queen = visibleQueenApproach(state, ant, tileX, tileY);
-  if (queen === null) return null;
-  return queen.reached ? ZERO : routeToward(state, ant, queen.x, queen.y);
+  if (queen === null) return { dir: null, enemy };
+  return { dir: queen.reached ? ZERO : routeToward(state, ant, queen.x, queen.y), enemy };
 }
 
 /**
  * The attack order's direction for one ant: fight what is within combat reach;
  * otherwise march on the target, passing enemies merely in sight. Within r
  * tiles of the target, engage enemies there; with none, hold at the target.
+ * known: the enemy nearest the ant within r of this target, when already looked up this step.
  */
-export function attackDirection(state: SimState, grid: Grid, ant: Ant, tileX: number, tileY: number, r: number): Vec {
+export function attackDirection(state: SimState, grid: Grid, ant: Ant, tileX: number, tileY: number, r: number, known?: Ant | null): Vec {
   if (ant.carrying) return forageDirection(state, ant, []);
   if (hasAdjacentEnemy(state, grid, ant)) { noteContact(state, ant, grid); return ZERO; }
   const atTarget = withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), tileX, tileY, r);
-  const enemy = atTarget ? nearestEnemyNearTarget(state, grid, ant, tileX, tileY, r) : null;
+  const enemy = !atTarget ? null : known !== undefined ? known : nearestEnemyNearTarget(state, grid, ant, tileX, tileY, r);
   if (enemy !== null) {
     noteCombat(state, ant, enemy, false);
     return routeToward(state, ant, enemy.x, enemy.y);
@@ -1032,8 +1042,8 @@ function countMarkDirectionNative(state: SimState, grid: Grid, food: readonly nu
   switch (mark.verb) {
     case "ATTACK": {
       const queen = queenAttackDirection(state, grid, ant, mark.tileX, mark.tileY);
-      if (queen !== null) return { dir: queen, foraging: false };
-      return { dir: softMarkHeading(state, ant, mark, attackDirection(state, grid, ant, mark.tileX, mark.tileY, state.config.attackRadiusTiles)), foraging: false };
+      if (queen.dir !== null) return { dir: queen.dir, foraging: false };
+      return { dir: softMarkHeading(state, ant, mark, attackDirection(state, grid, ant, mark.tileX, mark.tileY, state.config.attackRadiusTiles, queen.enemy)), foraging: false };
     }
     case "DEFEND":
       return defendMarkDirection(state, grid, ant, mark);
