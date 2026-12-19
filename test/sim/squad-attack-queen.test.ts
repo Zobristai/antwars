@@ -3,6 +3,7 @@ import { squadDirections } from "../../src/sim/agents.js";
 import { rulesConfig, SUB } from "../../src/sim/config.js";
 import { chebyshev, tileCentre, UNIT, ZERO } from "../../src/sim/geometry.js";
 import { newMatchConfig } from "../../src/sim/gridScale.js";
+import { colonySight } from "../../src/sim/lineMarks.js";
 import { beginLocalGoals, readLocalGoal } from "../../src/sim/localArrival.js";
 import { activeQueens, buildGrid, cloneState, createMatch, newAnt } from "../../src/sim/map.js";
 import { quadrantMapConfig } from "../../src/sim/quadrantMaps.js";
@@ -57,6 +58,19 @@ describe("squad attack at an enemy queen", () => {
     const { dirs } = squadDirections(state, buildGrid(state), [], agent, state.tick);
     expect(dirs.get(ant.id)).toEqual({ x: -UNIT, y: 0 });
     expect(advanceSoftAnts(state, dirs, new Set()).pointRests.has(ant.id)).toBe(false);
+  });
+
+  it("keeps an overflow spot when the order tile is visible but the queen beyond it is not", () => {
+    const { state, agent, ant, tileX, tileY } = setup();
+    agent.order = { kind: "attack", tileX: tileX + 2, tileY };
+    ant.x = tileCentre(tileX + state.config.sightTiles + 1);
+    ant.pointRest = { key: "overflow", x: tileCentre(tileX + 9), y: ant.y };
+    const seen = colonySight(state, 1);
+    expect(seen[tileY * state.config.mapWidth + tileX + 2]).toBe(1);
+    expect(seen[tileY * state.config.mapWidth + tileX]).toBe(0);
+    beginLocalGoals(state);
+    squadDirections(state, buildGrid(state), [], agent, state.tick);
+    expect(readLocalGoal(state, ant)?.kind).toBe("point");
   });
 
   it.each(["grace", "shield", "no point arrival", "no queen HP", "lost queen", "go_to", "outside attack area", "shielded overflow"])(
@@ -147,4 +161,55 @@ it("all four squads of workers bite a corner queen even when resting spots spill
   state.tick = state.config.queenHp!.shieldTicks - 1;
   state.colonies[0].queens = [{ ...activeQueens(state.colonies[0])[0]!, queenX: tileCentre(0), queenY: tileCentre(0) }];
   raid(state, 4, "worker", 8);
+});
+
+describe("changing a squad order to attack", () => {
+  function approach(distance: number, sightTiles?: number) {
+    const config = newMatchConfig(rulesConfig("redesign"));
+    const state = createMatch(12345, { ...config, sightTiles: sightTiles ?? config.sightTiles,
+      terrain: undefined, foodLayout: undefined, foodPatches: [] });
+    state.tick = state.config.queenHp!.shieldTicks;
+    state.ants = state.ants.filter(a => a.colony === 1);
+    for (const colony of state.colonies) colony.foodStore = 0;
+    const agentId = "raider";
+    advance(state, [{ type: "join", agentId, placement: 1 }]);
+    const tileX = 20, tileY = 40;
+    const go = advance(state, [{ type: "order", agentId, order: { kind: "go_to", tileX: tileX + distance, tileY } }]);
+    expect(go.results[0]?.ok).toBe(true);
+    for (const ant of state.ants) if (ant.squad === agentId) {
+      ant.x = ant.pointRest!.x;
+      ant.y = ant.pointRest!.y;
+    }
+    state.tick += config.commandFloorTicks;
+    const attack: SimInput = { type: "order", agentId, order: { kind: "attack", tileX, tileY } };
+    const control = cloneState(state);
+    state.colonies[0].queens = [{ ...activeQueens(state.colonies[0])[0]!, queenX: tileCentre(tileX), queenY: tileCentre(tileY) }];
+    return { state, control, attack, tileX, tileY };
+  }
+
+  const positions = (state: SimState) => state.ants.filter(a => a.squad === "raider").map(a => [a.x, a.y]);
+
+  it.each(["distant", "inside attack area with short sight"])("moves identically with or without a hidden queen: %s", scenario => {
+    const distant = scenario === "distant";
+    const { state, control, attack, tileX, tileY } = distant ? approach(40) : approach(5, 2);
+    expect(positions(state)).toHaveLength(6);
+    expect(positions(control)).toEqual(positions(state));
+    for (let i = 0; i < (distant ? 10 : 1); i++) {
+      expect(colonySight(state, 1)[tileY * state.config.mapWidth + tileX]).toBe(0);
+      for (const match of [state, control]) {
+        const out = advance(match, i === 0 ? [attack] : []);
+        if (i === 0) expect(out.results[0]?.ok).toBe(true);
+      }
+      expect(positions(state)).toEqual(positions(control));
+    }
+  });
+
+  it("does not treat the previous go_to slots as overflow for a new attack on a visible queen", () => {
+    const { state, attack, tileX, tileY } = approach(9);
+    expect(colonySight(state, 1)[tileY * state.config.mapWidth + tileX]).toBe(1);
+    const fresh = cloneState(state);
+    for (const ant of fresh.ants) if (ant.squad === "raider") delete ant.pointRest;
+    for (const match of [state, fresh]) expect(advance(match, [attack]).results[0]?.ok).toBe(true);
+    expect(positions(state)).toEqual(positions(fresh));
+  });
 });
