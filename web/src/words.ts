@@ -430,12 +430,14 @@ export function lineEnd(m: Pick<StreamMark, "verb" | "toTileX" | "toTileY">): { 
 const LINE_DOT_MIN_GAP = 0.5;
 
 /**
- * Points whose convex hull holds every point the board's projection gives for the ground on the straight tile segment
- * (ax, ay) to (bx, by), ends included, each as homogeneous screen coordinates [x w, y w, w]: CSS px times the clip w that
- * toScreen divides by. The last lies over (bx, by), at its height where it is known, which lineDots takes as a guide only.
- * Null where no such points are known, and then lineDots samples the segment rather than pass over any of it.
+ * The ground on the straight tile segment (ax, ay) to (bx, by), ends included, as the board's projection puts it on screen,
+ * each point as homogeneous screen coordinates [x w, y w, w]: CSS px times the clip w that toScreen divides by. Where curve
+ * is true, points are the ground itself as quadratic Bézier pieces end to end, the first end, then each piece's control
+ * point and far end, and the ground is exactly those curves, rounding aside; otherwise points whose convex hull holds it.
+ * The last point lies over (bx, by), at its height where it is known, which lineDots takes as a guide only. Null where
+ * neither is known, and then lineDots samples the segment rather than pass over any of it.
  */
-export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => readonly (readonly [number, number, number])[] | null;
+export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => { readonly curve: boolean; readonly points: readonly (readonly [number, number, number])[] } | null;
 
 /**
  * A 3D board's world point (x, y up, z) on screen, CSS px, with its clip w: the projection divides by w, sign and all, so a
@@ -461,21 +463,20 @@ const SPAN_PIECES = 16;
 /**
  * The 3D board's GroundSpan: its toScreen projects tile (tx, ty) as world point (tx, relief.heightAt(tx, ty), mapH - ty).
  * Over a relief piece where heightAt is bilinear, the ground along a straight tile segment is a quadratic curve in the
- * distance along it (x and z linear, y quadratic), so it lies in the triangle of its quadratic Bézier control points:
- * both ends, and the point over the middle at twice the middle's height less the mean of the ends'. Where the segment
- * crosses more pieces than SPAN_PIECES, or the relief gives none, the relief keeps within relief.slope of both ends'
- * heights, so the ground lies in the upright quadrilateral over the two ends spanning the heights it can reach. The
- * projection's homogeneous coordinates are linear in the world point, so these points, projected, hold every point of
- * the ground there in their hull (rounding aside, which lineDots allows for).
+ * distance along it (x and z linear, y quadratic), and the projection's homogeneous coordinates are linear in the world
+ * point, so on screen it is exactly the quadratic Bézier curve whose control points are both ends and the point over the
+ * middle at twice the middle's height less the mean of the ends'. Where the segment crosses more pieces than SPAN_PIECES,
+ * or the relief gives none, the relief keeps within relief.slope of both ends' heights, so the ground lies in the upright
+ * quadrilateral over the two ends spanning the heights it can reach, whose projected corners hold it in their hull.
  */
 export function groundSpan(project: ClipProject, relief: Relief, mapH: number): GroundSpan {
   return (ax, ay, bx, by) => {
-    const corners: [number, number, number][] = [];
+    const points: [number, number, number][] = [];
     // The point over tile (tx, ty) at height h; false where it is not finite on screen.
     const add = (tx: number, ty: number, h: number): boolean => {
       const [sx, sy, w] = project(tx, h, mapH - ty);
       const c: [number, number, number] = [sx * w, sy * w, w];
-      corners.push(c);
+      points.push(c);
       return c.every(Number.isFinite);
     };
     const ha = relief.heightAt(ax, ay), hb = relief.heightAt(bx, by);
@@ -483,7 +484,7 @@ export function groundSpan(project: ClipProject, relief: Relief, mapH: number): 
     if (cuts === null) {
       const band = relief.slope * Math.hypot(bx - ax, by - ay) / 2;
       const lo = Math.min(ha, hb, (ha + hb) / 2 - band), hi = Math.max(ha, hb, (ha + hb) / 2 + band);
-      return add(ax, ay, lo) && add(ax, ay, hi) && add(bx, by, lo) && add(bx, by, hi) ? corners : null;
+      return add(ax, ay, lo) && add(ax, ay, hi) && add(bx, by, lo) && add(bx, by, hi) ? { curve: false, points } : null;
     }
     if (!add(ax, ay, ha)) return null;
     let t0 = 0, h0 = ha;
@@ -495,28 +496,73 @@ export function groundSpan(project: ClipProject, relief: Relief, mapH: number): 
       if (!add(mx, my, 2 * relief.heightAt(mx, my) - (h0 + h1) / 2) || !add(qx, qy, h1)) return null;
       t0 = t1; h0 = h1;
     }
-    return corners;
+    return { curve: true, points };
   };
 }
 
 /**
- * How far inside its bound a GroundSpan's corners must be for lineDots to pass over its samples, CSS px: room for the
- * rounding in toScreen's own arithmetic, which puts a point on screen about 1e-11 px off where it falls exactly.
+ * How far past a bound the ground must keep for lineDots to prove its samples not drawn, CSS px: room for the rounding in
+ * toScreen's own arithmetic, which puts a point on screen about 1e-11 px off where it falls exactly. A sample not drawn
+ * within it of a bound is passed over with the rest of that band (lineDots).
  */
 const GROUND_SPAN_SLACK = 1e-9;
+
+/** The roots of a t^2 + b t + c strictly between lo and hi, in order. */
+function rootsIn(a: number, b: number, c: number, lo: number, hi: number): number[] {
+  let r: number[] = [];
+  if (a === 0) r = b === 0 ? [] : [-c / b];
+  else {
+    const disc = b * b - 4 * a * c;
+    if (disc >= 0) {
+      const q = -0.5 * (b + (b < 0 ? -1 : 1) * Math.sqrt(disc));
+      r = q === 0 ? [0] : [q / a, c / q];
+    }
+  }
+  return r.filter((t) => t > lo && t < hi).sort((p, q) => p - q);
+}
+
+/** The quadratic Bézier value with control values a, b, c at t. */
+const bezAt = (a: number, b: number, c: number, t: number): number => a * (1 - t) * (1 - t) + 2 * b * t * (1 - t) + c * t * t;
+
+/** The least quadratic Bézier value with control values a, b, c for t0 <= t <= t1. */
+function quadLeast(a: number, b: number, c: number, t0: number, t1: number): number {
+  let low = Math.min(bezAt(a, b, c, t0), bezAt(a, b, c, t1));
+  const k = a - 2 * b + c;
+  if (k > 0) {
+    const t = (a - b) / k;
+    if (t > t0 && t < t1) low = Math.min(low, bezAt(a, b, c, t));
+  }
+  return low;
+}
 
 /**
  * The dotted line from a LINE mark's marker at screen (x, y) to its far end: points sampled in tile space between the
  * two tile centres and projected one by one through toScreen, so on the 3D board they follow the ground's relief, about
  * LINE_DOTS.step px apart on screen. Dots under the marker's ring or the end dot are left out; non-finite points too.
  * Only the dots that reach screen (padded by a dot and its outline) are drawn, each at least LINE_DOT_MIN_GAP from the
- * dot drawn before it. With a span (the 3D board's groundSpan) the samples are still visited in order, but a run of
- * them is passed over whole where its span proves none would be drawn: its corners all lie off one side of the screen
- * (on either side of the camera's depth-0 plane), or all under the marker's ring or the end dot, or all within that gap
- * of the last dot drawn. Runs are tried first as long as the last one passed over, then at twice the length while they
- * pass, then cut back to the longest that does, aiming where the test that passed runs out. So a line that projects
- * millions of px long near the 3D camera costs a few spans for each dot it draws, and every dot it draws is a sample drawn before: the samples it
- * leaves out are exactly those that were off screen, under the marker or end dot, or that close to the dot before.
+ * dot drawn before it.
+ *
+ * With a span (the 3D board's groundSpan) the samples are still visited in order, but a run of them is passed over
+ * whole where its ground proves none would be drawn: all of it, from its first sample to its last, keeps
+ * GROUND_SPAN_SLACK past one side of the screen (on either side of the camera's depth-0 plane), or inside the marker's
+ * ring, or the end dot, or within LINE_DOT_MIN_GAP of the last dot drawn. A run is tried as long as the last one, then
+ * twice as long while one of these proves it, then cut back between the last length proven and the first not until they
+ * are adjacent samples, with at most three tries for each halving. The sample after a run is taken at once. A sample
+ * not drawn that no proof places lies within GROUND_SPAN_SLACK of a bound, where samples can lie closer together than
+ * toScreen's own rounding: the run from it that keeps within GROUND_SPAN_SLACK of being proven is passed over the same
+ * way, and where the sample after that run is drawn, the first drawn sample in the run is found by halving. So every
+ * dot drawn is one of the line's samples, on screen, clear of the marker and end dot, and at least LINE_DOT_MIN_GAP
+ * from the dot before; and the samples left out are those the rule leaves out, but for samples within GROUND_SPAN_SLACK
+ * of a bound in such a band.
+ *
+ * The work is bounded. A run tries at most 4L + 2 spans, L = ceil(log2(n + 1)), so each turn of the loop below (a run,
+ * the sample after it, and for a band its run and halving) at most 8L + 5 spans and L + 2 toScreen calls. A turn that
+ * draws no dot ends at the line's end, where the ground between two adjacent samples crosses a bound shifted by
+ * GROUND_SPAN_SLACK one way or the other (its proof follows the ground itself, rounding aside), or where a span would
+ * cross more than SPAN_PIECES relief pieces. Within one relief piece the ground crosses each shifted screen edge at
+ * most twice on each side of the depth-0 plane, that plane twice, and each shifted circle four times; the gap circle
+ * moves only when a dot is drawn. So for a relief with cuts, a line crossing P pieces and drawing D dots takes at most
+ * 1 + 9D + 75P turns.
  */
 export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE, span?: GroundSpan): { dots: [number, number][]; end: [number, number] } | null {
   const [ex, ey] = toScreen(end.tileX + 0.5, end.tileY + 0.5);
@@ -530,97 +576,196 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
   const tx = (i: number) => m.tileX + 0.5 + (end.tileX - m.tileX) * (i / n);
   const ty = (i: number) => m.tileY + 0.5 + (end.tileY - m.tileY) * (i / n);
   let last: [number, number] | null = null;
-  const take = (i: number) => {
+  // Sample i's screen point where it would be drawn next, else null.
+  const drawable = (i: number): [number, number] | null => {
     const p = toScreen(tx(i), ty(i));
     const [dx, dy] = p;
-    if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx < r.x0 || dx > r.x1 || dy < r.y0 || dy > r.y1) return;
-    if (Math.hypot(dx - x, dy - y) < ring || Math.hypot(dx - ex, dy - ey) < endRing) return;
-    if (last !== null && Math.hypot(dx - last[0], dy - last[1]) < LINE_DOT_MIN_GAP) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx < r.x0 || dx > r.x1 || dy < r.y0 || dy > r.y1) return null;
+    if (Math.hypot(dx - x, dy - y) < ring || Math.hypot(dx - ex, dy - ey) < endRing) return null;
+    if (last !== null && Math.hypot(dx - last[0], dy - last[1]) < LINE_DOT_MIN_GAP) return null;
+    return p;
+  };
+  const draw = (p: [number, number]) => {
     dots.push(p);
     last = p;
   };
-  const e = GROUND_SPAN_SLACK;
-  // The screen widened by e, as centre and half size along each axis.
-  const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, hx = (r.x1 - r.x0) / 2 + e, hy = (r.y1 - r.y0) / 2 + e;
-  type Point = readonly [number, number, number];
-  // How far a point (X, Y, w) passes each test, above 0 where it does. Tests 0 to 3: past the screen's right, left,
-  // bottom or top edge. A point lands past the right edge where X - cx w > hx |w| (at w < 0 the division mirrors it past
-  // the left edge instead): either way off screen, and as that side is concave in the point, a hull whose corners all
-  // pass passes everywhere; the same goes for the other edges. Tests 4 to 6: under the marker's ring, under the end dot,
-  // or within LINE_DOT_MIN_GAP of the last dot drawn, which take the screen point itself.
-  const margin = (k: number, [X, Y, w]: Point): number => {
-    const a = Math.abs(w);
-    if (k === 0) return X - cx * w - hx * a;
-    if (k === 1) return cx * w - X - hx * a;
-    if (k === 2) return Y - cy * w - hy * a;
-    if (k === 3) return cy * w - Y - hy * a;
-    const [px, py, d] = k === 4 ? [x, y, ring] : k === 5 ? [ex, ey, endRing] : last === null ? [0, 0, -Infinity] : [last[0], last[1], LINE_DOT_MIN_GAP];
-    return d - e - Math.hypot(X / w - px, Y / w - py);
-  };
-  // Which test proves samples i to j, both included, not drawn (-1 for none): every corner of their span passes it,
-  // with all corners' w of one sign for tests 4 to 6. spanEnd is set to the span's last corner, over sample j.
-  let spanEnd: Point = [NaN, NaN, NaN];
-  const passedBy = (i: number, j: number): number => {
-    const c = span!(tx(i), ty(i), tx(j), ty(j));
-    spanEnd = c?.[c.length - 1] ?? [NaN, NaN, NaN];
-    if (c === null) return -1;
-    for (let k = 0; k < 4; k++) if (c.every((p) => margin(k, p) > 0)) return k;
-    const sign = Math.sign(c[0]![2]);
-    if (sign === 0 || !c.every(([, , w]) => Math.sign(w) === sign)) return -1;
-    for (let k = 4; k < 7; k++) if (c.every((p) => margin(k, p) > 0)) return k;
-    return -1;
-  };
   // The sample after s: s + 1, or the next double above s where s is past the integers a double holds exactly.
   const after = (s: number) => (s + 1 > s ? s + 1 : s + s * Number.EPSILON);
-  // How many samples after its first the last run passed over held: the next run tried first, as runs between drawn
-  // dots tend to be alike.
-  let stride = 1;
-  for (let i = 1; i < n;) {
-    if (span !== undefined) {
-      // Samples i to ok are proven not drawn by test why (none while ok is 0), and i to bad are not proven; pOk and
-      // pBad are the points over ok and bad.
-      let ok = 0, bad = Infinity, why = -1, pOk: Point = spanEnd, pBad: Point = spanEnd;
-      const tryRun = (j: number): boolean => {
-        const k = passedBy(i, j);
-        if (k < 0) { bad = j; pBad = spanEnd; return false; }
-        ok = j; why = k; pOk = spanEnd;
-        return true;
-      };
-      // Runs from i, the first as long as the last one passed over, then twice as long while they pass; else from i
-      // to the sample after it.
-      for (let d = stride; ; d *= 2) {
-        const j = Math.min(i + d, n - 1);
-        if (j > Math.max(ok, i) && !tryRun(j)) break;
-        if (j >= n - 1) break;
-      }
-      if (ok === 0 && bad > i + 1 && i + 1 < n - 1) tryRun(i + 1);
-      if (ok > 0) {
-        // Cut back between ok and bad. Each try is strictly between them, so the search ends even where the samples
-        // are too many for a double to tell each from the next. A try is where test why's margin, taken as linear
-        // between the two, runs out, then the sample beside it, unless the last such pair left over half the gap
-        // between ok and bad, when it is halfway.
-        for (let halve = false; bad < Infinity;) {
-          const width = bad - ok, a = margin(why, pOk), b = margin(why, pBad);
-          let c = ok + Math.floor(width / 2);
-          const guess = !halve && Number.isFinite(a) && Number.isFinite(b) && b < 0 ? ok + Math.floor(width * (a / (a - b))) : NaN;
-          if (guess > ok && guess < bad) c = guess;
-          else if (guess <= ok && ok + 1 < bad) c = ok + 1;
-          else if (guess >= bad && bad - 1 > ok) c = bad - 1;
-          if (!(c > ok && c < bad)) break;
-          const passed = tryRun(c);
-          if (!halve) {
-            const next = passed ? c + 1 : c - 1;
-            if (next > ok && next < bad) tryRun(next);
-          }
-          halve = !halve && bad - ok > width / 2;
-        }
-        // The next sample is the first not proven, so it is taken at once.
-        stride = Math.max(1, ok - i);
-        i = after(ok);
-        if (i >= n) break;
-      } else stride = 1;
+  if (span === undefined) {
+    for (let i = 1; i < n; i = after(i)) {
+      const p = drawable(i);
+      if (p !== null) draw(p);
     }
-    take(i);
+    return { dots, end: [ex, ey] };
+  }
+
+  const e = GROUND_SPAN_SLACK;
+  // The screen as centre and half size along each axis.
+  const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, hx = (r.x1 - r.x0) / 2, hy = (r.y1 - r.y0) / 2;
+  type Point = readonly [number, number, number];
+  type Trio = readonly [number, number, number];
+  // Tests 4 to 6: the circle a point is proven not drawn within, centre and radius (null for none yet).
+  const circle = (k: number): Trio | null => k === 4 ? [x, y, ring] : k === 5 ? [ex, ey, endRing] : last === null ? null : [last[0], last[1], LINE_DOT_MIN_GAP];
+  // How far a point (X, Y, w) passes test k with slack s, above 0 where it does. Tests 0 to 3: past the screen's right,
+  // left, bottom or top edge by s. A point lands past the right edge where X - cx w > hx |w| (at w < 0 the division
+  // mirrors it past the left edge instead): off screen either way; a stands for |w|, and given as w or -w where w's sign
+  // is known, the test is linear in the point. Tests 4 to 6: inside the marker's ring, the end dot, or LINE_DOT_MIN_GAP of
+  // the last dot drawn, by s, which take the screen point itself.
+  const margin = (k: number, [X, Y, w]: Point, s: number, a = Math.abs(w)): number => {
+    if (k === 0) return X - cx * w - (hx + s) * a;
+    if (k === 1) return cx * w - X - (hx + s) * a;
+    if (k === 2) return Y - cy * w - (hy + s) * a;
+    if (k === 3) return cy * w - Y - (hy + s) * a;
+    const c = circle(k);
+    return c === null ? -Infinity : c[2] - s - Math.hypot(X / w - c[0], Y / w - c[1]);
+  };
+  const val = (b: Trio, t: number) => bezAt(b[0], b[1], b[2], t);
+  const slope = (b: Trio, t: number) => 2 * ((b[1] - b[0]) * (1 - t) + (b[2] - b[1]) * t);
+  const bend = (b: Trio) => 2 * (b[0] - 2 * b[1] + b[2]);
+  // Whether test k with slack s holds all along the quadratic Bézier curve p0, c, p2 (t from 0 to 1), on which X, Y and w
+  // are each quadratic in t. Tests 0 to 3 are then quadratic in t wherever w keeps its sign, and are taken at their least
+  // between w's roots. Tests 4 to 6 need w of one sign throughout, and hold where d^2 w^2 - (X - px w)^2 - (Y - py w)^2,
+  // a quartic in t (d the circle's radius less s, (px, py) its centre), stays above 0: it is taken at its ends and at
+  // each least between them, where its derivative, a cubic, rises through 0, found by halving where it is monotone.
+  const along = (k: number, p0: Point, c: Point, p2: Point, s: number): boolean => {
+    if (!(margin(k, p0, s) > 0) || !(margin(k, p2, s) > 0)) return false;
+    const ww: Trio = [p0[2], c[2], p2[2]];
+    const wRoots = rootsIn(bend(ww) / 2, slope(ww, 0), ww[0], 0, 1);
+    if (k < 4) {
+      const ts = [0, ...wRoots, 1];
+      for (let q = 0; q + 1 < ts.length; q++) {
+        const t0 = ts[q]!, t1 = ts[q + 1]!;
+        const sign = val(ww, (t0 + t1) / 2) < 0 ? -1 : 1;
+        const f = (p: Point) => margin(k, p, s, sign * p[2]);
+        if (!(quadLeast(f(p0), f(c), f(p2), t0, t1) > 0)) return false;
+      }
+      return true;
+    }
+    if (wRoots.length) return false;
+    const [px, py, d0] = circle(k)!;
+    const d2 = (d0 - s) * (d0 - s);
+    const u: Trio = [p0[0] - px * ww[0], c[0] - px * ww[1], p2[0] - px * ww[2]], v: Trio = [p0[1] - py * ww[0], c[1] - py * ww[1], p2[1] - py * ww[2]];
+    const F = (t: number) => d2 * val(ww, t) ** 2 - val(u, t) ** 2 - val(v, t) ** 2;
+    const dF = (t: number) => d2 * val(ww, t) * slope(ww, t) - val(u, t) * slope(u, t) - val(v, t) * slope(v, t);
+    const ddF = (t: number) => d2 * (slope(ww, t) ** 2 + val(ww, t) * bend(ww)) - (slope(u, t) ** 2 + val(u, t) * bend(u)) - (slope(v, t) ** 2 + val(v, t) * bend(v));
+    const g0 = ddF(0), gh = ddF(0.5), g1 = ddF(1), ga = 2 * (g1 - 2 * gh + g0);
+    const ts = [0, ...rootsIn(ga, g1 - g0 - ga, g0, 0, 1), 1];
+    for (let q = 0; q + 1 < ts.length; q++) {
+      let lo = ts[q]!, hi = ts[q + 1]!;
+      if (!(dF(lo) < 0 && dF(hi) > 0)) continue;
+      for (;;) {
+        const mid = (lo + hi) / 2;
+        if (!(mid > lo && mid < hi)) break;
+        if (dF(mid) < 0) lo = mid;
+        else hi = mid;
+      }
+      if (!(F(lo) > 0) || !(F(hi) > 0)) return false;
+    }
+    return true;
+  };
+  // Whether test k with slack s holds for all the ground a span gives: along each of its curves, or at every corner of its
+  // hull (for tests 4 to 6 with all w of one sign, so the hull lands on screen as the hull of the screen points).
+  const holds = (k: number, S: NonNullable<ReturnType<GroundSpan>>, s: number): boolean => {
+    const c = S.points;
+    if (S.curve) {
+      for (let q = 0; q + 2 < c.length; q += 2) if (!along(k, c[q]!, c[q + 1]!, c[q + 2]!, s)) return false;
+      return true;
+    }
+    if (k >= 4) {
+      const sign = Math.sign(c[0]![2]);
+      if (sign === 0 || !c.every(([, , w]) => Math.sign(w) === sign)) return false;
+    }
+    return c.every((p) => margin(k, p, s) > 0);
+  };
+  // Which test proves samples i to j, both included, not drawn with slack s (-1 for none). spanEnd is set to the span's
+  // last point, over sample j.
+  let spanEnd: Point = [NaN, NaN, NaN];
+  const passedBy = (i: number, j: number, s: number): number => {
+    const S = span(tx(i), ty(i), tx(j), ty(j));
+    spanEnd = S?.points[S.points.length - 1] ?? [NaN, NaN, NaN];
+    if (S === null || !S.points.length) return -1;
+    for (let k = 0; k < 7; k++) if (holds(k, S, s)) return k;
+    return -1;
+  };
+  // How many samples after its first the last run held: the next run tried first, as runs between drawn dots tend to be
+  // alike.
+  let stride = 1;
+  // The last sample j, at or past lo, such that one test proves samples i to j not drawn with slack s (-1 for none).
+  const run = (i: number, lo: number, s: number): number => {
+    if (lo > n - 1) return -1;
+    // Samples i to ok are proven by test why, and i to bad are not; pOk and pBad are the points over ok and bad.
+    let ok = -1, bad = Infinity, why = -1, pOk: Point = spanEnd, pBad: Point = spanEnd;
+    const tryRun = (j: number): boolean => {
+      const k = passedBy(i, j, s);
+      if (k < 0) { bad = j; pBad = spanEnd; return false; }
+      ok = j; why = k; pOk = spanEnd;
+      return true;
+    };
+    for (let d = stride; ; d *= 2) {
+      const j = Math.max(lo, Math.min(i + d, n - 1));
+      if (j > ok && !tryRun(j)) break;
+      if (j >= n - 1) break;
+    }
+    if (ok < 0 && (bad === lo || !tryRun(lo))) return -1;
+    // Cut back between ok and bad. Each try is strictly between them, so the search ends even where the samples are too
+    // many for a double to tell each from the next. A try is where test why's margin, taken as linear between the two,
+    // runs out, then the sample beside it, unless that pair left over half the gap between ok and bad, when the next try
+    // is halfway: at most three tries for each halving.
+    for (let halve = false; bad < Infinity;) {
+      const width = bad - ok, a = margin(why, pOk, s), b = margin(why, pBad, s);
+      let c = ok + Math.floor(width / 2);
+      const guess = !halve && Number.isFinite(a) && Number.isFinite(b) && b < 0 ? ok + Math.floor(width * (a / (a - b))) : NaN;
+      if (guess > ok && guess < bad) c = guess;
+      else if (guess <= ok && ok + 1 < bad) c = ok + 1;
+      else if (guess >= bad && bad - 1 > ok) c = bad - 1;
+      if (!(c > ok && c < bad)) break;
+      const passed = tryRun(c);
+      if (!halve) {
+        const next = passed ? c + 1 : c - 1;
+        if (next > ok && next < bad) tryRun(next);
+      }
+      halve = !halve && bad - ok > width / 2;
+    }
+    return ok;
+  };
+  for (let i = 1; i < n;) {
+    const ok = run(i, i + 1, e);
+    stride = ok < 0 ? 1 : Math.max(1, ok - i);
+    if (ok >= 0) {
+      // The next sample is the first not proven, so it is taken at once.
+      i = after(ok);
+      if (i >= n) break;
+    }
+    const p = drawable(i);
+    if (p !== null) {
+      draw(p);
+      i = after(i);
+      continue;
+    }
+    if (passedBy(i, i, e) < 0) {
+      // Not drawn, yet within GROUND_SPAN_SLACK of a bound: passed over with the run from it that keeps within that of
+      // being proven; and where the sample after that run is drawn, the first drawn sample in the run is found by halving.
+      const band = run(i, i, -e);
+      if (band >= 0) {
+        const q = after(band);
+        const pq = q < n ? drawable(q) : null;
+        if (pq === null) {
+          i = q;
+          continue;
+        }
+        let lo = i, hi = q, at = pq;
+        for (;;) {
+          const mid = lo + Math.floor((hi - lo) / 2);
+          if (!(mid > lo && mid < hi)) break;
+          const pm = drawable(mid);
+          if (pm === null) lo = mid;
+          else { hi = mid; at = pm; }
+        }
+        draw(at);
+        i = after(hi);
+        continue;
+      }
+    }
     i = after(i);
   }
   return { dots, end: [ex, ey] };

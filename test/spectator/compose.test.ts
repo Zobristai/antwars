@@ -508,7 +508,7 @@ describe("marks as ground markers", () => {
     // The 3D board as main3d.ts projects its ground: view.ts's camera, dividing by depth sign and all as Babylon's
     // ProjectToRef does, so ground behind the camera is mirrored rather than dropped; with its groundSpan over the relief.
     // Its projections are counted, failing at once past any bound the screen could need, so a regression fails fast.
-    const board = (pose: Pose, relief: Relief, rows = mapH, limit = 50_000) => {
+    const board = (pose: Pose, relief: Relief, rows = mapH, limit = 50_000, spanLimit = 40 * limit) => {
       const project = signedProjector(pose, w, h);
       const c = { calls: 0, spans: 0 };
       const ground: Ground = (x, y) => {
@@ -517,7 +517,7 @@ describe("marks as ground markers", () => {
         return [p[0], p[1]];
       };
       const span = groundSpan((x, y, z) => {
-        if (++c.spans > 40 * limit) throw new Error("unbounded LINE dot spans");
+        if (++c.spans > spanLimit) throw new Error("unbounded LINE dot spans");
         return project(x, y, z);
       }, relief, rows);
       return { ground, span, c };
@@ -604,6 +604,34 @@ describe("marks as ground markers", () => {
         expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual([]);
         expect(c.calls).toBeLessThan(100);
         expect(c.spans).toBeLessThan(2_000);
+      }
+
+      // The same line from further back, its end nearly in the depth-0 plane: about 10^15 samples, so close together over
+      // rows 19.7 to 20 (about 5e-13 px apart, closer than toScreen's own rounding) that the last 1e-9 px before each dot's
+      // 0.5 px gap holds thousands of them. That band is passed over whole, and the line draws its bar straight down the
+      // screen, a dot each 0.5 px, at a few spans and toScreen calls for each dot; ceilings past which it fails at once.
+      {
+        const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 23 }, relief = new Ground3D(scene, 128, 96, 2);
+        const pose: Pose = { alpha: -Math.PI / 2, beta: 1.0996464434541742, radius: 9, target: [8.5, 0, 81.35846701632704] };
+        const all = board(pose, relief, 96, Infinity);
+        const [x, y] = marker(all.ground, a);
+        const [ex, ey] = all.ground(b.tileX + 0.5, b.tileY + 0.5);
+        const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step);
+        expect(n).toBeGreaterThan(9e14);
+        expect((all.ground(8.5, 20)[1] - all.ground(8.5, 19.7)[1]) / (n * 0.3 / 4)).toBeLessThan(1e-12);
+        const { ground, span, c } = board(pose, relief, 96, 15_000, 60_000);
+        const { dots } = lineDots(a, b, x, y, ground, screen, span)!;
+        expect(c.calls).toBeLessThan(15_000);
+        expect(c.spans).toBeLessThan(60_000);
+        expect(dots.length).toBeGreaterThan(700);
+        expect(dots[0]![1]).toBeCloseTo(y + MARK_DOT.ring + LINE_DOTS.r + 1, 6);
+        expect(dots[dots.length - 1]![1]).toBeGreaterThan(h + LINE_DOTS.r + 2 - 0.5);
+        for (const [i, p] of dots.entries()) {
+          expect(onScreen(p)).toBe(true);
+          expect(p[0]).toBe(x);
+          if (i > 0) expect(p[1] - dots[i - 1]![1]).toBeGreaterThanOrEqual(0.5);
+          if (i > 0) expect(p[1] - dots[i - 1]![1]).toBeLessThan(0.5 + 1e-6);
+        }
       }
 
       // A pose that holds rows 20.75 to 21.25 of the same line a hair above the screen's padded top edge, at y -4.000132 px,
