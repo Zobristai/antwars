@@ -430,11 +430,12 @@ export function lineEnd(m: Pick<StreamMark, "verb" | "toTileX" | "toTileY">): { 
 const LINE_DOT_MIN_GAP = 0.5;
 
 /**
- * Screen points, CSS px, whose convex hull holds every point toScreen can give for the ground on the straight tile
- * segment (ax, ay) to (bx, by), ends included; null where no such points are known, and then lineDots samples the
- * segment rather than pass over any of it.
+ * Points whose convex hull holds every point the board's projection gives for the ground on the straight tile segment
+ * (ax, ay) to (bx, by), ends included, each as homogeneous screen coordinates [x w, y w, w]: CSS px times the clip w that
+ * toScreen divides by. Null where no such points are known, and then lineDots samples the segment rather than pass over
+ * any of it.
  */
-export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => readonly (readonly [number, number])[] | null;
+export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => readonly (readonly [number, number, number])[] | null;
 
 /**
  * A 3D board's world point (x, y up, z) on screen, CSS px, with its clip w: the projection divides by w, sign and all, so a
@@ -445,24 +446,21 @@ export type ClipProject = (x: number, y: number, z: number) => readonly [number,
 /**
  * The 3D board's GroundSpan: its toScreen projects tile (tx, ty) as world point (tx, relief.heightAt(tx, ty), mapH - ty).
  * Between two tile points the relief keeps within relief.slope (its steepest rise per tile) of both ends' heights, so
- * the ground there lies in the upright quadrilateral over the two points spanning the heights it can reach. Clip w is
- * linear in the world point, so where its four corners all have w of one sign every point in it does too, and the
- * projection then keeps its image inside its corners' images' hull; otherwise (it may cross the camera's depth-0 plane,
- * where the projection runs off to infinity and flips) no span is given.
+ * the ground there lies in the upright quadrilateral over the two points spanning the heights it can reach. The
+ * projection's homogeneous coordinates are linear in the world point, so that quadrilateral's four corners, projected,
+ * hold every point of it in their hull.
  */
 export function groundSpan(project: ClipProject, relief: { heightAt(tx: number, ty: number): number; readonly slope: number }, mapH: number): GroundSpan {
   return (ax, ay, bx, by) => {
     const ha = relief.heightAt(ax, ay), hb = relief.heightAt(bx, by);
     const band = relief.slope * Math.hypot(bx - ax, by - ay) / 2 + 1e-9 * (Math.abs(ha) + Math.abs(hb));
     const lo = Math.min(ha, hb, (ha + hb) / 2 - band), hi = Math.max(ha, hb, (ha + hb) / 2 + band);
-    const corners: [number, number][] = [];
-    let sign = 0;
+    const corners: [number, number, number][] = [];
     for (const [tx, ty, h] of [[ax, ay, lo], [ax, ay, hi], [bx, by, lo], [bx, by, hi]] as const) {
       const [sx, sy, w] = project(tx, h, mapH - ty);
-      const s = Math.sign(w);
-      if (s === 0 || (sign !== 0 && s !== sign) || !Number.isFinite(sx) || !Number.isFinite(sy)) return null;
-      sign = s;
-      corners.push([sx, sy]);
+      const c: [number, number, number] = [sx * w, sy * w, w];
+      if (!c.every(Number.isFinite)) return null;
+      corners.push(c);
     }
     return corners;
   };
@@ -480,8 +478,9 @@ const GROUND_SPAN_SLACK = 1e-9;
  * LINE_DOTS.step px apart on screen. Dots under the marker's ring or the end dot are left out; non-finite points too.
  * Only the dots that reach screen (padded by a dot and its outline) are drawn, each at least LINE_DOT_MIN_GAP from the
  * dot drawn before it. With a span (the 3D board's groundSpan) the samples are still visited in order, but a run of
- * them is passed over whole where its span proves none would be drawn: its corners all lie off one side of the screen,
- * or all under the marker's ring or the end dot, or all within that gap of the last dot drawn. Runs are tried at twice
+ * them is passed over whole where its span proves none would be drawn: its corners all lie off one side of the screen
+ * (on either side of the camera's depth-0 plane), or all under the marker's ring or the end dot, or all within that gap
+ * of the last dot drawn. Runs are tried at twice
  * the length while they pass, then cut back to the longest that does. So a line that projects millions of px long near
  * the 3D camera costs a few spans for each dot it draws, and every dot it draws is a sample drawn before: the samples it
  * leaves out are exactly those that were off screen, under the marker or end dot, or that close to the dot before.
@@ -508,13 +507,22 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
     last = p;
   };
   const e = GROUND_SPAN_SLACK;
-  const near = (cx: number, cy: number, d: number) => ([px, py]: readonly [number, number]) => Math.hypot(px - cx, py - cy) < d - e;
-  // Whether samples i to j, both included, are proven not drawn.
+  // The screen widened by e, as centre and half size along each axis.
+  const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, hx = (r.x1 - r.x0) / 2 + e, hy = (r.y1 - r.y0) / 2 + e;
+  const near = (px: number, py: number, d: number) => ([sx, sy]: readonly [number, number]) => Math.hypot(sx - px, sy - py) < d - e;
+  // Whether samples i to j, both included, are proven not drawn. A point (X, Y, w) lands past the screen's right edge
+  // where X - cx w > hx |w| (at w < 0 the division mirrors it past the left edge instead): either way off screen, and
+  // as the left side is concave in the point, a hull whose corners all pass passes everywhere. The same goes for the
+  // other three edges. The disc tests need the screen points themselves, so all corners' w of one sign.
   const passed = (i: number, j: number): boolean => {
     const c = span!(tx(i), ty(i), tx(j), ty(j));
     if (c === null) return false;
-    return c.every((p) => p[0] < r.x0 - e) || c.every((p) => p[0] > r.x1 + e) || c.every((p) => p[1] < r.y0 - e) || c.every((p) => p[1] > r.y1 + e)
-      || c.every(near(x, y, ring)) || c.every(near(ex, ey, endRing)) || (last !== null && c.every(near(last[0], last[1], LINE_DOT_MIN_GAP)));
+    if (c.every(([X, , w]) => X - cx * w > hx * Math.abs(w)) || c.every(([X, , w]) => cx * w - X > hx * Math.abs(w))
+      || c.every(([, Y, w]) => Y - cy * w > hy * Math.abs(w)) || c.every(([, Y, w]) => cy * w - Y > hy * Math.abs(w))) return true;
+    const sign = Math.sign(c[0]![2]);
+    if (sign === 0 || !c.every(([, , w]) => Math.sign(w) === sign)) return false;
+    const s = c.map(([X, Y, w]): [number, number] => [X / w, Y / w]);
+    return s.every(near(x, y, ring)) || s.every(near(ex, ey, endRing)) || (last !== null && s.every(near(last[0], last[1], LINE_DOT_MIN_GAP)));
   };
   for (let i = 1; i < n; i++) {
     if (span !== undefined) {

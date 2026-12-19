@@ -585,6 +585,20 @@ describe("marks as ground markers", () => {
         expect(before).toEqual([at(38)]);
         expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
       }
+
+      // A one-tile line lying almost in the camera's depth-0 plane, just behind the camera: over 100 million samples, all
+      // thrown far off screen on one side or the other of that plane. It is passed over in a few spans.
+      {
+        const a = { tileX: 30, tileY: 30 }, b = { tileX: 31, tileY: 30 };
+        const { ground, span, c } = board({ alpha: 1.5561277325019258, beta: 1.35, radius: 4, target: [31.5, 0, 61.443694099667155] }, new Ground3D(scene, 96, 96, 1));
+        const [x, y] = marker(ground, a);
+        const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
+        expect(Math.hypot(ex - x, ey - y) / LINE_DOTS.step).toBeGreaterThan(1e8);
+        c.calls = 0;
+        expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual([]);
+        expect(c.calls).toBeLessThan(100);
+        expect(c.spans).toBeLessThan(2_000);
+      }
     } finally {
       scene.dispose();
       engine.dispose();
