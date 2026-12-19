@@ -12,11 +12,13 @@ import { readFileSync } from "node:fs";
 import { Ants, COLONY_TINT, DIM_TINT, FALLEN_ALPHA, FALLEN_TINT, SOLDIER_ABDOMEN, SOLDIER_HEAD, SOLDIER_SCALE, antTint } from "../../web/src/ants.ts";
 import { agentHues, agentShade, cssColour } from "../../web/src/squads.ts";
 import { CASTE_ICON_PATH } from "../../web/src/ui/deck/icons.ts";
-import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, leaderLine, lineDots, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Rect } from "../../web/src/words.ts";
+import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, groundSpan, leaderLine, lineDots, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Rect } from "../../web/src/words.ts";
 import { Squads, squadCentres, squadTipText } from "../../web/src/squads.ts";
 import { Frame, MARK_LIFE_MS, Playback } from "../../web/src/buffer.ts";
-import { MIN_RADIUS, projector } from "../../web/src/board3d/view.ts";
-import { heightAt } from "../../web/src/board3d/noise.ts";
+import { FOV, MIN_RADIUS, projector, type Pose } from "../../web/src/board3d/view.ts";
+import { Ground as Ground3D } from "../../web/src/board3d/ground.ts";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Scene } from "@babylonjs/core/scene.js";
 import { decodeMessage } from "../../src/live/format.ts";
 import { playScripted, recordLog } from "../../src/live/record.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
@@ -473,87 +475,137 @@ describe("marks as ground markers", () => {
     expect(words.placer.rects[0]).toEqual(nest);
   });
 
+  // view.ts projector's camera, but dividing by depth with its sign, as Babylon's Vector3.ProjectToRef does for main3d.ts's
+  // toScreen: a world point's screen point and its depth (the projection's clip w).
+  const signedProjector = (pose: Pose, w: number, h: number) => {
+    const [tx, ty, tz] = pose.target;
+    const sb = Math.sin(pose.beta);
+    const ex = tx + pose.radius * Math.cos(pose.alpha) * sb, ey = ty + pose.radius * Math.cos(pose.beta), ez = tz + pose.radius * Math.sin(pose.alpha) * sb;
+    let fx = tx - ex, fy = ty - ey, fz = tz - ez;
+    const fl = Math.hypot(fx, fy, fz);
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = fz, rz = -fx;
+    const rl = Math.hypot(rx, rz);
+    rx /= rl; rz /= rl;
+    const ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx;
+    const k = h / 2 / Math.tan(FOV / 2);
+    return (x: number, y: number, z: number): [number, number, number] => {
+      const dx = x - ex, dy = y - ey, dz = z - ez;
+      const d = dx * fx + dy * fy + dz * fz;
+      return [w / 2 + ((dx * rx + dz * rz) / d) * k, h / 2 - ((dx * ux + dy * uy + dz * uz) / d) * k, d];
+    };
+  };
+
   it("keeps a ground LINE's dots to those on screen when close 3D tilt puts its end next to the camera, and draws an ordinary pose's dots as before", () => {
     const w = 1280, h = 800, mapH = 96, screen = { x0: 0, y0: 0, x1: w, y1: h };
     const from = { tileX: 50, tileY: 40 }, to = { tileX: 52, tileY: 52 };
     const line: StreamMark = { ...mark(3, from.tileX, from.tileY, 0), verb: "LINE", toTileX: to.tileX, toTileY: to.tileY };
     type Ground = (tx: number, ty: number) => [number, number];
-    const groundAt = (pose: Parameters<typeof projector>[0], relief: (x: number, y: number) => number): Ground => {
-      const project = projector(pose, w, h);
-      return (x, y) => project([x, relief(x, y), mapH - y]) ?? [NaN, NaN];
+    type Relief = { heightAt(tx: number, ty: number): number; readonly slope: number };
+    // The 3D board as main3d.ts projects its ground: view.ts's camera, dividing by depth sign and all as Babylon's
+    // ProjectToRef does, so ground behind the camera is mirrored rather than dropped; with its groundSpan over the relief.
+    // Its projections are counted, failing at once past any bound the screen could need, so a regression fails fast.
+    const board = (pose: Pose, relief: Relief, rows = mapH, limit = 50_000) => {
+      const project = signedProjector(pose, w, h);
+      const c = { calls: 0, spans: 0 };
+      const ground: Ground = (x, y) => {
+        if (++c.calls > limit) throw new Error("unbounded LINE dot sampling");
+        const p = project(x, relief.heightAt(x, y), rows - y);
+        return [p[0], p[1]];
+      };
+      const span = groundSpan((x, y, z) => {
+        if (++c.spans > 40 * limit) throw new Error("unbounded LINE dot spans");
+        return project(x, y, z);
+      }, relief, rows);
+      return { ground, span, c };
     };
     // Relief that is level at the line's end, so the end sits at the same depth on either ground.
-    const flat = () => 0, bumpy = (x: number, y: number) => 0.3 * Math.sin((x - to.tileX - 0.5) * 0.7) * Math.cos(y * 0.5);
-    // Every sample the line had before, each projected: about LINE_DOTS.step px apart over its whole projected length.
-    const samples = (ground: Ground, x: number, y: number): [number, number][] => {
-      const [ex, ey] = ground(to.tileX + 0.5, to.tileY + 0.5);
+    const flat: Relief = { heightAt: () => 0, slope: 0 };
+    const bumpy: Relief = { heightAt: (x, y) => 0.3 * Math.sin((x - to.tileX - 0.5) * 0.7) * Math.cos(y * 0.5), slope: 0.3 * Math.hypot(0.7, 0.5) };
+    const pad = LINE_DOTS.r + 2;
+    const onScreen = ([x, y]: readonly [number, number]) => x >= -pad && x <= w + pad && y >= -pad && y <= h + pad;
+    const gap = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // Every sample a line had before, each projected: about LINE_DOTS.step px apart over its whole projected length.
+    const samples = (ground: Ground, a: { tileX: number; tileY: number }, b: { tileX: number; tileY: number }, x: number, y: number): [number, number][] => {
+      const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
       const n = Math.max(1, Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step));
       const out: [number, number][] = [];
       for (let i = 1; i < n; i++) {
-        const [dx, dy] = ground(from.tileX + 0.5 + (to.tileX - from.tileX) * (i / n), from.tileY + 0.5 + (to.tileY - from.tileY) * (i / n));
+        const [dx, dy] = ground(a.tileX + 0.5 + (b.tileX - a.tileX) * (i / n), a.tileY + 0.5 + (b.tileY - a.tileY) * (i / n));
         if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
         if (Math.hypot(dx - x, dy - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(dx - ex, dy - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) continue;
         out.push([dx, dy]);
       }
       return out;
     };
-    const pad = LINE_DOTS.r + 2;
-    const onScreen = ([x, y]: readonly [number, number]) => x >= -pad && x <= w + pad && y >= -pad && y <= h + pad;
-    const gap = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-    // Counts its projections, and fails at once past any bound the screen could need, so a regression fails fast.
-    const counted = (ground: Ground) => {
-      const c = { calls: 0, ground: (x: number, y: number) => {
-        if (++c.calls > 50_000) throw new Error("unbounded LINE dot sampling");
-        return ground(x, y);
-      } };
-      return c;
+    // The samples on screen, each kept unless under 0.5 px from the one kept before: the line as drawn now.
+    const kept = (shown: readonly [number, number][]) => {
+      const out: [number, number][] = [];
+      for (const p of shown) if (!out.length || gap(out[out.length - 1]!, p) >= 0.5) out.push(p);
+      return out;
     };
-    const marker = (ground: Ground) => ground(from.tileX + 0.5, from.tileY + 0.5).map(Math.round) as [number, number];
+    const marker = (ground: Ground, at = from) => ground(at.tileX + 0.5, at.tileY + 0.5).map(Math.round) as [number, number];
 
     // An ordinary pose, the line across the screen: every dot on screen is drawn exactly as before, in order.
     for (const relief of [flat, bumpy]) {
-      const ground = groundAt({ alpha: -Math.PI / 2, beta: 0.6, radius: 30, target: [51, 0, mapH - 46] }, relief);
+      const { ground, span } = board({ alpha: -Math.PI / 2, beta: 0.6, radius: 30, target: [51, 0, mapH - 46] }, relief);
       const [x, y] = marker(ground);
-      const before = samples(ground, x, y).filter(onScreen);
+      const before = samples(ground, from, to, x, y).filter(onScreen);
       expect(before.length).toBeGreaterThan(20);
       for (let i = 1; i < before.length; i++) expect(gap(before[i - 1]!, before[i]!)).toBeGreaterThanOrEqual(0.5);
-      expect(lineDots(from, to, x, y, ground, screen)!.dots).toEqual(before);
+      expect(lineDots(from, to, x, y, ground, screen, span)!.dots).toEqual(before);
     }
 
-    // The board's own relief bends a long line onto the screen between ends that are both above it: drawn as before.
-    {
-      const long = { tileX: 35, tileY: 54 }, far = { tileX: 60, tileY: 67 };
-      const project = projector({ alpha: -2.0888734635063493, beta: 0.5814679244766012, radius: 6.36350098438561, target: [48.08677009190433, 0, 32.029034443199635] }, w, h);
-      const ground = (x: number, y: number): [number, number] => project([x, heightAt(x, y), mapH - y]) ?? [NaN, NaN];
-      const [x, y] = ground(long.tileX + 0.5, long.tileY + 0.5).map(Math.round) as [number, number];
-      const [ex, ey] = ground(far.tileX + 0.5, far.tileY + 0.5);
-      expect(y).toBeLessThan(0);
-      expect(ey).toBeLessThan(0);
-      const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step);
-      const before: [number, number][] = [];
-      for (let i = 1; i < n; i++) {
-        const p = ground(long.tileX + 0.5 + (far.tileX - long.tileX) * (i / n), long.tileY + 0.5 + (far.tileY - long.tileY) * (i / n));
-        if (onScreen(p) && gap(p, [x, y]) >= MARK_DOT.ring + LINE_DOTS.r + 1 && gap(p, [ex, ey]) >= LINE_DOTS.endR + LINE_DOTS.r + 1) before.push(p);
+    const engine = new NullEngine(), scene = new Scene(engine);
+    try {
+      // The board's own relief bends a long line onto the screen between ends that are both above it: drawn as before.
+      {
+        const long = { tileX: 35, tileY: 54 }, far = { tileX: 60, tileY: 67 };
+        const { ground, span } = board({ alpha: -2.0888734635063493, beta: 0.5814679244766012, radius: 6.36350098438561, target: [48.08677009190433, 0, 32.029034443199635] }, new Ground3D(scene, 96, 96, 1));
+        const [x, y] = marker(ground, long);
+        expect(y).toBeLessThan(0);
+        expect(ground(far.tileX + 0.5, far.tileY + 0.5)[1]).toBeLessThan(0);
+        const before = samples(ground, long, far, x, y).filter(onScreen);
+        expect(before.length).toBeGreaterThan(50);
+        for (let i = 1; i < before.length; i++) expect(gap(before[i - 1]!, before[i]!)).toBeGreaterThanOrEqual(0.5);
+        expect(lineDots(long, far, x, y, ground, screen, span)!.dots).toEqual(before);
       }
-      expect(before.length).toBeGreaterThan(50);
-      expect(lineDots(long, far, x, y, ground, screen)!.dots).toEqual(before);
+
+      // A short line on a 128 x 96 board at grid scale 2 runs through the camera's depth-0 plane, so its samples swing
+      // from far above the screen to its middle and back: the one that lands on screen is drawn, as before.
+      {
+        const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 23 };
+        const { ground, span } = board({ alpha: -Math.PI / 2, beta: 1.16, radius: 6.5007615355256325, target: [8.5, 0, 79.28925171848717] }, new Ground3D(scene, 128, 96, 2), 96);
+        const [x, y] = marker(ground, a);
+        const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
+        expect(Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step)).toBe(48);
+        const at = (i: number) => ground(a.tileX + 0.5, a.tileY + 0.5 + 4 * i / 48);
+        expect([36, 37, 38, 39].map((i) => Math.round(at(i)[1]))).toEqual([-485, -459, 400, -550]);
+        const before = samples(ground, a, b, x, y).filter(onScreen);
+        expect(before).toEqual([at(38)]);
+        expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
+      }
+    } finally {
+      scene.dispose();
+      engine.dispose();
     }
 
-    // The closest, steepest pose, panned so the line's end sits 0.001 tile in front of the camera's depth-0 plane: the end
+    // The closest, steepest pose, panned so the line's end sits just in front of the camera's depth-0 plane: the end
     // projects millions of px away and the line had hundreds of thousands of samples, most piled sub-pixel on screen.
-    const r = MIN_RADIUS, beta = 1.35, sb = Math.sin(beta), ey = r * Math.cos(beta), depth = 0.001;
-    const tz = mapH - (to.tileY + 0.5) + r * sb - (depth * r - ey * ey) / (r * sb);
+    const r = MIN_RADIUS, beta = 1.35, sb = Math.sin(beta), ey = r * Math.cos(beta);
+    const closeTo = (depth: number): Pose => ({ alpha: -Math.PI / 2, beta, radius: r, target: [51, 0, mapH - (to.tileY + 0.5) + r * sb - (depth * r - ey * ey) / (r * sb)] });
     for (const relief of [flat, bumpy]) {
-      const ground = groundAt({ alpha: -Math.PI / 2, beta, radius: r, target: [51, 0, tz] }, relief);
+      const { ground, c } = board(closeTo(0.001), relief, mapH, Infinity);
       const [x, y] = marker(ground);
       expect(onScreen([x, y])).toBe(true);
-      const before = samples(ground, x, y);
+      const before = samples(ground, from, to, x, y);
       expect(before.length).toBeGreaterThan(100_000);
       const shown = before.filter(onScreen);
-      const probe = counted(ground);
-      const drawn = lineDots(from, to, x, y, probe.ground, screen)!;
-      // Bounded by the screen: thousands of projections and dots at most, where the line had hundreds of thousands of samples.
-      expect(probe.calls).toBeLessThan(10_000);
+      const probe = board(closeTo(0.001), relief);
+      const drawn = lineDots(from, to, x, y, probe.ground, screen, probe.span)!;
+      // Bounded by the screen: thousands of samples and dots at most, where the line had hundreds of thousands.
+      expect(probe.c.calls).toBeLessThan(10_000);
+      expect(probe.c.spans).toBeLessThan(250_000);
       expect(drawn.dots.length).toBeLessThan(3_000);
       expect(drawn.dots.length).toBeGreaterThan(100);
       // Each drawn dot is on screen, one of the line's own samples in order, and at least 0.5 px past the one before...
@@ -564,20 +616,29 @@ describe("marks as ground markers", () => {
         while (k < shown.length && (shown[k]![0] !== p[0] || shown[k]![1] !== p[1])) k++;
         expect(k).toBeLessThan(shown.length);
       }
-      // ...and every sample on screen before lies within 0.5 px of a drawn dot beside it, so the bar reads the same.
+      // ...and every sample on screen before lies within 0.5 px of a drawn dot beside it, so the bar reads the same:
       let j = 0;
       for (const p of shown) {
         while (j + 1 < drawn.dots.length && gap(drawn.dots[j + 1]!, p) <= gap(drawn.dots[j]!, p)) j++;
         expect(gap(drawn.dots[j]!, p)).toBeLessThanOrEqual(0.5);
       }
+      // exactly the samples on screen, each kept unless under 0.5 px from the dot drawn before it.
+      expect(drawn.dots).toEqual(kept(shown));
       // The board draws the same bounded line.
       const words = new Words({ w, h });
-      const live = counted(ground);
-      words.projectMarkers(frameOf([line]), live.ground, "close");
+      const live = board(closeTo(0.001), relief);
+      words.projectMarkers(frameOf([line]), live.ground, "close", live.ground, live.span);
       expect(words.drawnLines()).toEqual([{ id: 3, dots: drawn.dots, end: drawn.end }]);
-      expect(live.calls).toBeLessThan(10_000);
+      expect(live.c.calls).toBeLessThan(10_000);
+      expect(c.calls).toBeGreaterThan(100_000);
+      // Nearer still, the line has hundreds of millions of samples; the work stays about the same.
+      const nearer = board(closeTo(1e-6), relief, mapH, 100_000);
+      const [nx, ny] = marker(nearer.ground);
+      const [fx, fy] = nearer.ground(to.tileX + 0.5, to.tileY + 0.5);
+      expect(Math.hypot(fx - nx, fy - ny) / LINE_DOTS.step).toBeGreaterThan(1e8);
+      expect(lineDots(from, to, nx, ny, nearer.ground, screen, nearer.span)!.dots.length).toBeLessThan(3_000);
     }
-  });
+  }, 30_000);
 
   it("matches direct overlap checks even across a cell boundary just beyond the screen", () => {
     const w = 382, h = 254;

@@ -430,25 +430,63 @@ export function lineEnd(m: Pick<StreamMark, "verb" | "toTileX" | "toTileY">): { 
 const LINE_DOT_MIN_GAP = 0.5;
 
 /**
- * The longest run of a LINE mark's samples, in tiles, that lineDots judges from its ends and middle alone: short
- * against the 3D board's relief, whose heights it interpolates between points a third of a tile apart or more.
+ * Screen points, CSS px, whose convex hull holds every point toScreen can give for the ground on the straight tile
+ * segment (ax, ay) to (bx, by), ends included; null where no such points are known, and then lineDots samples the
+ * segment rather than pass over any of it.
  */
-const LINE_DOT_SPAN = 0.25;
+export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => readonly (readonly [number, number])[] | null;
+
+/**
+ * A 3D board's world point (x, y up, z) on screen, CSS px, with its clip w: the projection divides by w, sign and all, so a
+ * point behind the camera is mirrored onto the screen (Babylon's Vector3.ProjectToRef).
+ */
+export type ClipProject = (x: number, y: number, z: number) => readonly [number, number, number];
+
+/**
+ * The 3D board's GroundSpan: its toScreen projects tile (tx, ty) as world point (tx, relief.heightAt(tx, ty), mapH - ty).
+ * Between two tile points the relief keeps within relief.slope (its steepest rise per tile) of both ends' heights, so
+ * the ground there lies in the upright quadrilateral over the two points spanning the heights it can reach. Clip w is
+ * linear in the world point, so where its four corners all have w of one sign every point in it does too, and the
+ * projection then keeps its image inside its corners' images' hull; otherwise (it may cross the camera's depth-0 plane,
+ * where the projection runs off to infinity and flips) no span is given.
+ */
+export function groundSpan(project: ClipProject, relief: { heightAt(tx: number, ty: number): number; readonly slope: number }, mapH: number): GroundSpan {
+  return (ax, ay, bx, by) => {
+    const ha = relief.heightAt(ax, ay), hb = relief.heightAt(bx, by);
+    const band = relief.slope * Math.hypot(bx - ax, by - ay) / 2 + 1e-9 * (Math.abs(ha) + Math.abs(hb));
+    const lo = Math.min(ha, hb, (ha + hb) / 2 - band), hi = Math.max(ha, hb, (ha + hb) / 2 + band);
+    const corners: [number, number][] = [];
+    let sign = 0;
+    for (const [tx, ty, h] of [[ax, ay, lo], [ax, ay, hi], [bx, by, lo], [bx, by, hi]] as const) {
+      const [sx, sy, w] = project(tx, h, mapH - ty);
+      const s = Math.sign(w);
+      if (s === 0 || (sign !== 0 && s !== sign) || !Number.isFinite(sx) || !Number.isFinite(sy)) return null;
+      sign = s;
+      corners.push([sx, sy]);
+    }
+    return corners;
+  };
+}
+
+/**
+ * How far inside its bound a GroundSpan's corners must be for lineDots to pass over its samples, CSS px: room for the
+ * rounding in toScreen's own arithmetic, which puts a point on screen about 1e-11 px off where it falls exactly.
+ */
+const GROUND_SPAN_SLACK = 1e-9;
 
 /**
  * The dotted line from a LINE mark's marker at screen (x, y) to its far end: points sampled in tile space between the
  * two tile centres and projected one by one through toScreen, so on the 3D board they follow the ground's relief, about
  * LINE_DOTS.step px apart on screen. Dots under the marker's ring or the end dot are left out; non-finite points too.
  * Only the dots that reach screen (padded by a dot and its outline) are drawn, each at least LINE_DOT_MIN_GAP from the
- * dot drawn before it. The samples are visited in order by halving the range between two samples. A range no longer
- * than LINE_DOT_SPAN tiles is skipped when it is all but straight on screen and misses it: the two halves through its
- * middle sample miss the screen widened by twice that sample's distance from the range's chord, as the relief can
- * bend the line between samples; or when its ends and middle are all within that gap of each other. A range is also
- * skipped when neither end projects. So a line that projects millions of px long near the 3D camera costs no more
- * than its dots on screen and a few samples per tile of its length, and where the dots on screen are that gap or more
- * apart they are exactly the samples drawn before.
+ * dot drawn before it. With a span (the 3D board's groundSpan) the samples are still visited in order, but a run of
+ * them is passed over whole where its span proves none would be drawn: its corners all lie off one side of the screen,
+ * or all under the marker's ring or the end dot, or all within that gap of the last dot drawn. Runs are tried at twice
+ * the length while they pass, then cut back to the longest that does. So a line that projects millions of px long near
+ * the 3D camera costs a few spans for each dot it draws, and every dot it draws is a sample drawn before: the samples it
+ * leaves out are exactly those that were off screen, under the marker or end dot, or that close to the dot before.
  */
-export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE): { dots: [number, number][]; end: [number, number] } | null {
+export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE, span?: GroundSpan): { dots: [number, number][]; end: [number, number] } | null {
   const [ex, ey] = toScreen(end.tileX + 0.5, end.tileY + 0.5);
   if (!Number.isFinite(ex) || !Number.isFinite(ey)) return null;
   const n = Math.max(1, Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step));
@@ -456,48 +494,45 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
   if (!Number.isFinite(n)) return { dots, end: [ex, ey] };
   const pad = LINE_DOTS.r + 2;
   const r = { x0: screen.x0 - pad, y0: screen.y0 - pad, x1: screen.x1 + pad, y1: screen.y1 + pad };
-  const at = (i: number): [number, number] => {
-    const t = i / n;
-    return toScreen(m.tileX + 0.5 + (end.tileX - m.tileX) * t, m.tileY + 0.5 + (end.tileY - m.tileY) * t);
-  };
-  const finite = (p: readonly [number, number]) => Number.isFinite(p[0]) && Number.isFinite(p[1]);
+  const ring = MARK_DOT.ring + LINE_DOTS.r + 1, endRing = LINE_DOTS.endR + LINE_DOTS.r + 1;
+  const tx = (i: number) => m.tileX + 0.5 + (end.tileX - m.tileX) * (i / n);
+  const ty = (i: number) => m.tileY + 0.5 + (end.tileY - m.tileY) * (i / n);
   let last: [number, number] | null = null;
-  const take = (p: [number, number]) => {
+  const take = (i: number) => {
+    const p = toScreen(tx(i), ty(i));
     const [dx, dy] = p;
-    if (!finite(p) || dx < r.x0 || dx > r.x1 || dy < r.y0 || dy > r.y1) return;
-    if (Math.hypot(dx - x, dy - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(dx - ex, dy - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx < r.x0 || dx > r.x1 || dy < r.y0 || dy > r.y1) return;
+    if (Math.hypot(dx - x, dy - y) < ring || Math.hypot(dx - ex, dy - ey) < endRing) return;
     if (last !== null && Math.hypot(dx - last[0], dy - last[1]) < LINE_DOT_MIN_GAP) return;
     dots.push(p);
     last = p;
   };
-  // Samples per LINE_DOT_SPAN of the line, tile centre to tile centre.
-  const short = LINE_DOT_SPAN * n / Math.max(Math.hypot(end.tileX - m.tileX, end.tileY - m.tileY), LINE_DOT_SPAN);
-  const near = (p: readonly [number, number], q: readonly [number, number]) => Math.hypot(q[0] - p[0], q[1] - p[1]) < LINE_DOT_MIN_GAP;
-  // The samples strictly between i = a and i = b, in order.
-  const between = (a: number, pa: [number, number], b: number, pb: [number, number]): void => {
-    const mid = Math.floor((a + b) / 2);
-    if (mid <= a || mid >= b) return;
-    if (!finite(pa) && !finite(pb)) return;
-    const pm = at(mid);
-    if (b - a <= short && finite(pa) && finite(pb) && finite(pm)) {
-      if (near(pa, pb) && near(pa, pm) && near(pm, pb)) return;
-      const bend = 2 * offChord(pm, pa, pb);
-      const wide = { x0: r.x0 - bend, y0: r.y0 - bend, x1: r.x1 + bend, y1: r.y1 + bend };
-      if (clipToRect(pa, pm, wide) === null && clipToRect(pm, pb, wide) === null) return;
-    }
-    between(a, pa, mid, pm);
-    take(pm);
-    between(mid, pm, b, pb);
+  const e = GROUND_SPAN_SLACK;
+  const near = (cx: number, cy: number, d: number) => ([px, py]: readonly [number, number]) => Math.hypot(px - cx, py - cy) < d - e;
+  // Whether samples i to j, both included, are proven not drawn.
+  const passed = (i: number, j: number): boolean => {
+    const c = span!(tx(i), ty(i), tx(j), ty(j));
+    if (c === null) return false;
+    return c.every((p) => p[0] < r.x0 - e) || c.every((p) => p[0] > r.x1 + e) || c.every((p) => p[1] < r.y0 - e) || c.every((p) => p[1] > r.y1 + e)
+      || c.every(near(x, y, ring)) || c.every(near(ex, ey, endRing)) || (last !== null && c.every(near(last[0], last[1], LINE_DOT_MIN_GAP)));
   };
-  between(0, at(0), n, at(n));
+  for (let i = 1; i < n; i++) {
+    if (span !== undefined) {
+      // The most samples from i on that are proven not drawn: k pass, k2 does not (or runs past the line's last sample).
+      let k = 0, k2 = 2;
+      while (i + k2 - 1 < n && passed(i, i + k2 - 1)) { k = k2; k2 *= 2; }
+      k2 = Math.min(k2, n - i + 1);
+      if (k > 0) while (k2 - k > 1) {
+        const mid = Math.floor((k + k2) / 2);
+        if (i + mid - 1 < n && passed(i, i + mid - 1)) k = mid;
+        else k2 = mid;
+      }
+      i += k;
+      if (i >= n) break;
+    }
+    take(i);
+  }
   return { dots, end: [ex, ey] };
-}
-
-/** How far point p lies from the segment a to b. */
-function offChord(p: readonly [number, number], a: readonly [number, number], b: readonly [number, number]): number {
-  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
-  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
-  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }
 
 /**
@@ -898,9 +933,10 @@ export class Words {
    * squad's badge anchor ant on screen [agent, x, y], in rank order, and badgeR
    * the badge radius: the badges are placed after the markers. inFront: the board's ground projection with no screen
    * point (NaN) for ground at or behind the 3D camera's near plane, through which the flyer LINE marks' air segments
-   * are sampled and the air routes' legs end at that plane; the 2D board's toScreen already is one.
+   * are sampled and the air routes' legs end at that plane; the 2D board's toScreen already is one. span: the 3D board's
+   * bound on its ground's screen points (groundSpan), which keeps a LINE mark's dots to the screen (lineDots).
    */
-  update(frame: Frame, toScreen: (tx: number, ty: number) => [number, number], blocked: readonly Rect[], viewKey: unknown, badgeAnchors: readonly (readonly [number, number, number])[] = [], badgeR = 0, inFront: Project = toScreen, cues: readonly Rect[] = []): Placer {
+  update(frame: Frame, toScreen: (tx: number, ty: number) => [number, number], blocked: readonly Rect[], viewKey: unknown, badgeAnchors: readonly (readonly [number, number, number])[] = [], badgeR = 0, inFront: Project = toScreen, cues: readonly Rect[] = [], span?: GroundSpan): Placer {
     const visible = frame.marks;
     this.now = frame.tick;
     this.agents = frame.board?.agents ?? [];
@@ -908,7 +944,7 @@ export class Words {
     // Placement is chosen again when the marks, the view or the squads change, and otherwise at most once a
     // playback second; the alphas and the badges' positions are painted every frame (only
     // placement choices are cached; transforms and opacity are computed every frame).
-    const dots = this.projectMarkers(frame, toScreen, viewKey, inFront);
+    const dots = this.projectMarkers(frame, toScreen, viewKey, inFront, span);
     const key = [dots, blocked.length, badgeAnchors.length, cues.map(r => `${r.x0},${r.y0},${r.x1},${r.y1}`).join(";")];
     if (key.some((v, i) => v !== this.key[i])) {
       this.key = key;
@@ -922,7 +958,7 @@ export class Words {
   }
 
   /** Project the fixed markers once, before cues or movable labels choose their spots. The paint uses these same points. */
-  projectMarkers(frame: Frame, toScreen: (tx: number, ty: number) => [number, number], viewKey: unknown, inFront: Project = toScreen): readonly Rect[] {
+  projectMarkers(frame: Frame, toScreen: (tx: number, ty: number) => [number, number], viewKey: unknown, inFront: Project = toScreen, span?: GroundSpan): readonly Rect[] {
     const key = [frame.board?.marks, viewKey, frame.marks.length, Math.floor(frame.tick / 10)];
     if (key.every((v, i) => v === this.projectionKey[i])) return this.dots;
     this.projectionKey = key;
@@ -960,7 +996,7 @@ export class Words {
         continue;
       }
       const end = lineEnd(m);
-      const line = end === null ? null : lineDots(m, end, p.x, p.y, toScreen, screen);
+      const line = end === null ? null : lineDots(m, end, p.x, p.y, toScreen, screen, span);
       if (line === null) continue;
       this.lines.set(m.id, line);
       const h = LINE_DOTS.endR + 3;

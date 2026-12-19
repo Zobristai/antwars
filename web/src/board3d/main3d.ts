@@ -44,7 +44,7 @@ import { createClock } from "../clock.ts";
 import { gpuReadback, realTimeSource, type RealNow } from "../timing.ts";
 import { CVD_MATRICES, QUEEN_EMBLEM } from "../effects.ts";
 import { QueenBiteCues } from "../queen-bites.ts";
-import { FONT_LICENCE, Words, loadFonts, nestRects, nestZoneRect, type Rect } from "../words.ts";
+import { FONT_LICENCE, Words, groundSpan, loadFonts, nestRects, nestZoneRect, type Rect } from "../words.ts";
 import { Camera, FALL_MOVE_MS, easeInOut, fightLane, keepPinch, queensBox, reducedMotion, type View } from "../camera.ts";
 import { Squads, agentHues } from "../squads.ts";
 import { Overlays } from "../overlays.ts";
@@ -445,6 +445,14 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     Vector3.ProjectToRef(tmp, Matrix.IdentityReadOnly, vp, viewport, out);
     return [out.x, out.y];
   };
+  // Where the ground between two tile points can reach on screen through toScreen, so a LINE mark's dots are sampled
+  // only where they can be drawn (words.ts groundSpan): a world point's screen point and its clip w.
+  const lineSpan = groundSpan((x, y, z) => {
+    tmp.set(x, y, z);
+    const m = vp.m;
+    Vector3.ProjectToRef(tmp, Matrix.IdentityReadOnly, vp, viewport, out);
+    return [out.x, out.y, x * m[3]! + y * m[7]! + z * m[11]! + m[15]!];
+  }, ground, H);
   const toScreenRef = (tx: number, ty: number, point: ScreenPoint): void => {
     tmp.set(tx, ground.heightAt(tx, ty), H - ty);
     Vector3.ProjectToRef(tmp, Matrix.IdentityReadOnly, vp, viewport, out);
@@ -750,9 +758,9 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     markers.update(shown, toScreenRef);
     // The queen bite cues are placed first, clear of the panels, and reserved: the marks' labels and badges keep clear of them.
     const placementView = `${viewKey()}:${overlaysOn}`;
-    const dots = words.projectMarkers(shown, toScreen, placementView, toScreenInFront);
+    const dots = words.projectMarkers(shown, toScreen, placementView, toScreenInFront, lineSpan);
     const cueRects = cues.update(shown, { toScreen, bodyPx: (tx, ty, soldier) => ants.lengthTiles * tilePxAt(tx, ty) * (soldier ? 2 : 1) }, { w, h }, overlaysOn ? overlays.blocked() : [], words.layer.visible ? dots : [], markers.chips);
-    words.update(shown, toScreen, blocked, placementView, squads.anchors(shown, toScreen), squads.badgeR, toScreenInFront, cueRects);
+    words.update(shown, toScreen, blocked, placementView, squads.anchors(shown, toScreen), squads.badgeR, toScreenInFront, cueRects, lineSpan);
     squads.updateBadges(shown, toScreen, words.badges);
     cues.drawLabels(cueRects.length && squads.layer.visible ? [...words.badges.values()] : [], words.layer.visible ? words.chipObstacles : []);
     if (board?.result) endedAt ??= frames.time;

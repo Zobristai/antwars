@@ -304,6 +304,11 @@ export class Ground {
   private ys: number[];
   private gw: number;
   private gh: number;
+  /**
+   * The steepest the relief rises, world y per tile, in any direction anywhere (heightAt): a bound on how far the ground
+   * between two points can stray from their heights, as a LINE mark's dots are bounded on screen (words.ts groundSpan).
+   */
+  readonly slope: number;
   readonly margin: number;
   readonly mapW: number;
   readonly mapH: number;
@@ -332,6 +337,16 @@ export class Ground {
     for (let j = 0; j < this.gh; j++) for (let i = 0; i < this.gw; i++) {
       this.heights[j * this.gw + i] = heightAt(mirrorAxis(this.xs[i]!, mapW) / physicalScale, mirrorAxis(this.ys[j]!, mapH) / physicalScale) * physicalScale;
     }
+    // Within a cell heightAt is bilinear, so its rise along x is at most its steeper edge along x, and likewise along y.
+    let slope = 0;
+    for (let j = 0; j + 1 < this.gh; j++) for (let i = 0; i + 1 < this.gw; i++) {
+      const k = j * this.gw + i, h = this.heights;
+      const a = h[k]!, b = h[k + 1]!, c = h[k + this.gw]!, d = h[k + this.gw + 1]!;
+      const sx = Math.max(Math.abs(b - a), Math.abs(d - c)) / (this.xs[i + 1]! - this.xs[i]!);
+      const sy = Math.max(Math.abs(c - a), Math.abs(d - b)) / (this.ys[j + 1]! - this.ys[j]!);
+      slope = Math.max(slope, Math.hypot(sx, sy));
+    }
+    this.slope = slope;
 
     const xs = groundAxis(mapW / physicalScale, per, denseMargin / physicalScale, margin / physicalScale).map(x => x * physicalScale);
     const ys = groundAxis(mapH / physicalScale, per, denseMargin / physicalScale, margin / physicalScale).map(y => y * physicalScale);
