@@ -1,0 +1,125 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { squadDirections } from "../../src/sim/agents.js";
+import { rulesConfig, SUB } from "../../src/sim/config.js";
+import { chebyshev, tileCentre, ZERO } from "../../src/sim/geometry.js";
+import { newMatchConfig } from "../../src/sim/gridScale.js";
+import { beginLocalGoals, readLocalGoal } from "../../src/sim/localArrival.js";
+import { activeQueens, buildGrid, cloneState, createMatch, newAnt } from "../../src/sim/map.js";
+import { quadrantMapConfig } from "../../src/sim/quadrantMaps.js";
+import { advance, advanceSoftAnts } from "../../src/sim/step.js";
+import type { Agent, Caste, SimInput, SimState } from "../../src/sim/types.js";
+import { addAnt, emptyMatch } from "./fixtures.js";
+
+describe("squad attack at an enemy queen", () => {
+  function setup() {
+    const state = emptyMatch(4000, newMatchConfig(rulesConfig("redesign")));
+    const queen = activeQueens(state.colonies[0])[0]!;
+    const tileX = Math.floor(queen.queenX / SUB), tileY = Math.floor(queen.queenY / SUB);
+    const ant = addAnt(state, 1, tileX + 5, tileY, { squad: "raider" });
+    const agent: Agent = { id: "raider", colony: 1, joinSeq: 0, modelLabel: null, parentAgentId: null,
+      squad: [ant.id], order: { kind: "attack", tileX, tileY }, lastCallTick: state.tick,
+      lastCommandTick: state.tick, idle: false, pendingEvents: [] };
+    state.agents.push(agent);
+    return { state, agent, ant, queen, tileX, tileY };
+  }
+
+  it("walks back into reach even with a squadmate already biting and an old resting spot", () => {
+    const { state, agent, ant, queen, tileX, tileY } = setup();
+    const companion = addAnt(state, 1, tileX, tileY, { squad: agent.id });
+    agent.squad.push(companion.id);
+    ant.pointRest = { key: "old", x: ant.x, y: ant.y };
+    beginLocalGoals(state);
+    const { dirs } = squadDirections(state, buildGrid(state), [], agent, state.tick);
+    expect(dirs.get(companion.id)).toEqual(ZERO);
+    expect(readLocalGoal(state, ant)).toMatchObject({ kind: "combat", nativeReached: false, x: queen.queenX, y: queen.queenY });
+    const x = ant.x;
+    const frame = advanceSoftAnts(state, dirs, new Set());
+    expect(frame.pointRests.has(ant.id)).toBe(false);
+    expect(ant.x).toBeLessThan(x);
+  });
+
+  it.each(["in reach", "near the target"])("keeps priority for an enemy ant %s", where => {
+    const { state, agent, ant, tileX, tileY } = setup();
+    const contact = where === "in reach";
+    const enemy = contact ? addAnt(state, 0, tileX + 6, tileY) : addAnt(state, 0, tileX, tileY + 4);
+    beginLocalGoals(state);
+    const { dirs } = squadDirections(state, buildGrid(state), [], agent, state.tick);
+    expect(readLocalGoal(state, ant)).toMatchObject({ kind: "combat", x: enemy.x, y: enemy.y, nativeReached: contact });
+    if (contact) expect(dirs.get(ant.id)).toEqual(ZERO);
+  });
+
+  it.each(["grace", "shield", "no point arrival", "no queen HP", "lost queen", "go_to", "outside attack area"])(
+    "keeps the ordinary point goal for %s", condition => {
+      const { state: initial, agent, ant, queen, tileX, tileY } = setup();
+      let state = initial;
+      if (condition === "grace") state = { ...state, config: { ...state.config, combatGraceTicks: state.tick + 1 } };
+      if (condition === "shield") state.tick = state.config.queenHp!.shieldTicks - 1;
+      if (condition === "no point arrival") state = { ...state, config: { ...state.config, pointArrival: undefined } };
+      if (condition === "no queen HP") state = { ...state, config: { ...state.config, queenHp: undefined } };
+      if (condition === "lost queen") queen.lostTick = state.tick;
+      if (condition === "go_to") agent.order = { kind: "go_to", tileX, tileY };
+      if (condition === "outside attack area") ant.x = tileCentre(tileX + state.config.attackRadiusTiles + 1);
+      beginLocalGoals(state);
+      squadDirections(state, buildGrid(state), [], agent, state.tick);
+      expect(readLocalGoal(state, ant)).toMatchObject({ kind: "point", x: tileCentre(tileX), y: tileCentre(tileY) });
+    });
+});
+
+// Start each raid from the same map just before the scripted seats join. Remove defenders and stop
+// their hatching so returning guards cannot mask a stall. Only the original squads count, not refills.
+function raid(state: SimState, seats: number, caste: Caste) {
+  const names = Array.from({ length: seats }, (_, i) => `raider${i}`);
+  advance(state, names.map((agentId): SimInput => ({ type: "join", agentId, placement: 1 })));
+  while (state.tick < state.config.queenHp!.shieldTicks && state.result === null) advance(state);
+  const queen = activeQueens(state.colonies[0])[0]!;
+  const tileX = Math.floor(queen.queenX / SUB), tileY = Math.floor(queen.queenY / SUB);
+  state.ants = state.ants.filter(a => a.colony !== 0 && chebyshev(Math.floor(a.x / SUB), Math.floor(a.y / SUB), tileX, tileY) > 12);
+  for (const colony of state.colonies) if (colony.id !== 1) colony.foodStore = 0;
+  const ids = new Set<number>();
+  for (const agent of state.agents) {
+    for (const ant of state.ants) if (ant.squad === agent.id) ant.squad = null;
+    agent.squad = [];
+    for (let i = 0; i < state.config.squadSize; i++) {
+      const x = tileCentre(tileX + 8 + ids.size % 5), y = tileCentre(tileY - 4 + Math.floor(ids.size / 5));
+      const ant = newAnt(state.config, state.nextAntId++, 1, x, y, caste);
+      ant.squad = agent.id;
+      agent.squad.push(ant.id);
+      state.ants.push(ant);
+      ids.add(ant.id);
+    }
+  }
+  const orders = names.map((agentId): SimInput => ({ type: "order", agentId, order: { kind: "attack", tileX, tileY } }));
+  const out = advance(state, orders);
+  expect(out.results.map(r => r.ok)).toEqual(names.map(() => true));
+  const biters = new Set<number>();
+  let lastBite = 0;
+  for (let step = 1; step <= 200 && queen.lostTick === null && state.ants.some(a => ids.has(a.id)); step++) {
+    for (const event of advance(state).events) {
+      if (event.type !== "queen_bites" || event.colony !== 0 || event.queenId !== queen.id) continue;
+      for (const id of event.biters) if (ids.has(id)) { biters.add(id); lastBite = step; }
+    }
+    if (step - lastBite > 60) break;
+  }
+  const survivors = state.ants.filter(a => ids.has(a.id));
+  expect(queen.lostTick !== null || survivors.length === 0, `${survivors.length} survivors, last bite at ${lastBite}`).toBe(true);
+  expect(biters).toEqual(ids);
+}
+
+for (const [map, config] of [
+  ["two colonies on Open Field", newMatchConfig(rulesConfig("redesign"))],
+  ["four colonies on Crossroads", quadrantMapConfig("crossroads")],
+] as const) {
+  describe(`accepted squad attack orders against an unguarded queen: ${map}`, () => {
+    let start: SimState;
+    beforeAll(() => {
+      start = createMatch(12345, config);
+      for (let i = 0; i < 2800; i++) advance(start);
+    }, 60_000);
+    it.each([2, 3, 4])("%i squads of workers keep biting until she or they die", seats => {
+      raid(cloneState(start), seats, "worker");
+    }, 60_000);
+    it("two squads of soldiers keep biting until she or they die", () => {
+      raid(cloneState(start), 2, "soldier");
+    }, 60_000);
+  });
+}

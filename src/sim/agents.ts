@@ -834,11 +834,27 @@ export function squadDirections(
         dirs.set(ant.id, toward(ant, tileCentre(order.tileX), tileCentre(order.tileY), state));
         break;
       case "attack":
-        dirs.set(ant.id, attackDirection(state, grid, ant, order.tileX, order.tileY, state.config.attackRadiusTiles));
+        dirs.set(ant.id, queenAttackDirection(state, grid, ant, order.tileX, order.tileY)
+          ?? attackDirection(state, grid, ant, order.tileX, order.tileY, state.config.attackRadiusTiles));
         break;
     }
   }
   return { dirs, foraging };
+}
+
+/**
+ * Squad attacks and ATTACK marks keep approaching a queen after spacing breaks bite contact.
+ * Enemy contact comes first. Ground ants also chase defenders near the target before the queen.
+ */
+function queenAttackDirection(state: SimState, grid: Grid, ant: Ant, tileX: number, tileY: number): Vec | null {
+  const radius = state.config.attackRadiusTiles;
+  if (ant.flyer && (state.config.flyers === undefined || ant.air !== undefined)) return null;
+  if (!withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), tileX, tileY, radius)) return null;
+  if (hasAdjacentEnemy(state, grid, ant)) return null;
+  if (!ant.flyer && nearestEnemyNearTarget(state, grid, ant, tileX, tileY, radius) !== null) return null;
+  const queen = noteQueenApproach(state, ant, tileX, tileY);
+  if (queen === null) return null;
+  return queen.reached ? ZERO : routeToward(state, ant, queen.x, queen.y);
 }
 
 /**
@@ -984,18 +1000,11 @@ function defendMarkDirection(state: SimState, grid: Grid, ant: Ant, mark: Mark, 
 }
 function countMarkDirectionNative(state: SimState, grid: Grid, food: readonly number[], ant: Ant, mark: Mark): { dir: Vec; foraging: boolean } {
   switch (mark.verb) {
-    case "ATTACK":
-      // Keep ants on the ground approaching a queen at their mark until they are within her bite reach, even
-      // after spacing breaks bite contact. Enemy-ant contact stays first; a ground ant still goes for an enemy
-      // ant near the target before her. Other orders are unchanged, and rules without point arrival never approach.
-      if ((!ant.flyer || (state.config.flyers !== undefined && ant.air === undefined))
-        && withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), mark.tileX, mark.tileY, state.config.attackRadiusTiles)
-        && !hasAdjacentEnemy(state, grid, ant)
-        && (ant.flyer || nearestEnemyNearTarget(state, grid, ant, mark.tileX, mark.tileY, state.config.attackRadiusTiles) === null)) {
-        const queen = noteQueenApproach(state, ant, mark.tileX, mark.tileY);
-        if (queen !== null) return { dir: queen.reached ? ZERO : routeToward(state, ant, queen.x, queen.y), foraging: false };
-      }
+    case "ATTACK": {
+      const queen = queenAttackDirection(state, grid, ant, mark.tileX, mark.tileY);
+      if (queen !== null) return { dir: queen, foraging: false };
       return { dir: softMarkHeading(state, ant, mark, attackDirection(state, grid, ant, mark.tileX, mark.tileY, state.config.attackRadiusTiles)), foraging: false };
+    }
     case "DEFEND":
       return defendMarkDirection(state, grid, ant, mark);
     case "GATHER":
