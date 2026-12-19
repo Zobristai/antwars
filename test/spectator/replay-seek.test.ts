@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { decodeMessage, encodeMessage, type StreamMessage } from "../../src/live/format.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
-import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
-import { openRecording, RECORDING_AHEAD, RESUME_RETRY_MS, type Recording } from "../../web/src/recording.ts";
+import { Frame, Playback, RENDER_DELAY_MS, resultShownAt } from "../../web/src/buffer.ts";
+import { excerptEnded } from "../../web/src/replay.ts";
+import { openRecording, RECORDING_AHEAD, RESUME_RETRY_MS, SCAN_RETRY_MS, type Recording } from "../../web/src/recording.ts";
 import { recordedEndTick } from "../../web/src/source.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 
@@ -107,6 +108,131 @@ it("uses a known duration without an end scan, and falls back to one only when m
   expect(unknown.duration).not.toBe(first.full!.setup.matchTicks * 100);
   expect(unknown.stats.bufferedMessages).toBe(RECORDING_AHEAD);
   expect(unknown.complete).toBe(false);
+});
+
+it.each(["finishes", "stalls"])("holds the apparent last frame, then reaches the real end card when the longer marks read %s", async state => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const marks = Promise.withResolvers<Response>();
+    let reads = 0;
+    const r = open(async () => null, async () => {
+      if (++reads === 1) return new Response(stream(packMessages(messages.slice(0, 10).map(encodeMessage))));
+      if (reads === 2) return marks.promise;
+      return new Response(stream());
+    });
+    const playback = new Playback(), frame = new Frame();
+    let real = 0;
+    const draw = async () => {
+      await turn();
+      for (const { m, at } of r.take(real)) playback.push(m, at);
+      playback.sample(r.time, frame);
+      real += 100;
+    };
+    // Stay at the apparent end long enough that counting the wait would skip the rest of the replay.
+    for (let i = 0; i < 100; i++) await draw();
+    expect(excerptEnded(frame.tick, r.lastTick)).toBe(true);
+    expect(frame.board!.result).toBeNull();
+    expect(r.position).toBe(900);
+    marks.resolve(new Response(state === "finishes" ? stream() : new ReadableStream({
+      start(c) { c.enqueue(packMessages(messages.slice(0, 16).map(encodeMessage))); },
+    })));
+    await settle();
+    await draw();
+    expect(excerptEnded(frame.tick, r.lastTick)).toBe(false);
+    expect(frame.tick).toBe(first.tick + 9);
+    expect(r.position).toBe(900);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    for (let i = 10; i < messages.length; i++) {
+      await draw();
+      expect(frame.tick).toBe(first.tick + i);
+    }
+    expect(frame.board!.result?.winner).toBe(0);
+    const cardAt = resultShownAt(frame.board!.result!, frame.endShown!);
+    expect(frame.targetMs).toBeLessThan(cardAt);
+    for (let i = 0; i < 30; i++) await draw();
+    expect(frame.targetMs).toBeGreaterThanOrEqual(cardAt);
+    expect(r.complete).toBe(true);
+    if (state === "stalls") expect(r.events).toBeNull();
+    expect(reads).toBe(3);
+  } finally { vi.useRealTimers(); }
+});
+
+it("drops a short marks end as playback passes it and restores seeking beyond it before playback EOF", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const corrected = Promise.withResolvers<Response>();
+    let reads = 0;
+    const r = open(async () => null, async () => {
+      if (++reads === 1) return new Response(stream(packMessages(messages.slice(0, 10).map(encodeMessage))));
+      if (reads === 2) return new Response(stream(packMessages(messages.slice(0, 16).map(encodeMessage))));
+      if (reads === 4) return corrected.promise;
+      return new Response(stream());
+    });
+    await settle();
+    expect(r.lastTick).toBe(first.tick + 15);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    // Read-ahead has passed the marks' cut, but is still far from playback EOF.
+    expect(r.stats.messages).toBe(RECORDING_AHEAD);
+    expect(r.lastTick).toBe(Infinity);
+    expect(r.duration).toBeNull();
+    expect(r.events).toBeNull();
+    await vi.advanceTimersByTimeAsync(SCAN_RETRY_MS[0]!); await settle();
+    expect(reads).toBe(4);
+    for (let real = 0; real <= 2500; real += 100) { r.take(real); await turn(); }
+    expect(r.position).toBeGreaterThan(1500);
+    expect(excerptEnded(first.tick + 20, r.lastTick)).toBe(false);
+    corrected.resolve(new Response(stream()));
+    await settle();
+    expect(r.complete).toBe(false);
+    expect(r.duration).toBe(6400);
+    expect(r.events).not.toBeNull();
+    expect((await seek(r, 4500)).tick).toBe(first.tick + 45);
+    expect(reads).toBe(5);
+  } finally { vi.useRealTimers(); }
+});
+
+it("reaches a short recording's end card while the marks read is stalled", async () => {
+  const short = messages.slice(0, 5);
+  short[4] = { ...short[4]!, events: [{ kind: "end", result: { winner: 0, reason: "time_up", decidedBy: "territory", tick: first.tick + 3, nextStartMs: null } }] };
+  let reads = 0;
+  const r = open(async () => null, async () => new Response(++reads === 1
+    ? stream(packMessages(short.map(encodeMessage))) : new ReadableStream<Uint8Array>()));
+  await turn();
+  const playback = new Playback(), frame = new Frame();
+  for (let real = 0; real <= 4000; real += 100) {
+    for (const { m, at } of r.take(real)) playback.push(m, at);
+    playback.sample(r.time, frame);
+  }
+  expect(r.complete).toBe(true);
+  expect(r.events).toBeNull();
+  expect(reads).toBe(2);
+  expect(frame.board!.result?.winner).toBe(0);
+  expect(frame.targetMs).toBeGreaterThanOrEqual(resultShownAt(frame.board!.result!, frame.endShown!));
+});
+
+it.each(["seek", "close"])("cancels the reopen from late discovery on %s", async action => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const discovery = Promise.withResolvers<Response>();
+    let reads = 0;
+    const r = open(async () => null, async () => {
+      if (++reads === 1) return new Response(stream(packMessages(messages.slice(0, 26).map(encodeMessage))));
+      if (reads === 2) return discovery.promise;
+      if (reads === 3) return new Response(new ReadableStream<Uint8Array>()); // marks
+      return new Response(stream());
+    });
+    for (let i = 0; i < 15; i++) { await turn(); r.take(i * 100); }
+    expect(r.complete).toBe(true);
+    discovery.resolve(new Response(stream()));
+    await settle();
+    expect(r.duration).toBe(6400);
+    expect(r.complete).toBe(false);
+    if (action === "seek") expect((await seek(r, 100)).tick).toBe(first.tick + 1);
+    else r.close();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    expect(reads).toBe(action === "seek" ? 4 : 3);
+    expect(r.error).toBeNull();
+  } finally { vi.useRealTimers(); }
 });
 
 it("cancels stale seeks, blocked reads and the whole-recording read on close", async () => {

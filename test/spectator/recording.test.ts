@@ -216,6 +216,153 @@ describe("a download that drops partway", () => {
     r.close();
   });
 
+  it.each([
+    { when: "discovery stalls", lookup: false, fail: false },
+    { when: "discovery and the first marks read fail", lookup: false, fail: true },
+    { when: "the recorded end lookup returns null and discovery stalls", lookup: true, fail: false },
+  ])("resumes after message 25 when $when and the marks reveal a longer recording", async ({ lookup, fail }) => {
+    let requests = 0;
+    const r = openRecording("/replays/cut", undefined, async () => {
+      if (++requests === 1) return new Response(ending(ends[25]!));
+      if (fail && requests <= 3) return new Response(null, { status: 500 });
+      if (requests === 2) return new Response(new ReadableStream<Uint8Array>());
+      return new Response(body(bytes));
+    }, { controls: true, endTick: lookup ? async () => null : undefined, marksWorker: null });
+    const played: number[] = [];
+    const clock = { real: 0 };
+    await playUntil(r, played, clock, () => played.length === 26);
+    expect(played).toEqual(ticks.slice(0, 26));
+    if (fail) {
+      expect(r.events).toBeNull();
+      await vi.advanceTimersByTimeAsync(SCAN_RETRY_MS[0]!); await settle();
+    }
+    expect(r.events).not.toBeNull();
+    expect(r.lastTick).toBe(ticks.at(-1));
+    expect(r.complete).toBe(false);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    await playUntil(r, played, clock, () => r.complete && r.stats.bufferedMessages === 0);
+    expect(played).toEqual(ticks);
+    expect(r.stats.peakBufferedMessages).toBeLessThanOrEqual(RECORDING_AHEAD);
+    expect(r.error).toBeNull();
+    expect(requests).toBe(fail ? 5 : 4);
+    r.close();
+  });
+
+  it.each(["page", "worker"])("resumes when the marks read on the %s proves more ticks without closing", async where => {
+    let requests = 0;
+    const r = openRecording("/replays/cut", undefined, async () => {
+      if (++requests === 1) return new Response(ending(ends[9]!));
+      // A single chunk: no following chunk or EOF to prompt a progress report.
+      if (requests === 2) return new Response(new ReadableStream({ start(c) { c.enqueue(bytes.slice(0, ends[15])); } }));
+      return new Response(body(bytes));
+    }, { controls: true, marksWorker: where === "worker" ? channelWorker : null });
+    try {
+      await settle();
+      expect(r.stats.messages).toBe(10);
+      expect(r.complete).toBe(false);
+      expect(r.duration).toBeNull();
+      expect(r.lastTick).toBe(Infinity);
+      await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+      const played: number[] = [];
+      await playUntil(r, played, { real: 0 }, () => r.complete && r.stats.bufferedMessages === 0);
+      expect(played).toEqual(ticks);
+      expect(r.lastTick).toBe(ticks.at(-1));
+      expect(r.events).toBeNull();
+      expect(requests).toBe(3);
+    } finally { r.close(); }
+  });
+
+  it.each(["before", "after"])("remembers streaming discovery progress %s a clean playback EOF", async when => {
+    let discovery!: ReadableStreamDefaultController<Uint8Array>;
+    let downloads = 0;
+    let playback: AbortSignal | null | undefined;
+    const r = openRecording("/replays/cut", undefined, async (_, init) => {
+      playback ??= init!.signal;
+      if (init!.signal === playback) return new Response(++downloads === 1 ? ending(ends[25]!) : body(bytes));
+      return new Response(new ReadableStream<Uint8Array>({ start(c) { discovery ??= c; } }));
+    }, { controls: true, endTick: async () => null, marksWorker: null });
+    const played: number[] = [];
+    const clock = { real: 0 };
+    await settle();
+    if (when === "after") {
+      await playUntil(r, played, clock, () => r.complete);
+      expect(r.lastTick).toBe(ticks[25]);
+    }
+    discovery.enqueue(bytes.slice(0, ends[30]));
+    await settle();
+    await playUntil(r, played, clock, () => played.length === 26);
+    expect(r.complete).toBe(false);
+    expect(r.duration).toBeNull();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!); await settle();
+    await playUntil(r, played, clock, () => r.complete && r.stats.bufferedMessages === 0);
+    expect(played).toEqual(ticks);
+    expect(downloads).toBe(2);
+    r.close();
+  });
+
+  it("does not reopen for equal ticks or an invalid jump beyond the cut", async () => {
+    let requests = 0;
+    const gap = packMessages([...packets.slice(0, 10), packets[15]!]);
+    const r = openRecording("/replays/short", undefined, async () => new Response(++requests === 1 ? ending(ends[9]!) : body(gap)),
+      { controls: true, marksWorker: null });
+    await settle();
+    await vi.advanceTimersByTimeAsync(120_000); await settle();
+    expect(r.complete).toBe(true);
+    expect(r.lastTick).toBe(ticks[9]);
+    expect(requests).toBe(2);
+    r.close();
+  });
+
+  it.each([1, RESUME_RETRY_MS.length])("keeps the waits used before a same-tick provisional EOF on reopen %i", async provisional => {
+    let requests = 0;
+    const r = openRecording("/replays/cut", undefined, async () => {
+      if (++requests === 1) return new Response(dropping(ends[9]!));
+      if (requests === provisional + 1) return new Response(ending(ends[9]!));
+      if (requests === provisional + 2) return new Response(ending(ends[15]!)); // marks prove the cut
+      return new Response(null, { status: 503 });
+    }, { controls: true, marksWorker: null });
+    await settle();
+    for (const [i, wait] of RESUME_RETRY_MS.entries()) {
+      await vi.advanceTimersByTimeAsync(wait - 1); await settle();
+      expect(requests).toBe(1 + i + Number(i >= provisional));
+      expect(r.error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1); await settle();
+    }
+    expect(r.error).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(120_000); await settle();
+    expect(requests).toBe(2 + RESUME_RETRY_MS.length);
+    r.close();
+  });
+
+  it("uses the bounded reopen waits when a late lookup proves a cut before read-ahead fills", async () => {
+    const lookup = Promise.withResolvers<number>();
+    const marks = Promise.withResolvers<Response>();
+    let requests = 0;
+    const r = openRecording("/replays/cut", undefined, async () => {
+      if (++requests === 1) return new Response(ending(ends[4]!));
+      if (requests === 2) return marks.promise;
+      return new Response(null, { status: 503 });
+    }, { controls: true, endTick: () => lookup.promise, marksWorker: null });
+    await settle();
+    expect(r.complete).toBe(true);
+    lookup.resolve(ticks.at(-1)!);
+    await settle();
+    expect(r.complete).toBe(false);
+    // The marks also find more than playback, but less than the lookup. Do not shorten or reopen twice.
+    marks.resolve(new Response(ending(ends[25]!)));
+    await settle();
+    expect(r.lastTick).toBe(ticks.at(-1));
+    for (const [i, wait] of RESUME_RETRY_MS.entries()) {
+      await vi.advanceTimersByTimeAsync(wait - 1); await settle();
+      expect(requests).toBe(2 + i);
+      expect(r.error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1); await settle();
+    }
+    expect(requests).toBe(2 + RESUME_RETRY_MS.length);
+    expect(r.error?.message).toMatch(/503/);
+    r.close();
+  });
+
   it("checks a clean end between messages early in the download against the recorded end before taking it as the end", async () => {
     let requests = 0;
     const errors: Error[] = [];
@@ -510,24 +657,25 @@ describe("a download that drops partway", () => {
   });
 });
 
+// The real worker side (serveMarks) on the far end of a message channel, as replay-events.worker.ts runs it.
+function channelWorker(): MarksWorker {
+  const { port1, port2 } = new MessageChannel();
+  serveMarks(port2 as unknown as MarksPort);
+  const w: MarksWorker = {
+    onmessage: null, onerror: null,
+    postMessage: (message, transfer) => port1.postMessage(message, transfer),
+    terminate() { port1.close(); port2.close(); },
+  };
+  port1.onmessage = (event) => w.onmessage?.(event as MessageEvent);
+  return w;
+}
+
 it("tries the marks' read again in a background worker when its download ends cleanly partway through a message", async () => {
   const ticks = packets.map((p) => decodeMessage(p).tick);
-  // The real worker side (serveMarks) on the far end of a message channel, as replay-events.worker.ts runs it.
-  const worker = (): MarksWorker => {
-    const { port1, port2 } = new MessageChannel();
-    serveMarks(port2 as unknown as MarksPort);
-    const w: MarksWorker = {
-      onmessage: null, onerror: null,
-      postMessage: (message, transfer) => port1.postMessage(message, transfer),
-      terminate() { port1.close(); port2.close(); },
-    };
-    port1.onmessage = (event) => w.onmessage?.(event as MessageEvent);
-    return w;
-  };
   let requests = 0;
   // Playback's download is whole; the marks' first read is cut short partway through a message, its retry is whole.
   const r = openRecording("/replays/marks", undefined, async () => new Response(++requests === 2 ? body(bytes.slice(0, bytes.length - 2)) : body(bytes)),
-    { controls: true, endTick: async () => ticks.at(-1)!, marksWorker: worker });
+    { controls: true, endTick: async () => ticks.at(-1)!, marksWorker: channelWorker });
   await vi.waitFor(() => expect(r.events).not.toBeNull(), { timeout: SCAN_RETRY_MS[0]! + 3000 });
   expect(requests).toBe(3);
   expect(r.error).toBeNull();
