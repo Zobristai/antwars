@@ -1,8 +1,9 @@
 /**
  * Current-format four-colony saves keep the same event history as uninterrupted recording, and a post-mortem compares
- * kill totals, queen bites and queen kills only where the stored record carries them: an older-format recording (made
- * before any of them, or before queen kills alone, was streamed) re-runs cleanly, while a current-format one still
- * catches a difference in any of them.
+ * kill totals, queen bites and queen kills only where the stored record carries them, each kind on its own: an
+ * older-format recording (made before any of them, before queen bites, or before queen kills alone, was streamed)
+ * re-runs cleanly and still compares the kinds it does carry, while a current-format one still catches a difference in
+ * any of them.
  */
 import { Readable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -39,9 +40,13 @@ async function rerun(record: MatchRecord) {
   return rerunRecord(scanned.reduced);
 }
 
-/** The recording as an earlier stream wrote it, each message in that stream's format: before any of the three kinds was carried, or before queen kills alone. */
+/**
+ * The recording as an earlier stream wrote it, each message in that stream's format: before any of the three kinds was
+ * carried, before queen bites (kill totals only), or before queen kills alone.
+ */
 const EARLIER_FORMATS = {
   kills: (message: StreamMessage) => withoutQueenKills(withoutQueenBites(withoutKillTotals(message))),
+  queenBites: (message: StreamMessage) => withoutQueenKills(withoutQueenBites(message)),
   queenKills: withoutQueenKills,
 } as const;
 function earlierFormat(binary: Uint8Array, before: keyof typeof EARLIER_FORMATS): Uint8Array {
@@ -55,7 +60,7 @@ interface Options {
   readonly fight?: boolean;
   /** Queens unshielded and frail enough for the fight to kill some, so queen kills are credited. */
   readonly queensFall?: boolean;
-  /** Build the record from the recording re-encoded in the format used before kill totals (and all since), or queen kills, were streamed. */
+  /** Build the record from the recording re-encoded in the format used before kill totals (and all since), queen bites (and queen kills), or queen kills, were streamed. */
   readonly before?: keyof typeof EARLIER_FORMATS;
 }
 
@@ -166,6 +171,25 @@ describe("post-mortem of a four-colony match that credited kills", () => {
     expect(older.messages.some(message => message.full?.kills !== undefined || message.events.some(event => event.kind === "kills"))).toBe(false);
     expect(killEvents(older.record)).toEqual([]);
     expect(older.answer).toMatchObject({ kind: "done", undecided: [] });
+  }, 120_000);
+
+  it("re-runs a recording from before queen bites, which carries kill totals but no queen bites, and still compares its kill totals", async () => {
+    const earlier = await recorded(0, [], { matchTicks: KILL_MATCH_TICKS, fight: true, before: "queenBites" });
+    // Queens were bitten in the live match, so a re-run that compared queen bites here, or skipped kill totals because
+    // the record has no queen bites, would not match: the two skips must each follow only their own kind.
+    expect(earlier.liveQueenBites).toBe(true);
+    expect(earlier.versions).toContain(KILLS_STREAM_VERSION);
+    expect(earlier.versions.every(version => version < QUEEN_BITES_STREAM_VERSION)).toBe(true);
+    const stored = killEvents(earlier.record);
+    expect(stored.length).toBeGreaterThan(0);
+    expect(queenBiteEvents(earlier.record)).toEqual([]);
+    expect(earlier.answer).toMatchObject({ kind: "done", undecided: [] });
+    // One stored kill total altered: the re-run's block holding it no longer matches.
+    const first = stored[0]!;
+    const altered = structuredClone(earlier.record);
+    const event = altered.events.find(e => e.tick === first.tick && e.event.kind === "kills")!.event as { kind: "kills"; totals: number[] };
+    event.totals[0] = event.totals[0]! + 1;
+    expect(await rerun(altered)).toEqual({ kind: "mismatch", tick: (Math.floor(first.tick / 100) + 1) * 100 });
   }, 120_000);
 
   it("still compares a current-format recording's kill totals", async () => {
