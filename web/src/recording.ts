@@ -141,7 +141,7 @@ export interface MarksRead { events: ReplayEvent[]; lastTick: number }
 
 /** The page's side of the marks worker: one recording's bytes in, its marks out. */
 export type MarksRequest = { kind: "start"; firstTick: number } | { kind: "chunk"; bytes: Uint8Array } | { kind: "end" };
-export type MarksReply = { kind: "ack" } | { kind: "done"; read: MarksRead } | { kind: "error"; corrupt: boolean; message: string };
+export type MarksReply = { kind: "ack"; through: number | null } | { kind: "done"; read: MarksRead } | { kind: "error"; corrupt: boolean; message: string };
 export interface MarksWorker {
   onmessage: ((event: MessageEvent<MarksReply>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
@@ -172,8 +172,8 @@ const defaultMarksWorker = typeof Worker === "function"
   ? () => new Worker(new URL("./replay-events.worker.ts", import.meta.url), { type: "module" }) as unknown as MarksWorker
   : null;
 
-/** Reads one recording's messages for its marks; `pause` (on the page) lets playback draw between messages. */
-export async function readMarks(messages: AsyncIterable<{ message: StreamMessage }>, firstTick: number, pause?: () => Promise<void> | void): Promise<MarksRead> {
+/** Report each validated tick; on the page the callback can also yield to let playback draw. */
+export async function readMarks(messages: AsyncIterable<{ message: StreamMessage }>, firstTick: number, progress?: (tick: number) => Promise<void> | void): Promise<MarksRead> {
   const scan = new ReplayEventScan();
   let previous: number | null = null;
   for await (const { message: m } of messages) {
@@ -182,7 +182,7 @@ export async function readMarks(messages: AsyncIterable<{ message: StreamMessage
     }
     previous = m.tick;
     scan.push(m);
-    const paused = pause?.();
+    const paused = progress?.(m.tick);
     if (paused) await paused;
   }
   if (previous === null) throw new CorruptRecording("Recording is empty.");
@@ -193,21 +193,33 @@ export async function readMarks(messages: AsyncIterable<{ message: StreamMessage
 export function serveMarks(port: MarksPort): void {
   const chunks: Uint8Array[] = [];
   let ended = false;
+  let through: number | null = null;
+  let pendingAck = false;
+  const acknowledge = () => {
+    if (pendingAck) port.postMessage({ kind: "ack", through });
+    pendingAck = false;
+  };
   let wake: (() => void) | null = null;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      // With no read-ahead, pulling again means the decoder consumed the previous chunk. Report its
+      // last continuous tick before waiting for more bytes: the response may stall right here.
+      acknowledge();
       while (!chunks.length && !ended) await new Promise<void>(resolve => { wake = resolve; });
       const next = chunks.shift();
       if (!next) { controller.close(); return; }
+      pendingAck = true;
       controller.enqueue(next);
-      port.postMessage({ kind: "ack" });
     },
   }, { highWaterMark: 0 });
   port.onmessage = ({ data }) => {
     if (data.kind === "start") {
-      readMarks(recordingMessages(body), data.firstTick).then(
+      readMarks(recordingMessages(body), data.firstTick, tick => { through = tick; }).then(
         read => port.postMessage({ kind: "done", read }),
-        (cause: unknown) => port.postMessage({ kind: "error", corrupt: cause instanceof CorruptRecording, message: cause instanceof Error ? cause.message : String(cause) }));
+        (cause: unknown) => {
+          acknowledge(); // A bad packet can follow valid ticks in the same chunk.
+          port.postMessage({ kind: "error", corrupt: cause instanceof CorruptRecording, message: cause instanceof Error ? cause.message : String(cause) });
+        });
       return;
     }
     if (data.kind === "chunk") chunks.push(data.bytes);
@@ -218,7 +230,7 @@ export function serveMarks(port: MarksPort): void {
 }
 
 /** Hands one downloaded recording to a marks worker, a few chunks at a time, and waits for its marks. */
-function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>, firstTick: number, signal: AbortSignal): Promise<MarksRead> {
+function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>, firstTick: number, signal: AbortSignal, progress: (tick: number) => void): Promise<MarksRead> {
   const reader = body.getReader();
   return new Promise<MarksRead>((resolve, reject) => {
     let settled = false;
@@ -237,8 +249,12 @@ function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>
     const abort = () => finish(() => reject(new Error("Recording closed.")));
     signal.addEventListener("abort", abort, { once: true });
     worker.onmessage = ({ data }) => {
-      if (data.kind === "ack") { waiting--; wake?.(); wake = null; }
-      else if (data.kind === "done") finish(() => resolve(data.read));
+      if (data.kind === "ack") {
+        if (data.through != null) progress(data.through);
+        waiting--;
+        wake?.();
+        wake = null;
+      } else if (data.kind === "done") finish(() => resolve(data.read));
       else finish(() => reject(data.corrupt ? new CorruptRecording(data.message) : new Error(data.message)));
     };
     worker.onerror = event => finish(() => reject(new MarksWorkerFailed(event.message || "Marks worker failed.")));
@@ -275,12 +291,10 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   let firstTick: number | null = null;
   let newestTick = -1;
   let endTick: number | null = null;
-  /** The last tick as recorded beside the recording, or as read from a whole download of it. A playback download that
-   * ends cleanly before this tick was cut short on the way. */
-  let knownEnd: number | null = null;
-  /** The newest tick a download has shown more of the recording after, by ending partway through the next message. A
-   * later download that ends cleanly at or before this tick was cut short on the way. */
-  let followed = Number.NEGATIVE_INFINITY;
+  // A recorded end, a validated tick in another read or a partial next message can all prove a cut.
+  // Unlike endTick this lower bound is not a duration, and survives a seek.
+  let minimumEnd = Number.NEGATIVE_INFINITY;
+  let retries = 0;
   let done = false;
   let closed = false;
   let error: Error | null = null;
@@ -300,17 +314,22 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   /** The end tick recorded beside the recording, asked for once; null where there is none or it cannot be read. */
   const readRecordedEnd = () => recordedEnd ??= Promise.resolve().then(() => options.endTick?.(lifetime.signal) ?? null).then(
     known => known !== null && Number.isSafeInteger(known) && known >= firstTick! ? known : null, () => null);
-  // A clean playback EOF lets even a short recording finish without waiting for any other read. If a later
-  // read proves there is more, reopen just as for a cut detected at EOF. Only the first such read restarts
-  // playback; another can extend the known end but must not start a second download or shorten it again.
-  const noteEnd = (tick: number) => {
-    if (knownEnd !== null && tick < knownEnd) return;
-    knownEnd = endTick = tick;
+  // A clean playback EOF finishes immediately. The first read to prove there is more reopens playback;
+  // later ticks only raise the lower bound, even if that read stalls or fails instead of reaching EOF.
+  const noteProgress = (tick: number) => {
+    if (closed || tick <= minimumEnd) return;
+    minimumEnd = tick;
+    if (endTick !== null && tick > endTick) endTick = null;
     if (!done || tick <= newestTick) return;
     done = false;
     // At EOF the clock runs on for the result card. Discard time spent beyond the last displayed frame.
     time = Math.min(time, (newestTick - firstTick!) * TICK_MS + RENDER_DELAY_MS);
-    void pump(generation, abort.signal, true);
+    void pump(generation, abort.signal, new RecordingCutShort(CUT_SHORT));
+  };
+  const noteEnd = (tick: number) => {
+    if (tick < minimumEnd || tick < newestTick) return;
+    endTick = tick;
+    noteProgress(tick);
   };
   // Duration discovery retains no messages or boards. Missing/private/legacy history
   // falls back to a cancellable streaming scan, independent of playback backpressure.
@@ -332,6 +351,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           throw new Error("Recording ticks are not continuous.");
         }
         previous = m.tick;
+        noteProgress(m.tick);
         // A cached response must also yield to input and rendering.
         if (++count % 100 === 0) await new Promise<void>(resolve => setTimeout(resolve, 0));
       }
@@ -356,8 +376,9 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
       catch (cause: unknown) { console.error("antwar: marks worker unavailable; reading marks on the page", cause); marksWorker = null; }
       let slice = measurementNow();
       const read = worker
-        ? await readMarksInWorker(worker, response.body, firstTick!, lifetime.signal)
-        : await readMarks(recordingMessages(response.body, lifetime.signal), firstTick!, () => {
+        ? await readMarksInWorker(worker, response.body, firstTick!, lifetime.signal, noteProgress)
+        : await readMarks(recordingMessages(response.body, lifetime.signal), firstTick!, tick => {
+          noteProgress(tick);
           // A cached response must also yield to input and rendering.
           if (measurementNow() - slice < SCAN_SLICE_MS) return;
           return new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => { slice = measurementNow(); });
@@ -402,19 +423,17 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         let next: Awaited<ReturnType<typeof messages.next>>;
         try { next = await messages.next(); }
         catch (cause: unknown) {
-          if (cause instanceof RecordingCutShort && previous !== null) followed = Math.max(followed, previous);
+          if (cause instanceof RecordingCutShort && previous !== null && version === generation) noteProgress(previous + 1);
           throw cause;
         }
         if (closed || version !== generation) return;
         if (next.done) {
           // A reopen, or a read of a recording already read, that reads nothing was cut short too.
           if (previous === null) throw firstTick === null && !reopen ? new CorruptRecording("Recording is empty.") : new RecordingCutShort(CUT_SHORT);
-          // Some hops end a cut response cleanly, so a clean end is not taken as the end when it falls before a tick already
-          // reached, at or before a tick an earlier download showed more after, or before a recorded end that has arrived;
-          // the recorded end is never waited for here.
-          if (previous < newestTick || previous <= followed || (knownEnd !== null && previous < knownEnd)) throw new RecordingCutShort(CUT_SHORT);
+          // Some hops end a cut response cleanly. Check the evidence already available, never wait for it.
+          if (previous < newestTick || previous < minimumEnd) throw new RecordingCutShort(CUT_SHORT);
           done = true;
-          knownEnd = endTick = newestTick;
+          minimumEnd = endTick = newestTick;
           startScan();
           break;
         }
@@ -429,6 +448,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         if (message.tick <= newestTick) continue;
         const m = restate ? restate(message) : message;
         newestTick = m.tick;
+        retries = 0; // Only a new playback tick resets the waits, not a same-tick EOF or scan progress.
         queue.push({ m, at: (m.tick - firstTick!) * TICK_MS, bytes });
         stats.messages++;
         stats.decodedBytes += bytes;
@@ -442,13 +462,13 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           // Asked for once, beside playback, so a short download can be checked against it without waiting on it.
           if (options.endTick) void readRecordedEnd().then(known => {
             if (known === null || closed) return;
-            if (endTick === null) knownEnd = known; // Duration is published at backpressure or EOF.
+            if (endTick === null && !scanned) noteProgress(known); // Publish duration at backpressure or EOF.
             else noteEnd(known);
           });
         }
         // Short recordings reach EOF without any second request. Discover an end independently only when the
         // normal reader reaches backpressure; the marks' read follows the settled end (or a short recording's EOF).
-        if (stats.messages === RECORDING_AHEAD && options.controls) {
+        if (stats.messages === RECORDING_AHEAD && options.controls && !scanned) {
           if (endTick === null) void discoverEnd().then(startScan);
           else startScan();
         }
@@ -461,31 +481,26 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   // Only a network failure (a fetch or read reports one as a TypeError), a body that ends short of the recording or a
   // refused reopen is tried again: an abort or cancellation from the request's signal reports its reason instead, and
   // stands at once, never reopened with that signal already aborted.
-  const pump = async (version: number, signal: AbortSignal, reopen = false) => {
-    let began = reopen;
-    let failures = 0;
+  const pump = async (version: number, signal: AbortSignal, failure?: Error) => {
+    let began = failure !== undefined;
     for (;;) {
-      if (reopen) {
-        await retryWait(RESUME_RETRY_MS[failures++]!, signal);
-        if (closed || version !== generation) return;
-      }
-      const reached = newestTick;
-      try {
-        await download(version, signal, () => { began = true; }, reopen);
-        return;
-      } catch (cause: unknown) {
-        if (closed || version !== generation) return;
-        const failure = cause instanceof Error ? cause : new Error(String(cause));
-        // Only ticks past the furthest already reached count as progress, not ticks a reopen read again.
-        if (newestTick > reached) failures = 0;
+      if (failure) {
         const dropped = failure instanceof TypeError || failure instanceof RecordingRefused || failure instanceof RecordingCutShort;
-        if (!began || !dropped || failures >= RESUME_RETRY_MS.length) {
+        if (!began || !dropped || retries >= RESUME_RETRY_MS.length) {
           error = failure;
           rejectFirst(error);
           onError(error);
           return;
         }
-        reopen = true;
+        await retryWait(RESUME_RETRY_MS[retries++]!, signal);
+        if (closed || version !== generation) return;
+      }
+      try {
+        await download(version, signal, () => { began = true; }, failure !== undefined);
+        return;
+      } catch (cause: unknown) {
+        if (closed || version !== generation) return;
+        failure = cause instanceof Error ? cause : new Error(String(cause));
       }
     }
   };
@@ -520,6 +535,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
       stats.bufferedMessages = stats.bufferedBytes = 0;
       done = false;
       newestTick = firstTick! - 1;
+      retries = 0;
       deliveredAt = time = 0;
       real = null;
       seekTo = Math.max(0, Math.min(length, positionMs)) + RENDER_DELAY_MS;

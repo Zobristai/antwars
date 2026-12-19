@@ -110,7 +110,7 @@ it("uses a known duration without an end scan, and falls back to one only when m
   expect(unknown.complete).toBe(false);
 });
 
-it("holds the apparent last frame without a result, then resumes to the real end card", async () => {
+it.each(["finishes", "stalls"])("holds the apparent last frame, then reaches the real end card when the longer marks read %s", async state => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const marks = Promise.withResolvers<Response>();
@@ -133,7 +133,9 @@ it("holds the apparent last frame without a result, then resumes to the real end
     expect(excerptEnded(frame.tick, r.lastTick)).toBe(true);
     expect(frame.board!.result).toBeNull();
     expect(r.position).toBe(900);
-    marks.resolve(new Response(stream()));
+    marks.resolve(new Response(state === "finishes" ? stream() : new ReadableStream({
+      start(c) { c.enqueue(packMessages(messages.slice(0, 16).map(encodeMessage))); },
+    })));
     await settle();
     await draw();
     expect(excerptEnded(frame.tick, r.lastTick)).toBe(false);
@@ -150,6 +152,7 @@ it("holds the apparent last frame without a result, then resumes to the real end
     for (let i = 0; i < 30; i++) await draw();
     expect(frame.targetMs).toBeGreaterThanOrEqual(cardAt);
     expect(r.complete).toBe(true);
+    if (state === "stalls") expect(r.events).toBeNull();
     expect(reads).toBe(3);
   } finally { vi.useRealTimers(); }
 });
