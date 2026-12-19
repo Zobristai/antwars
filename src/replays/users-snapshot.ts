@@ -18,6 +18,10 @@ export function needsUsersCheck(since: number, facts?: { has(id: string): boolea
 // Replay ids encode an exact UTC millisecond and a positive safe-integer sequence. Both
 // fit losslessly in doubles; zero sequence denotes a candidate absent from the answer.
 export type Candidate = UserMatch | { id: string; seats: [] };
+// Counting pages and index entries, the build fits about 99,000 stored recordings at
+// today's row size (~318 bytes), or 130,495 at most with 240-byte minimum slots.
+// The 32 MiB build cap trips before the 2 MiB index check. Beyond that cap,
+// /matches/users returns 503 permanently: every rebuild rescans the growing set.
 const PAGE_BYTES = 64 * 1024, BUILD_BYTES = 32 * 1024 * 1024, RETAIN_BYTES = 2 * 1024 * 1024;
 const ID_BYTES = 16, HEADER = 256;
 function listedIds(count: number) {
