@@ -103,8 +103,10 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
     placeTip(target);
   };
   /**
-   * Places the open tip beside its target, again whenever the phone panel scrolls (card focus, playback, the viewer).
-   * While the target is wholly outside the panel's visible box the tip hides with it, staying open for its return.
+   * Places the open tip beside its target, and again when the phone panel scrolls while it is open: page-driven scrolls
+   * (card focus, playback) and wheel or trackpad scrolls re-place it, while a finger scroll's pointerdown outside the tip
+   * and its target closes it first. While the target is wholly outside the panel's visible box the tip hides with it,
+   * staying open for its return.
    */
   const placeTip = (target: Element) => {
     const r = target.getBoundingClientRect();
