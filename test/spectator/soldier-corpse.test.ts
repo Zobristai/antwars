@@ -63,6 +63,9 @@ it("keeps live sizes through the last bite and fade, including a recovered soldi
     // Babylon caches world matrices across frames. Read the actual updated instance buffer.
     const scales = () => Array.from({ length: herd.thinInstanceCount }, (_, i) => herd._thinInstanceDataStorage.matrixData![16 * i + 5]);
     expect(scales()).toEqual([soldier3d, -worker3d, -soldier3d]);
+    ants.setFit(20, 10);
+    expect(size(bodies[0]!)[0]).toBe(4); // The bite texture is already soldier-sized.
+    ants.setFit(10, 10);
 
     draw(2);
     expect(bodies[0]!.texture).toBe(bodies[1]!.texture);
@@ -71,6 +74,12 @@ it("keeps live sizes through the last bite and fade, including a recovered soldi
     expect(scales()).toEqual([-soldier3d, -worker3d, -soldier3d]);
     const top = Math.max(...Array.from(herd.getVerticesData("position")!).filter((_, i) => i % 3 === 1));
     expect(herd._thinInstanceDataStorage.matrixData![13]! - top * soldier3d).toBeGreaterThan(ground.heightAt(3, 3));
+
+    // The HUD can refit after update, immediately before rendering the curled bodies.
+    ants.setFit(20, 10);
+    expect(bodies.map(p => size(p)[0])).toEqual([4, 2, 4]);
+    ants.setFit(10, 10);
+    expect(bodies.map(size)).toEqual([soldier, worker, soldier]);
 
     // Same pool length and texture: changing caste alone must refresh static vertices.
     const upload = vi.spyOn(ants.corpseLayer, "update");

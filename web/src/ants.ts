@@ -419,8 +419,11 @@ export class Ants {
 
   /** The whole-board scale changed (a resize): antPx on-screen length in CSS pixels at tilePx CSS pixels per tile. */
   setFit(antPx: number, tilePx: number) {
+    const previousScale = this.scale;
     this.scale = antPx / tilePx / CELL_W;
-    for (const p of [...this.ants, ...this.corpses, ...this.shadows]) p.scaleX = p.scaleY = this.scale;
+    for (const p of [...this.ants, ...this.shadows]) p.scaleX = p.scaleY = this.scale;
+    // Keep the multiplier set by update: only curled soldiers need one, not their bite textures.
+    for (const p of this.corpses) p.scaleX = p.scaleY = this.scale * (p.scaleX / previousScale);
     // Scale is static (vertex) data in these containers: re-upload it.
     this.antLayer.update();
     this.corpseLayer.update();
