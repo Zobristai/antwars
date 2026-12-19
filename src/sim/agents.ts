@@ -4,6 +4,7 @@ import { noteCombat, noteContact, noteMark, noteQueenApproach } from "./localArr
 import { routeToward } from "./navigation.js";
 import { COUNT_MARK_MAX_COUNT, COUNT_MARK_MAX_COUNT_TEXT, SUB } from "./config.js";
 import { distance, tileCentre, withinTiles, ZERO, type Vec } from "./geometry.js";
+import { gridScaleOf } from "./gridScale.js";
 import { forageDirection, toward } from "./forage.js";
 import { activeQueens, forEachNear, hasAdjacentEnemy, nextQueenFoundingTick, queenFoundingCost, queenSpacingNests, queensOf, tileIndex, type Grid } from "./map.js";
 import { countMarkPool, markDirection, parseWords, releaseClaim, trailMark } from "./marks.js";
@@ -282,6 +283,10 @@ export function applyInput(
   agent.idle = false;
   if (brood !== null) agent.brood = brood;
   if (order !== null) {
+    // Only a rest assigned for this attack can be an overflow spot. Retain it on a repeated order.
+    if (order.kind === "attack" && (agent.order.kind !== "attack" || agent.order.tileX !== order.tileX || agent.order.tileY !== order.tileY)) {
+      for (const ant of squadAnts(state, agent)) delete ant.pointRest;
+    }
     agent.order = order;
     events.push({ type: "order", tick, agentId, order, intent });
   }
@@ -744,6 +749,7 @@ export function fillSquads(state: SimState, allocator: Allocator, tick: number, 
       used += take;
       for (const ant of drafted) {
         ant.squad = agent.id;
+        if (agent.order.kind === "attack") delete ant.pointRest;
         // Rules 27: a drafted walker's spawn walk ends; it does not resume on release.
         delete ant.spawnWalk;
         agent.squad.push(ant.id);
@@ -834,11 +840,43 @@ export function squadDirections(
         dirs.set(ant.id, toward(ant, tileCentre(order.tileX), tileCentre(order.tileY), state));
         break;
       case "attack":
-        dirs.set(ant.id, attackDirection(state, grid, ant, order.tileX, order.tileY, state.config.attackRadiusTiles));
+        dirs.set(ant.id, queenAttackDirection(state, grid, ant, order.tileX, order.tileY)
+          ?? attackDirection(state, grid, ant, order.tileX, order.tileY, state.config.attackRadiusTiles));
         break;
     }
   }
   return { dirs, foraging };
+}
+
+/**
+ * Squad orders can name unseen tiles. Before looking up a queen, require sight of the whole
+ * square she could be chosen from, not just the ordered tile. Even a hidden queen on the far
+ * edge must not affect selection. Usually the attacker itself already sees the whole square.
+ */
+function visibleQueenApproach(state: SimState, ant: Ant, tileX: number, tileY: number) {
+  if (ant.squad !== null) {
+    const reach = gridScaleOf(state.config);
+    const seesArea = (viewer: Ant) => viewer.colony === ant.colony && viewer.hp > 0 && withinTiles(0, 0,
+      Math.abs(Math.floor(viewer.x / SUB) - tileX) + reach,
+      Math.abs(Math.floor(viewer.y / SUB) - tileY) + reach, state.config.sightTiles);
+    if (!seesArea(ant) && !state.ants.some(seesArea)) return null;
+  }
+  return noteQueenApproach(state, ant, tileX, tileY);
+}
+
+/**
+ * Squad attacks and ATTACK marks keep approaching a queen after spacing breaks bite contact.
+ * Enemy contact comes first. Ground ants also chase defenders near the target before the queen.
+ */
+function queenAttackDirection(state: SimState, grid: Grid, ant: Ant, tileX: number, tileY: number): Vec | null {
+  const radius = state.config.attackRadiusTiles;
+  if (ant.flyer && (state.config.flyers === undefined || ant.air !== undefined)) return null;
+  if (!withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), tileX, tileY, radius)) return null;
+  if (hasAdjacentEnemy(state, grid, ant)) return null;
+  if (!ant.flyer && nearestEnemyNearTarget(state, grid, ant, tileX, tileY, radius) !== null) return null;
+  const queen = visibleQueenApproach(state, ant, tileX, tileY);
+  if (queen === null) return null;
+  return queen.reached ? ZERO : routeToward(state, ant, queen.x, queen.y);
 }
 
 /**
@@ -855,7 +893,15 @@ export function attackDirection(state: SimState, grid: Grid, ant: Ant, tileX: nu
     noteCombat(state, ant, enemy, false);
     return routeToward(state, ant, enemy.x, enemy.y);
   }
-  return toward(ant, tileCentre(tileX), tileCentre(tileY), state);
+  const march = toward(ant, tileCentre(tileX), tileCentre(tileY), state);
+  // At a map edge a squad's resting spot can lie outside the attack area. Keep marching to
+  // the ordered tile, overriding only the rest for a live, exposed queen. Pursuit still starts inside.
+  const rest = ant.pointRest;
+  if (!atTarget && ant.squad !== null && rest !== undefined
+    && !withinTiles(Math.floor(rest.x / SUB), Math.floor(rest.y / SUB), tileX, tileY, r)) {
+    visibleQueenApproach(state, ant, tileX, tileY);
+  }
+  return march;
 }
 
 /** Founding's nest-spacing rule: closer than minDistanceTiles to a spacing nest of either colony. */
@@ -984,18 +1030,11 @@ function defendMarkDirection(state: SimState, grid: Grid, ant: Ant, mark: Mark, 
 }
 function countMarkDirectionNative(state: SimState, grid: Grid, food: readonly number[], ant: Ant, mark: Mark): { dir: Vec; foraging: boolean } {
   switch (mark.verb) {
-    case "ATTACK":
-      // Keep ants on the ground approaching a queen at their mark until they are within her bite reach, even
-      // after spacing breaks bite contact. Enemy-ant contact stays first; a ground ant still goes for an enemy
-      // ant near the target before her. Other orders are unchanged, and rules without point arrival never approach.
-      if ((!ant.flyer || (state.config.flyers !== undefined && ant.air === undefined))
-        && withinTiles(Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), mark.tileX, mark.tileY, state.config.attackRadiusTiles)
-        && !hasAdjacentEnemy(state, grid, ant)
-        && (ant.flyer || nearestEnemyNearTarget(state, grid, ant, mark.tileX, mark.tileY, state.config.attackRadiusTiles) === null)) {
-        const queen = noteQueenApproach(state, ant, mark.tileX, mark.tileY);
-        if (queen !== null) return { dir: queen.reached ? ZERO : routeToward(state, ant, queen.x, queen.y), foraging: false };
-      }
+    case "ATTACK": {
+      const queen = queenAttackDirection(state, grid, ant, mark.tileX, mark.tileY);
+      if (queen !== null) return { dir: queen, foraging: false };
       return { dir: softMarkHeading(state, ant, mark, attackDirection(state, grid, ant, mark.tileX, mark.tileY, state.config.attackRadiusTiles)), foraging: false };
+    }
     case "DEFEND":
       return defendMarkDirection(state, grid, ant, mark);
     case "GATHER":
