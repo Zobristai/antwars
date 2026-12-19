@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { squadDirections } from "../../src/sim/agents.js";
 import { rulesConfig, SUB } from "../../src/sim/config.js";
-import { chebyshev, tileCentre, ZERO } from "../../src/sim/geometry.js";
+import { chebyshev, tileCentre, UNIT, ZERO } from "../../src/sim/geometry.js";
 import { newMatchConfig } from "../../src/sim/gridScale.js";
 import { beginLocalGoals, readLocalGoal } from "../../src/sim/localArrival.js";
 import { activeQueens, buildGrid, cloneState, createMatch, newAnt } from "../../src/sim/map.js";
@@ -48,7 +48,18 @@ describe("squad attack at an enemy queen", () => {
     if (contact) expect(dirs.get(ant.id)).toEqual(ZERO);
   });
 
-  it.each(["grace", "shield", "no point arrival", "no queen HP", "lost queen", "go_to", "outside attack area"])(
+  it("marches past an overflow spot without chasing a defender before entering the attack area", () => {
+    const { state, agent, ant, tileX, tileY } = setup();
+    ant.x = tileCentre(tileX + state.config.attackRadiusTiles + 1);
+    ant.pointRest = { key: "overflow", x: ant.x, y: ant.y };
+    addAnt(state, 0, tileX, tileY + 4);
+    beginLocalGoals(state);
+    const { dirs } = squadDirections(state, buildGrid(state), [], agent, state.tick);
+    expect(dirs.get(ant.id)).toEqual({ x: -UNIT, y: 0 });
+    expect(advanceSoftAnts(state, dirs, new Set()).pointRests.has(ant.id)).toBe(false);
+  });
+
+  it.each(["grace", "shield", "no point arrival", "no queen HP", "lost queen", "go_to", "outside attack area", "shielded overflow"])(
     "keeps the ordinary point goal for %s", condition => {
       const { state: initial, agent, ant, queen, tileX, tileY } = setup();
       let state = initial;
@@ -59,6 +70,11 @@ describe("squad attack at an enemy queen", () => {
       if (condition === "lost queen") queen.lostTick = state.tick;
       if (condition === "go_to") agent.order = { kind: "go_to", tileX, tileY };
       if (condition === "outside attack area") ant.x = tileCentre(tileX + state.config.attackRadiusTiles + 1);
+      if (condition === "shielded overflow") {
+        state.tick = state.config.queenHp!.shieldTicks - 1;
+        ant.x = tileCentre(tileX + state.config.attackRadiusTiles + 1);
+        ant.pointRest = { key: "overflow", x: ant.x, y: ant.y };
+      }
       beginLocalGoals(state);
       squadDirections(state, buildGrid(state), [], agent, state.tick);
       expect(readLocalGoal(state, ant)).toMatchObject({ kind: "point", x: tileCentre(tileX), y: tileCentre(tileY) });
@@ -67,7 +83,7 @@ describe("squad attack at an enemy queen", () => {
 
 // Start each raid from the same map just before the scripted seats join. Remove defenders and stop
 // their hatching so returning guards cannot mask a stall. Only the original squads count, not refills.
-function raid(state: SimState, seats: number, caste: Caste) {
+function raid(state: SimState, seats: number, caste: Caste, startRow?: number) {
   const names = Array.from({ length: seats }, (_, i) => `raider${i}`);
   advance(state, names.map((agentId): SimInput => ({ type: "join", agentId, placement: 1 })));
   while (state.tick < state.config.queenHp!.shieldTicks && state.result === null) advance(state);
@@ -80,7 +96,7 @@ function raid(state: SimState, seats: number, caste: Caste) {
     for (const ant of state.ants) if (ant.squad === agent.id) ant.squad = null;
     agent.squad = [];
     for (let i = 0; i < state.config.squadSize; i++) {
-      const x = tileCentre(tileX + 8 + ids.size % 5), y = tileCentre(tileY - 4 + Math.floor(ids.size / 5));
+      const x = tileCentre(tileX + 8 + ids.size % 5), y = tileCentre((startRow ?? tileY - 4) + Math.floor(ids.size / 5));
       const ant = newAnt(state.config, state.nextAntId++, 1, x, y, caste);
       ant.squad = agent.id;
       agent.squad.push(ant.id);
@@ -88,6 +104,7 @@ function raid(state: SimState, seats: number, caste: Caste) {
       ids.add(ant.id);
     }
   }
+  expect(ids.size).toBe(seats * 6);
   const orders = names.map((agentId): SimInput => ({ type: "order", agentId, order: { kind: "attack", tileX, tileY } }));
   const out = advance(state, orders);
   expect(out.results.map(r => r.ok)).toEqual(names.map(() => true));
@@ -101,7 +118,8 @@ function raid(state: SimState, seats: number, caste: Caste) {
     if (step - lastBite > 60) break;
   }
   const survivors = state.ants.filter(a => ids.has(a.id));
-  expect(queen.lostTick !== null || survivors.length === 0, `${survivors.length} survivors, last bite at ${lastBite}`).toBe(true);
+  const tiles = survivors.map(a => [Math.floor(a.x / SUB), Math.floor(a.y / SUB)]);
+  expect(queen.lostTick !== null || survivors.length === 0, `survivors at ${JSON.stringify(tiles)}, last bite at ${lastBite}`).toBe(true);
   expect(biters).toEqual(ids);
 }
 
@@ -123,3 +141,10 @@ for (const [map, config] of [
     }, 60_000);
   });
 }
+
+it("all four squads of workers bite a corner queen even when resting spots spill outside the attack area", () => {
+  const state = createMatch(12345, { ...newMatchConfig(rulesConfig("redesign")), terrain: undefined, foodLayout: undefined, foodPatches: [] });
+  state.tick = state.config.queenHp!.shieldTicks - 1;
+  state.colonies[0].queens = [{ ...activeQueens(state.colonies[0])[0]!, queenX: tileCentre(0), queenY: tileCentre(0) }];
+  raid(state, 4, "worker", 8);
+});

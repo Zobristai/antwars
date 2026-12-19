@@ -871,7 +871,15 @@ export function attackDirection(state: SimState, grid: Grid, ant: Ant, tileX: nu
     noteCombat(state, ant, enemy, false);
     return routeToward(state, ant, enemy.x, enemy.y);
   }
-  return toward(ant, tileCentre(tileX), tileCentre(tileY), state);
+  const march = toward(ant, tileCentre(tileX), tileCentre(tileY), state);
+  // At a map edge a squad's resting spot can lie outside the attack area. Keep marching to
+  // the ordered tile, overriding only the rest for a live, exposed queen. Pursuit still starts inside.
+  const rest = ant.pointRest;
+  if (!atTarget && ant.squad !== null && rest !== undefined
+    && !withinTiles(Math.floor(rest.x / SUB), Math.floor(rest.y / SUB), tileX, tileY, r)) {
+    noteQueenApproach(state, ant, tileX, tileY);
+  }
+  return march;
 }
 
 /** Founding's nest-spacing rule: closer than minDistanceTiles to a spacing nest of either colony. */
