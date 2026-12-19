@@ -404,28 +404,34 @@ it("an enabled gate still preserves historical results with no order and never r
   expect(await w.raw(`ratedMatches/${lobbyId}`)).toBeNull();
 });
 
+/**
+ * A quadrants lobby begun on public-0, with its colony-ordered participants: rated under the enabled gate by default;
+ * with rated false, unrated with the gate off.
+ */
+async function ratedBegun(w: World, prefix: string, options: { readonly rated?: boolean; readonly store?: Store } = {}) {
+  const { rated = true, store = w.store } = options;
+  const { lobbyId, ids } = await quadrantsLobby(w, prefix);
+  if (rated) {
+    await w.store.transaction(async () => ({ result: null, writes: [{ op: "update", path: `lobbies/${lobbyId}`, fields: { rated: "true" } }] }));
+  }
+  const gated = createLobbies(store, createIdentities(store), { publicSlots: 1, privateSlots: 1, ffaLiveEnabled: rated, now: () => w.clock.t });
+  await gated.registerInstance("public-0", { runId: "run", ...INSTANCE });
+  value(await gated.beginMatch(lobbyId, "public-0", "run"));
+  const seats = JSON.parse((await w.raw(`lobbies/${lobbyId}`))!.seats!) as { id: string; colony: number }[];
+  const participants = [0, 1, 2, 3].map(colony => seats.find(seat => seat.colony === colony)!.id);
+  return { lobbyId, ids, gated, participants };
+}
+
+/** Every Free-for-all and ranked rating document of ids, and the history of the given matches. */
+async function ratingDocs(w: World, ids: readonly string[], matches: readonly string[]) {
+  const paths = [...ids.flatMap(id => [`ratings-ffa/${id}`, ...RANKED_MODES.map(mode => `${ratingCollection(mode)}/${id}`)]),
+    ...matches.flatMap(id => [`ffaMatches/${id}`, `ratedMatches/${id}`])];
+  return new Map(await Promise.all(paths.map(async path => [path, await w.raw(path)] as const)));
+}
+
 describe("a refused Free-for-all rating write", () => {
   const FINISH = { version: 1 as const, order: [2, 0, 3, 1] as const, territoryWinnerFirst: false, rateable: true };
   const RESULT: MatchResult = { reason: "time_up", eliminations: [], ffa: FINISH };
-
-  /** A rated quadrants lobby begun on public-0 under the enabled gate, with its colony-ordered participants. */
-  async function ratedBegun(w: World, prefix: string, store: Store = w.store) {
-    const { lobbyId, ids } = await quadrantsLobby(w, prefix);
-    await w.store.transaction(async () => ({ result: null, writes: [{ op: "update", path: `lobbies/${lobbyId}`, fields: { rated: "true" } }] }));
-    const gated = createLobbies(store, createIdentities(store), { publicSlots: 1, privateSlots: 1, ffaLiveEnabled: true, now: () => w.clock.t });
-    await gated.registerInstance("public-0", { runId: "run", ...INSTANCE });
-    value(await gated.beginMatch(lobbyId, "public-0", "run"));
-    const seats = JSON.parse((await w.raw(`lobbies/${lobbyId}`))!.seats!) as { id: string; colony: number }[];
-    const participants = [0, 1, 2, 3].map(colony => seats.find(seat => seat.colony === colony)!.id);
-    return { lobbyId, ids, gated, participants };
-  }
-
-  /** Every Free-for-all and ranked rating document of ids, and the history of the given matches. */
-  async function ratingDocs(w: World, ids: readonly string[], matches: readonly string[]) {
-    const paths = [...ids.flatMap(id => [`ratings-ffa/${id}`, ...RANKED_MODES.map(mode => `${ratingCollection(mode)}/${id}`)]),
-      ...matches.flatMap(id => [`ffaMatches/${id}`, `ratedMatches/${id}`])];
-    return new Map(await Promise.all(paths.map(async path => [path, await w.raw(path)] as const)));
-  }
 
   it("releases the slot and leaves the match unrated with the failure recorded when a stored rating is invalid", async () => {
     const w = world("memory");
@@ -484,7 +490,7 @@ describe("a refused Free-for-all rating write", () => {
       }
       return read(paths);
     })) };
-    const { lobbyId, ids, gated } = await ratedBegun(w, "flaky", flaky);
+    const { lobbyId, ids, gated } = await ratedBegun(w, "flaky", { store: flaky });
     failNext = true;
     await expect(gated.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, RESULT)).rejects.toThrow("store unavailable");
     expect((await w.raw("slots/public-0"))?.lobbyId).toBe(lobbyId);
@@ -508,32 +514,12 @@ describe("a malformed Free-for-all finish", () => {
     ffa: { version: 1, order: [0, 1, 2, 2], territoryWinnerFirst: false, rateable: true } as unknown as NonNullable<MatchResult["ffa"]>,
   };
 
-  /** A quadrants lobby begun on public-0 (unrated by default, or rated under ffaLiveEnabled). */
-  async function begun(w: World, prefix: string, options: { readonly rated?: boolean; readonly store?: Store } = {}) {
-    const { lobbyId, ids } = await quadrantsLobby(w, prefix);
-    if (options.rated) {
-      await w.store.transaction(async () => ({ result: null, writes: [{ op: "update", path: `lobbies/${lobbyId}`, fields: { rated: "true" } }] }));
-    }
-    const lobbies = createLobbies(options.store ?? w.store, createIdentities(options.store ?? w.store),
-      { publicSlots: 1, privateSlots: 1, ffaLiveEnabled: options.rated === true, now: () => w.clock.t });
-    await lobbies.registerInstance("public-0", { runId: "run", ...INSTANCE });
-    value(await lobbies.beginMatch(lobbyId, "public-0", "run"));
-    return { lobbyId, ids, lobbies };
-  }
-
-  /** Every Free-for-all and ranked rating document of ids, and the history of the given matches. */
-  async function ratingDocs(w: World, ids: readonly string[], matches: readonly string[]) {
-    const paths = [...ids.flatMap(id => [`ratings-ffa/${id}`, ...RANKED_MODES.map(mode => `${ratingCollection(mode)}/${id}`)]),
-      ...matches.flatMap(id => [`ffaMatches/${id}`, `ratedMatches/${id}`])];
-    return new Map(await Promise.all(paths.map(async path => [path, await w.raw(path)] as const)));
-  }
-
   it("releases the slot, hands it to a waiting lobby, omits result and records resultFailure on an unrated match", async () => {
     const w = world("memory");
-    const { lobbyId, lobbies } = await begun(w, "unrated-bad");
+    const { lobbyId, gated } = await ratedBegun(w, "unrated-bad", { rated: false });
     const waiting = await quadrantsLobby(w, "waiting");
     expect((await w.raw(`lobbies/${waiting.lobbyId}`))?.state).toBe("waiting");
-    expect(value(await lobbies.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT)))
+    expect(value(await gated.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT)))
       .toEqual({ next: waiting.lobbyId });
     expect((await w.raw("slots/public-0"))?.lobbyId).toBe(waiting.lobbyId);
     const ended = (await w.raw(`lobbies/${lobbyId}`))!;
@@ -541,18 +527,18 @@ describe("a malformed Free-for-all finish", () => {
     expect(ended.result).toBeUndefined();
     expect(ended.ratingFailure).toBeUndefined();
     // Released once: a repeat is refused as not_holding without disturbing the successor.
-    expect(await lobbies.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT))
+    expect(await gated.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT))
       .toEqual({ ok: false, reason: "not_holding" });
     expect((await w.raw("slots/public-0"))?.lobbyId).toBe(waiting.lobbyId);
   });
 
   it("releases the slot unrated with resultFailure and writes no ratings on a rated match, keeping earlier ratings intact", async () => {
     const w = world("memory");
-    const earlier = await begun(w, "early", { rated: true });
-    value(await earlier.lobbies.endMatch(earlier.lobbyId, "run", "draw", undefined, undefined, undefined, undefined, VALID_RESULT));
-    const { lobbyId, ids, lobbies } = await begun(w, "rated-bad", { rated: true });
+    const earlier = await ratedBegun(w, "early");
+    value(await earlier.gated.endMatch(earlier.lobbyId, "run", "draw", undefined, undefined, undefined, undefined, VALID_RESULT));
+    const { lobbyId, ids, gated } = await ratedBegun(w, "rated-bad");
     const before = await ratingDocs(w, [...earlier.ids, ...ids], [earlier.lobbyId, lobbyId]);
-    expect(value(await lobbies.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT)))
+    expect(value(await gated.endMatch(lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT)))
       .toEqual({ next: null });
     expect(await w.raw("slots/public-0")).toBeNull();
     const ended = (await w.raw(`lobbies/${lobbyId}`))!;
@@ -576,27 +562,27 @@ describe("a malformed Free-for-all finish", () => {
       return read(paths);
     })) };
 
-    const bad = await begun(w, "flaky-bad", { store: flaky });
+    const bad = await ratedBegun(w, "flaky-bad", { rated: false, store: flaky });
     failNext = true;
-    await expect(bad.lobbies.endMatch(bad.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT))
+    await expect(bad.gated.endMatch(bad.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT))
       .rejects.toThrow("store unavailable");
     expect((await w.raw("slots/public-0"))?.lobbyId).toBe(bad.lobbyId);
     expect((await w.raw(`lobbies/${bad.lobbyId}`))?.state).toBe("holding");
     expect((await w.raw(`lobbies/${bad.lobbyId}`))?.resultFailure).toBeUndefined();
-    value(await bad.lobbies.endMatch(bad.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT));
+    value(await bad.gated.endMatch(bad.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, MALFORMED_RESULT));
     expect(await w.raw("slots/public-0")).toBeNull();
     const badEnded = (await w.raw(`lobbies/${bad.lobbyId}`))!;
     expect(badEnded).toMatchObject({ state: "ended", rated: "false", resultFailure: "invalid Free-for-all finish" });
     expect(badEnded.result).toBeUndefined();
 
-    const good = await begun(w, "flaky-good", { rated: true, store: flaky });
+    const good = await ratedBegun(w, "flaky-good", { store: flaky });
     failNext = true;
-    await expect(good.lobbies.endMatch(good.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, VALID_RESULT))
+    await expect(good.gated.endMatch(good.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, VALID_RESULT))
       .rejects.toThrow("store unavailable");
     expect((await w.raw("slots/public-0"))?.lobbyId).toBe(good.lobbyId);
     expect((await w.raw(`lobbies/${good.lobbyId}`))?.state).toBe("holding");
     expect(await w.raw(`ffaMatches/${good.lobbyId}`)).toBeNull();
-    value(await good.lobbies.endMatch(good.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, VALID_RESULT));
+    value(await good.gated.endMatch(good.lobbyId, "run", "colony_2_won", undefined, undefined, undefined, undefined, VALID_RESULT));
     expect(await w.raw("slots/public-0")).toBeNull();
     const goodEnded = (await w.raw(`lobbies/${good.lobbyId}`))!;
     expect(goodEnded).toMatchObject({ state: "ended", rated: "true" });
