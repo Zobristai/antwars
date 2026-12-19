@@ -19,6 +19,9 @@ import { FOV, MIN_RADIUS, projector, type Pose } from "../../web/src/board3d/vie
 import { Ground as Ground3D } from "../../web/src/board3d/ground.ts";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
+import { Matrix as Matrix3D, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { decodeMessage } from "../../src/live/format.ts";
 import { playScripted, recordLog } from "../../src/live/record.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
@@ -627,7 +630,60 @@ describe("marks as ground markers", () => {
         const { ground, span, c } = board(pose, relief, 96, 10_000);
         expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
         expect(c.calls).toBeLessThan(2_500);
-        expect(c.spans).toBeLessThan(300_000);
+        expect(c.spans).toBeLessThan(40_000);
+      }
+
+      // Beside it, through the board's own camera and projection (main3d.ts: an ArcRotateCamera, ProjectToRef and its
+      // lineSpan), the same stretch runs from just inside the padded top edge, at y -3.999995 px, to just past it: the
+      // samples on screen are drawn as before, the rest passed over, at a few spans for each dot drawn.
+      {
+        const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 23 }, relief = new Ground3D(scene, 128, 96, 2);
+        const real = new NullEngine({ renderWidth: w, renderHeight: h, textureSize: 256, deterministicLockstep: false, lockstepMaxSteps: 1 });
+        try {
+          const cam = new ArcRotateCamera("view", 0, 1, 10, Vector3.Zero(), new Scene(real));
+          cam.fov = FOV;
+          cam.minZ = 0.5;
+          cam.setTarget(new Vector3(8.15, 0, 79.22738786055693));
+          cam.alpha = -Math.PI / 2;
+          cam.beta = 1.1154256877846187;
+          cam.radius = 7.114109535939653;
+          const vp = new Matrix3D(), viewport = new Viewport(0, 0, 1, 1).toGlobal(w, h), tmp = new Vector3(), out = new Vector3();
+          cam.getViewMatrix(true).multiplyToRef(cam.getProjectionMatrix(true), vp);
+          const c = { calls: 0, spans: 0, limit: Infinity };
+          const ground: Ground = (tx, ty) => {
+            if (++c.calls > c.limit) throw new Error("unbounded LINE dot sampling");
+            tmp.set(tx, relief.heightAt(tx, ty), 96 - ty);
+            Vector3.ProjectToRef(tmp, Matrix3D.IdentityReadOnly, vp, viewport, out);
+            return [out.x, out.y];
+          };
+          const span = groundSpan((x, y, z) => {
+            if (++c.spans > 40 * c.limit) throw new Error("unbounded LINE dot spans");
+            tmp.set(x, y, z);
+            const m = vp.m;
+            Vector3.ProjectToRef(tmp, Matrix3D.IdentityReadOnly, vp, viewport, out);
+            return [out.x, out.y, x * m[3]! + y * m[7]! + z * m[11]! + m[15]!];
+          }, relief, 96);
+          expect(ground(8.5, 20.75)[1]).toBeCloseTo(-3.999995, 6);
+          expect(ground(8.5, 21.25)[1]).toBeCloseTo(-4.000059, 6);
+          const [x, y] = marker(ground, a);
+          const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
+          const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step);
+          expect(n).toBeGreaterThan(8_000_000);
+          const before: [number, number][] = [];
+          for (let i = 1; i < n; i++) {
+            const p = ground(a.tileX + 0.5, a.tileY + 0.5 + 4 * (i / n));
+            if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !onScreen(p)) continue;
+            if (Math.hypot(p[0] - x, p[1] - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(p[0] - ex, p[1] - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) continue;
+            if (!before.length || gap(before[before.length - 1]!, p) >= 0.5) before.push(p);
+          }
+          expect(before.length).toBeGreaterThan(1_000);
+          Object.assign(c, { calls: 0, spans: 0, limit: 5_000 });
+          expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
+          expect(c.calls).toBeLessThan(2_500);
+          expect(c.spans).toBeLessThan(40_000);
+        } finally {
+          real.dispose();
+        }
       }
 
       // A one-tile line lying almost in the camera's depth-0 plane, just behind the camera: over 100 million samples, all
@@ -696,7 +752,7 @@ describe("marks as ground markers", () => {
       expect(Math.hypot(fx - nx, fy - ny) / LINE_DOTS.step).toBeGreaterThan(1e8);
       expect(lineDots(from, to, nx, ny, nearer.ground, screen, nearer.span)!.dots.length).toBeLessThan(3_000);
     }
-  }, 30_000);
+  }, 60_000);
 
   it("matches direct overlap checks even across a cell boundary just beyond the screen", () => {
     const w = 382, h = 254;

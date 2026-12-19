@@ -432,8 +432,8 @@ const LINE_DOT_MIN_GAP = 0.5;
 /**
  * Points whose convex hull holds every point the board's projection gives for the ground on the straight tile segment
  * (ax, ay) to (bx, by), ends included, each as homogeneous screen coordinates [x w, y w, w]: CSS px times the clip w that
- * toScreen divides by. Null where no such points are known, and then lineDots samples the segment rather than pass over
- * any of it.
+ * toScreen divides by. The last lies over (bx, by), at its height where it is known, which lineDots takes as a guide only.
+ * Null where no such points are known, and then lineDots samples the segment rather than pass over any of it.
  */
 export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => readonly (readonly [number, number, number])[] | null;
 
@@ -464,9 +464,9 @@ const SPAN_PIECES = 16;
  * distance along it (x and z linear, y quadratic), so it lies in the triangle of its quadratic Bézier control points:
  * both ends, and the point over the middle at twice the middle's height less the mean of the ends'. Where the segment
  * crosses more pieces than SPAN_PIECES, or the relief gives none, the relief keeps within relief.slope of both ends'
- * heights, so the ground lies in the upright quadrilateral over the two ends spanning the heights it can reach. Each
- * height is widened by a billionth of its size for rounding. The projection's homogeneous coordinates are linear in the
- * world point, so these points, projected, hold every point of the ground there in their hull.
+ * heights, so the ground lies in the upright quadrilateral over the two ends spanning the heights it can reach. The
+ * projection's homogeneous coordinates are linear in the world point, so these points, projected, hold every point of
+ * the ground there in their hull (rounding aside, which lineDots allows for).
  */
 export function groundSpan(project: ClipProject, relief: Relief, mapH: number): GroundSpan {
   return (ax, ay, bx, by) => {
@@ -478,25 +478,21 @@ export function groundSpan(project: ClipProject, relief: Relief, mapH: number): 
       corners.push(c);
       return c.every(Number.isFinite);
     };
-    // The points over tile (tx, ty) at h widened by room either way.
-    const upright = (tx: number, ty: number, h: number, room: number) => add(tx, ty, h - room) && add(tx, ty, h + room);
     const ha = relief.heightAt(ax, ay), hb = relief.heightAt(bx, by);
     const cuts = relief.cuts?.(ax, ay, bx, by, SPAN_PIECES - 1) ?? null;
     if (cuts === null) {
       const band = relief.slope * Math.hypot(bx - ax, by - ay) / 2;
       const lo = Math.min(ha, hb, (ha + hb) / 2 - band), hi = Math.max(ha, hb, (ha + hb) / 2 + band);
-      const room = 1e-9 * (Math.abs(lo) + Math.abs(hi));
-      return add(ax, ay, lo - room) && add(ax, ay, hi + room) && add(bx, by, lo - room) && add(bx, by, hi + room) ? corners : null;
+      return add(ax, ay, lo) && add(ax, ay, hi) && add(bx, by, lo) && add(bx, by, hi) ? corners : null;
     }
-    if (!upright(ax, ay, ha, 1e-9 * Math.abs(ha))) return null;
+    if (!add(ax, ay, ha)) return null;
     let t0 = 0, h0 = ha;
     for (const t1 of [...cuts, 1]) {
       const tm = (t0 + t1) / 2;
       const mx = ax + (bx - ax) * tm, my = ay + (by - ay) * tm;
       const [qx, qy] = t1 === 1 ? [bx, by] : [ax + (bx - ax) * t1, ay + (by - ay) * t1];
       const h1 = t1 === 1 ? hb : relief.heightAt(qx, qy);
-      const hm = relief.heightAt(mx, my), control = 2 * hm - (h0 + h1) / 2;
-      if (!upright(mx, my, control, 1e-9 * (Math.abs(h0) + Math.abs(hm) + Math.abs(h1))) || !upright(qx, qy, h1, 1e-9 * Math.abs(h1))) return null;
+      if (!add(mx, my, 2 * relief.heightAt(mx, my) - (h0 + h1) / 2) || !add(qx, qy, h1)) return null;
       t0 = t1; h0 = h1;
     }
     return corners;
@@ -517,9 +513,9 @@ const GROUND_SPAN_SLACK = 1e-9;
  * dot drawn before it. With a span (the 3D board's groundSpan) the samples are still visited in order, but a run of
  * them is passed over whole where its span proves none would be drawn: its corners all lie off one side of the screen
  * (on either side of the camera's depth-0 plane), or all under the marker's ring or the end dot, or all within that gap
- * of the last dot drawn. Runs are tried at twice
- * the length while they pass, then cut back to the longest that does. So a line that projects millions of px long near
- * the 3D camera costs a few spans for each dot it draws, and every dot it draws is a sample drawn before: the samples it
+ * of the last dot drawn. Runs are tried first as long as the last one passed over, then at twice the length while they
+ * pass, then cut back to the longest that does, aiming where the test that passed runs out. So a line that projects
+ * millions of px long near the 3D camera costs a few spans for each dot it draws, and every dot it draws is a sample drawn before: the samples it
  * leaves out are exactly those that were off screen, under the marker or end dot, or that close to the dot before.
  */
 export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE, span?: GroundSpan): { dots: [number, number][]; end: [number, number] } | null {
@@ -546,45 +542,83 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
   const e = GROUND_SPAN_SLACK;
   // The screen widened by e, as centre and half size along each axis.
   const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, hx = (r.x1 - r.x0) / 2 + e, hy = (r.y1 - r.y0) / 2 + e;
-  const near = (px: number, py: number, d: number) => ([sx, sy]: readonly [number, number]) => Math.hypot(sx - px, sy - py) < d - e;
-  // Whether samples i to j, both included, are proven not drawn. A point (X, Y, w) lands past the screen's right edge
-  // where X - cx w > hx |w| (at w < 0 the division mirrors it past the left edge instead): either way off screen, and
-  // as the left side is concave in the point, a hull whose corners all pass passes everywhere. The same goes for the
-  // other three edges. The disc tests need the screen points themselves, so all corners' w of one sign.
-  const passed = (i: number, j: number): boolean => {
+  type Point = readonly [number, number, number];
+  // How far a point (X, Y, w) passes each test, above 0 where it does. Tests 0 to 3: past the screen's right, left,
+  // bottom or top edge. A point lands past the right edge where X - cx w > hx |w| (at w < 0 the division mirrors it past
+  // the left edge instead): either way off screen, and as that side is concave in the point, a hull whose corners all
+  // pass passes everywhere; the same goes for the other edges. Tests 4 to 6: under the marker's ring, under the end dot,
+  // or within LINE_DOT_MIN_GAP of the last dot drawn, which take the screen point itself.
+  const margin = (k: number, [X, Y, w]: Point): number => {
+    const a = Math.abs(w);
+    if (k === 0) return X - cx * w - hx * a;
+    if (k === 1) return cx * w - X - hx * a;
+    if (k === 2) return Y - cy * w - hy * a;
+    if (k === 3) return cy * w - Y - hy * a;
+    const [px, py, d] = k === 4 ? [x, y, ring] : k === 5 ? [ex, ey, endRing] : last === null ? [0, 0, -Infinity] : [last[0], last[1], LINE_DOT_MIN_GAP];
+    return d - e - Math.hypot(X / w - px, Y / w - py);
+  };
+  // Which test proves samples i to j, both included, not drawn (-1 for none): every corner of their span passes it,
+  // with all corners' w of one sign for tests 4 to 6. spanEnd is set to the span's last corner, over sample j.
+  let spanEnd: Point = [NaN, NaN, NaN];
+  const passedBy = (i: number, j: number): number => {
     const c = span!(tx(i), ty(i), tx(j), ty(j));
-    if (c === null) return false;
-    if (c.every(([X, , w]) => X - cx * w > hx * Math.abs(w)) || c.every(([X, , w]) => cx * w - X > hx * Math.abs(w))
-      || c.every(([, Y, w]) => Y - cy * w > hy * Math.abs(w)) || c.every(([, Y, w]) => cy * w - Y > hy * Math.abs(w))) return true;
+    spanEnd = c?.[c.length - 1] ?? [NaN, NaN, NaN];
+    if (c === null) return -1;
+    for (let k = 0; k < 4; k++) if (c.every((p) => margin(k, p) > 0)) return k;
     const sign = Math.sign(c[0]![2]);
-    if (sign === 0 || !c.every(([, , w]) => Math.sign(w) === sign)) return false;
-    const s = c.map(([X, Y, w]): [number, number] => [X / w, Y / w]);
-    return s.every(near(x, y, ring)) || s.every(near(ex, ey, endRing)) || (last !== null && s.every(near(last[0], last[1], LINE_DOT_MIN_GAP)));
+    if (sign === 0 || !c.every(([, , w]) => Math.sign(w) === sign)) return -1;
+    for (let k = 4; k < 7; k++) if (c.every((p) => margin(k, p) > 0)) return k;
+    return -1;
   };
   // The sample after s: s + 1, or the next double above s where s is past the integers a double holds exactly.
   const after = (s: number) => (s + 1 > s ? s + 1 : s + s * Number.EPSILON);
+  // How many samples after its first the last run passed over held: the next run tried first, as runs between drawn
+  // dots tend to be alike.
+  let stride = 1;
   for (let i = 1; i < n;) {
     if (span !== undefined) {
-      // Samples i to ok are proven not drawn (none while ok is 0), and i to bad are not. Runs from i double in length
-      // while they pass, then are cut back between ok and bad, each try strictly between the two, so the search ends
-      // even where the samples are too many for a double to tell each from the next.
-      let ok = 0, bad = Infinity;
-      for (let d = 1; ; d *= 2) {
+      // Samples i to ok are proven not drawn by test why (none while ok is 0), and i to bad are not proven; pOk and
+      // pBad are the points over ok and bad.
+      let ok = 0, bad = Infinity, why = -1, pOk: Point = spanEnd, pBad: Point = spanEnd;
+      const tryRun = (j: number): boolean => {
+        const k = passedBy(i, j);
+        if (k < 0) { bad = j; pBad = spanEnd; return false; }
+        ok = j; why = k; pOk = spanEnd;
+        return true;
+      };
+      // Runs from i, the first as long as the last one passed over, then twice as long while they pass; else from i
+      // to the sample after it.
+      for (let d = stride; ; d *= 2) {
         const j = Math.min(i + d, n - 1);
-        if (j > Math.max(ok, i)) {
-          if (!passed(i, j)) { bad = j; break; }
-          ok = j;
-        }
+        if (j > Math.max(ok, i) && !tryRun(j)) break;
         if (j >= n - 1) break;
       }
+      if (ok === 0 && bad > i + 1 && i + 1 < n - 1) tryRun(i + 1);
       if (ok > 0) {
-        for (let mid = ok + Math.floor((bad - ok) / 2); bad < Infinity && mid > ok && mid < bad; mid = ok + Math.floor((bad - ok) / 2)) {
-          if (passed(i, mid)) ok = mid;
-          else bad = mid;
+        // Cut back between ok and bad. Each try is strictly between them, so the search ends even where the samples
+        // are too many for a double to tell each from the next. A try is where test why's margin, taken as linear
+        // between the two, runs out, then the sample beside it, unless the last such pair left over half the gap
+        // between ok and bad, when it is halfway.
+        for (let halve = false; bad < Infinity;) {
+          const width = bad - ok, a = margin(why, pOk), b = margin(why, pBad);
+          let c = ok + Math.floor(width / 2);
+          const guess = !halve && Number.isFinite(a) && Number.isFinite(b) && b < 0 ? ok + Math.floor(width * (a / (a - b))) : NaN;
+          if (guess > ok && guess < bad) c = guess;
+          else if (guess <= ok && ok + 1 < bad) c = ok + 1;
+          else if (guess >= bad && bad - 1 > ok) c = bad - 1;
+          if (!(c > ok && c < bad)) break;
+          const passed = tryRun(c);
+          if (!halve) {
+            const next = passed ? c + 1 : c - 1;
+            if (next > ok && next < bad) tryRun(next);
+          }
+          halve = !halve && bad - ok > width / 2;
         }
+        // The next sample is the first not proven, so it is taken at once.
+        stride = Math.max(1, ok - i);
         i = after(ok);
-        continue;
-      }
+        if (i >= n) break;
+      } else stride = 1;
     }
     take(i);
     i = after(i);
