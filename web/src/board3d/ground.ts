@@ -503,6 +503,31 @@ export class Ground {
     return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
   }
 
+  /**
+   * Where the straight tile segment (ax, ay) to (bx, by) crosses a line of the relief's query grid, as fractions of the way
+   * along it in order: between two of them heightAt is bilinear in tile x and y, as words.ts groundSpan follows it. Null
+   * where it crosses more than most.
+   */
+  cuts(ax: number, ay: number, bx: number, by: number, most: number): number[] | null {
+    const out: number[] = [];
+    for (const [axis, a, b] of [[this.xs, ax, bx], [this.ys, ay, by]] as const) {
+      if (a === b) continue;
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      // The first grid line past lo.
+      let k = 0, k2 = axis.length;
+      while (k < k2) {
+        const mid = (k + k2) >>> 1;
+        if (axis[mid]! <= lo) k = mid + 1;
+        else k2 = mid;
+      }
+      for (; k < axis.length && axis[k]! < hi; k++) {
+        if (out.length >= most) return null;
+        out.push((axis[k]! - a) / (b - a));
+      }
+    }
+    return out.sort((p, q) => p - q);
+  }
+
   /** Record (or move) a nest mound the ants stand on; nests.ts keeps it in step with the mound it draws. */
   setMound(key: string, mound: Mound): void { this.mounds.set(key, mound); }
   /** Forget a mound that is no longer drawn. */

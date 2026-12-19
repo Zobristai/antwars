@@ -444,23 +444,60 @@ export type GroundSpan = (ax: number, ay: number, bx: number, by: number) => rea
 export type ClipProject = (x: number, y: number, z: number) => readonly [number, number, number];
 
 /**
- * The 3D board's GroundSpan: its toScreen projects tile (tx, ty) as world point (tx, relief.heightAt(tx, ty), mapH - ty).
- * Between two tile points the relief keeps within relief.slope (its steepest rise per tile) of both ends' heights, so
- * the ground there lies in the upright quadrilateral over the two points spanning the heights it can reach. The
- * projection's homogeneous coordinates are linear in the world point, so that quadrilateral's four corners, projected,
- * hold every point of it in their hull.
+ * A 3D board's ground relief as groundSpan reads it: its height (world y) at tile (tx, ty); slope, its steepest rise per
+ * tile anywhere; and, where it is made of pieces on each of which heightAt is bilinear in tx and ty, cuts: where the
+ * straight tile segment (ax, ay) to (bx, by) passes from one piece to the next, as fractions of the way along it in
+ * order, or null where it does so more than most times.
  */
-export function groundSpan(project: ClipProject, relief: { heightAt(tx: number, ty: number): number; readonly slope: number }, mapH: number): GroundSpan {
+export type Relief = {
+  heightAt(tx: number, ty: number): number;
+  readonly slope: number;
+  cuts?(ax: number, ay: number, bx: number, by: number, most: number): readonly number[] | null;
+};
+
+/** The most relief pieces groundSpan follows piece by piece along one segment; past them it bounds it by slope alone. */
+const SPAN_PIECES = 16;
+
+/**
+ * The 3D board's GroundSpan: its toScreen projects tile (tx, ty) as world point (tx, relief.heightAt(tx, ty), mapH - ty).
+ * Over a relief piece where heightAt is bilinear, the ground along a straight tile segment is a quadratic curve in the
+ * distance along it (x and z linear, y quadratic), so it lies in the triangle of its quadratic Bézier control points:
+ * both ends, and the point over the middle at twice the middle's height less the mean of the ends'. Where the segment
+ * crosses more pieces than SPAN_PIECES, or the relief gives none, the relief keeps within relief.slope of both ends'
+ * heights, so the ground lies in the upright quadrilateral over the two ends spanning the heights it can reach. Each
+ * height is widened by a billionth of its size for rounding. The projection's homogeneous coordinates are linear in the
+ * world point, so these points, projected, hold every point of the ground there in their hull.
+ */
+export function groundSpan(project: ClipProject, relief: Relief, mapH: number): GroundSpan {
   return (ax, ay, bx, by) => {
-    const ha = relief.heightAt(ax, ay), hb = relief.heightAt(bx, by);
-    const band = relief.slope * Math.hypot(bx - ax, by - ay) / 2 + 1e-9 * (Math.abs(ha) + Math.abs(hb));
-    const lo = Math.min(ha, hb, (ha + hb) / 2 - band), hi = Math.max(ha, hb, (ha + hb) / 2 + band);
     const corners: [number, number, number][] = [];
-    for (const [tx, ty, h] of [[ax, ay, lo], [ax, ay, hi], [bx, by, lo], [bx, by, hi]] as const) {
+    // The point over tile (tx, ty) at height h; false where it is not finite on screen.
+    const add = (tx: number, ty: number, h: number): boolean => {
       const [sx, sy, w] = project(tx, h, mapH - ty);
       const c: [number, number, number] = [sx * w, sy * w, w];
-      if (!c.every(Number.isFinite)) return null;
       corners.push(c);
+      return c.every(Number.isFinite);
+    };
+    // The points over tile (tx, ty) at h widened by room either way.
+    const upright = (tx: number, ty: number, h: number, room: number) => add(tx, ty, h - room) && add(tx, ty, h + room);
+    const ha = relief.heightAt(ax, ay), hb = relief.heightAt(bx, by);
+    const cuts = relief.cuts?.(ax, ay, bx, by, SPAN_PIECES - 1) ?? null;
+    if (cuts === null) {
+      const band = relief.slope * Math.hypot(bx - ax, by - ay) / 2;
+      const lo = Math.min(ha, hb, (ha + hb) / 2 - band), hi = Math.max(ha, hb, (ha + hb) / 2 + band);
+      const room = 1e-9 * (Math.abs(lo) + Math.abs(hi));
+      return add(ax, ay, lo - room) && add(ax, ay, hi + room) && add(bx, by, lo - room) && add(bx, by, hi + room) ? corners : null;
+    }
+    if (!upright(ax, ay, ha, 1e-9 * Math.abs(ha))) return null;
+    let t0 = 0, h0 = ha;
+    for (const t1 of [...cuts, 1]) {
+      const tm = (t0 + t1) / 2;
+      const mx = ax + (bx - ax) * tm, my = ay + (by - ay) * tm;
+      const [qx, qy] = t1 === 1 ? [bx, by] : [ax + (bx - ax) * t1, ay + (by - ay) * t1];
+      const h1 = t1 === 1 ? hb : relief.heightAt(qx, qy);
+      const hm = relief.heightAt(mx, my), control = 2 * hm - (h0 + h1) / 2;
+      if (!upright(mx, my, control, 1e-9 * (Math.abs(h0) + Math.abs(hm) + Math.abs(h1))) || !upright(qx, qy, h1, 1e-9 * Math.abs(h1))) return null;
+      t0 = t1; h0 = h1;
     }
     return corners;
   };
@@ -524,21 +561,33 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
     const s = c.map(([X, Y, w]): [number, number] => [X / w, Y / w]);
     return s.every(near(x, y, ring)) || s.every(near(ex, ey, endRing)) || (last !== null && s.every(near(last[0], last[1], LINE_DOT_MIN_GAP)));
   };
-  for (let i = 1; i < n; i++) {
+  // The sample after s: s + 1, or the next double above s where s is past the integers a double holds exactly.
+  const after = (s: number) => (s + 1 > s ? s + 1 : s + s * Number.EPSILON);
+  for (let i = 1; i < n;) {
     if (span !== undefined) {
-      // The most samples from i on that are proven not drawn: k pass, k2 does not (or runs past the line's last sample).
-      let k = 0, k2 = 2;
-      while (i + k2 - 1 < n && passed(i, i + k2 - 1)) { k = k2; k2 *= 2; }
-      k2 = Math.min(k2, n - i + 1);
-      if (k > 0) while (k2 - k > 1) {
-        const mid = Math.floor((k + k2) / 2);
-        if (i + mid - 1 < n && passed(i, i + mid - 1)) k = mid;
-        else k2 = mid;
+      // Samples i to ok are proven not drawn (none while ok is 0), and i to bad are not. Runs from i double in length
+      // while they pass, then are cut back between ok and bad, each try strictly between the two, so the search ends
+      // even where the samples are too many for a double to tell each from the next.
+      let ok = 0, bad = Infinity;
+      for (let d = 1; ; d *= 2) {
+        const j = Math.min(i + d, n - 1);
+        if (j > Math.max(ok, i)) {
+          if (!passed(i, j)) { bad = j; break; }
+          ok = j;
+        }
+        if (j >= n - 1) break;
       }
-      i += k;
-      if (i >= n) break;
+      if (ok > 0) {
+        for (let mid = ok + Math.floor((bad - ok) / 2); bad < Infinity && mid > ok && mid < bad; mid = ok + Math.floor((bad - ok) / 2)) {
+          if (passed(i, mid)) ok = mid;
+          else bad = mid;
+        }
+        i = after(ok);
+        continue;
+      }
     }
     take(i);
+    i = after(i);
   }
   return { dots, end: [ex, ey] };
 }

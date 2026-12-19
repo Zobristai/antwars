@@ -586,6 +586,50 @@ describe("marks as ground markers", () => {
         expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
       }
 
+      // The same line seen almost along its own depth-0 crossing: over 2^53 samples, more than a double tells apart, all
+      // far off screen. It is passed over in a few spans: the search always moves on, and never hangs.
+      {
+        const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 23 }, relief = new Ground3D(scene, 128, 96, 2);
+        const pose: Pose = { alpha: -Math.PI / 2, beta: 1.0996464434541742, radius: 6, target: [90, 0, 77.99164099333409] };
+        const { ground, span, c } = board(pose, relief, 96, 100);
+        const [x, y] = marker(ground, a);
+        const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
+        expect(Math.hypot(ex - x, ey - y) / LINE_DOTS.step).toBeGreaterThan(2 ** 55);
+        const all = board(pose, relief, 96, Infinity);
+        for (let i = 0; i <= 100_000; i++) expect(onScreen(all.ground(a.tileX + 0.5, a.tileY + 0.5 + 4 * i / 100_000))).toBe(false);
+        c.calls = 0;
+        expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual([]);
+        expect(c.calls).toBeLessThan(100);
+        expect(c.spans).toBeLessThan(2_000);
+      }
+
+      // A pose that holds rows 20.75 to 21.25 of the same line a hair above the screen's padded top edge, at y -4.000132 px,
+      // with millions of samples there: the relief's own curve over each of its grid cells keeps that stretch off screen,
+      // so it is passed over in a few spans, and the line draws exactly as before.
+      {
+        const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 23 }, relief = new Ground3D(scene, 128, 96, 2);
+        const pose: Pose = { alpha: -Math.PI / 2, beta: 1.115425392365971, radius: 7.114106926617387, target: [8.15, 0, 79.2273837416772] };
+        const all = board(pose, relief, 96, Infinity);
+        for (const row of [20.75, 21, 21.25]) expect(all.ground(8.5, row)[1]).toBeCloseTo(-4.000132, 6);
+        const [x, y] = marker(all.ground, a);
+        const [ex, ey] = all.ground(b.tileX + 0.5, b.tileY + 0.5);
+        const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step);
+        expect(n).toBeGreaterThan(8_000_000);
+        // The line as drawn now, sample by sample.
+        const before: [number, number][] = [];
+        for (let i = 1; i < n; i++) {
+          const p = all.ground(a.tileX + 0.5, a.tileY + 0.5 + 4 * (i / n));
+          if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !onScreen(p)) continue;
+          if (Math.hypot(p[0] - x, p[1] - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(p[0] - ex, p[1] - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) continue;
+          if (!before.length || gap(before[before.length - 1]!, p) >= 0.5) before.push(p);
+        }
+        expect(before.length).toBeGreaterThan(1_000);
+        const { ground, span, c } = board(pose, relief, 96, 10_000);
+        expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
+        expect(c.calls).toBeLessThan(2_500);
+        expect(c.spans).toBeLessThan(300_000);
+      }
+
       // A one-tile line lying almost in the camera's depth-0 plane, just behind the camera: over 100 million samples, all
       // thrown far off screen on one side or the other of that plane. It is passed over in a few spans.
       {
