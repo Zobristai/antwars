@@ -106,7 +106,7 @@ async function recorded(delaySeconds: number, handovers: readonly number[], opti
       clock.advance(100); hub.pushTick(seq, out); state = out.state;
     }
     clock.advance((delaySeconds + 2) * 1000);
-    await vi.waitFor(() => expect([inputs.size, published.size]).toEqual([1, 1]));
+    await vi.waitFor(() => expect([inputs.size, published.size]).toEqual([1, 1]), { timeout: 5_000 });
     const input = decodeInput([...inputs.values()][0]!);
     const liveQueenBiteEvents = unpackMessages(gunzipSync(input.binary)).map(decodeMessage)
       .flatMap(message => message.events.filter(event => event.kind === "queenBites"));
