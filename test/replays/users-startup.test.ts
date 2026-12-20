@@ -1,11 +1,12 @@
 import { rm } from "node:fs/promises";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HistorySource } from "../../src/replays/history-source.ts";
-import { startSpectatedServer, type SpectatedServerOptions } from "../../src/spectator.ts";
+import { startSpectatedServer, type SpectatedServer, type SpectatedServerOptions } from "../../src/spectator.ts";
 import { comparison, memorySlot, tempDir } from "../server/helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
+const servers = new Map<string, SpectatedServer>();
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 async function start(scan: NonNullable<HistorySource["scan"]>, mode: "entry" | "slot" | "comparison", usersPolicy?: SpectatedServerOptions["usersPolicy"]) {
   const dataDir = tempDir();
@@ -17,7 +18,9 @@ async function start(scan: NonNullable<HistorySource["scan"]>, mode: "entry" | "
     historySource: { scan, list: async () => ({ matches: [], nextPageToken: null }), open: async () => null },
   });
   cleanup.push(() => server.close());
-  return `http://127.0.0.1:${server.port}`;
+  const origin = `http://127.0.0.1:${server.port}`;
+  servers.set(origin, server);
+  return origin;
 }
 
 it("starts one scan before any request, serves other routes, and shares the scan with a visitor", async () => {
@@ -56,5 +59,27 @@ it("keeps serving if the startup policy cannot be read", async () => {
   expect(policy).toHaveBeenCalledTimes(1);
   expect(scan).not.toHaveBeenCalled();
   expect((await fetch(origin + "/matches/users")).status).toBe(200);
+  expect(scan).toHaveBeenCalledTimes(1);
+});
+
+it("stops the startup build when the server closes, and reads no more of the listing after", async () => {
+  const entered = Promise.withResolvers<AbortSignal>();
+  let reads = 0;
+  // A history that never ends: each storage window is read until the build's signal stops it.
+  const scan = vi.fn(async function* (signal: AbortSignal) {
+    for (;;) {
+      signal.throwIfAborted();
+      reads++; entered.resolve(signal);
+      await sleep(5, undefined, { signal });
+      yield [];
+    }
+  });
+  const origin = await start(scan, "entry");
+  const signal = await entered.promise;
+  await servers.get(origin)!.close();
+  expect(signal.aborted).toBe(true);
+  const closedAt = reads;
+  await sleep(50);
+  expect(reads).toBe(closedAt);
   expect(scan).toHaveBeenCalledTimes(1);
 });
