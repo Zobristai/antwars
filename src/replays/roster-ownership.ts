@@ -59,7 +59,12 @@ export async function attributeRoster<Row extends { id: string; seats: readonly 
   }
   const lobbies = await boundedReads(rows, Math.min(lobbyLimit, 20), async row => lookup?.(row.id, signal).catch(noProof), signal);
   const eligible = lobbies.map(lobby => lobby && lobby !== "pending" && !lobby.test ? lobby.colonies : []);
-  const names = await current(eligible.flat(2), signal).catch(noProof);
+  // Log the archive fallback without the error, which can carry stored names or identifiers.
+  const names = await current(eligible.flat(2), signal).catch((error: unknown) => {
+    noProof(error);
+    console.warn("antwar match list owner lookup failed; showing names without roster links");
+    return undefined;
+  });
   return rows.map((row, i) => {
     if (!names || (mode === "archive" && lobbies[i] === undefined)) return row;
     const colonies = eligible[i]!.map(seats => agreedHandles(seats, names));
