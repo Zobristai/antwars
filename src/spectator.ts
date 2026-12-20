@@ -196,9 +196,9 @@ export async function startSpectatedServer(options: SpectatedServerOptions, live
     hub,
     async close() {
       controller?.close();
-      // A Users listing build still running, such as the startup warm build, reads nothing after close.
-      await history?.close();
-      await server.close();
+      // A Users listing build still running, such as the startup warm build, stops alongside the server,
+      // so a running match stops ticking at once rather than after the listing's reads have ended.
+      await Promise.all([history?.close(), server.close()]);
       hub.close();
     },
     async shutdown(saveWithinMs) {

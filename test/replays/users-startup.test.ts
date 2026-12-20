@@ -3,7 +3,8 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { afterEach, expect, it, vi } from "vitest";
 import type { HistorySource } from "../../src/replays/history-source.ts";
 import { startSpectatedServer, type SpectatedServer, type SpectatedServerOptions } from "../../src/spectator.ts";
-import { comparison, memorySlot, tempDir } from "../server/helpers.ts";
+import { comparison, memorySlot, shortConfig, startComparisonMatch, tempDir, TEST_MCP_CONFIG, waitFor } from "../server/helpers.ts";
+import { playable } from "../playable.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
 const servers = new Map<string, SpectatedServer>();
@@ -82,5 +83,34 @@ it.each(["close", "shutdown"] as const)("stops the startup build on %s, and read
   const closedAt = reads;
   await sleep(50);
   expect(reads).toBe(closedAt);
+  expect(scan).toHaveBeenCalledTimes(1);
+});
+
+it("stops a running match's ticks at close without waiting for the Users listing's reads to end", async () => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  // A storage read that ends only when released, whatever its signal: the listing's cleanup stays open until then.
+  const scan = vi.fn(async function* () { entered.resolve(); await release.promise; yield []; });
+  const dataDir = tempDir();
+  cleanup.push(() => rm(dataDir, { recursive: true, force: true }));
+  const { accounts, watchRegistry } = memorySlot();
+  const server = await startSpectatedServer({ port: 0, host: "127.0.0.1", dataDir, accounts, watchRegistry, ...comparison(0),
+    simConfig: playable(shortConfig(100_000)), mcpConfig: TEST_MCP_CONFIG, currentRosterSeats: async () => new Map(),
+    historySource: { scan, list: async () => ({ matches: [], nextPageToken: null }), open: async () => null },
+  });
+  let closing: Promise<void> | undefined;
+  cleanup.push(async () => { release.resolve(); await (closing ?? server.close()); });
+  const reader = fetch(`http://127.0.0.1:${server.port}/matches/users`).catch(() => undefined);
+  await entered.promise;
+  await startComparisonMatch(server, 0);
+  await waitFor(() => server.game.match!.state.tick > 0);
+  let closed = false;
+  closing = server.close().then(() => { closed = true; });
+  const stoppedAt = server.game.match!.state.tick;
+  await sleep(350); // more than three tick periods
+  expect(closed).toBe(false);
+  expect(server.game.match!.state.tick).toBe(stoppedAt);
+  release.resolve();
+  await closing;
+  await reader;
   expect(scan).toHaveBeenCalledTimes(1);
 });
