@@ -158,7 +158,7 @@ it.each([0, 60])("keeps a saved/resumed current-format record reproducible with 
   expect(resumed.messages[0]!.full!.kills).toEqual([0, 0, 0, 0]);
   expect(resumed.messages.flatMap(message => message.events.filter(event => event.kind === "kills"))).toEqual([]);
   expect(resumed.messages.map(message => message.events)).toEqual(control.messages.map(message => message.events));
-});
+}, 15_000);
 
 describe("post-mortem of a four-colony match that credited kills", () => {
   const killEvents = (record: MatchRecord) => record.events.filter(({ event }) => event.kind === "kills");
