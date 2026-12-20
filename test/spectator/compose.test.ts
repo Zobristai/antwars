@@ -12,11 +12,11 @@ import { readFileSync } from "node:fs";
 import { Ants, COLONY_TINT, DIM_TINT, FALLEN_ALPHA, FALLEN_TINT, SOLDIER_ABDOMEN, SOLDIER_HEAD, SOLDIER_SCALE, antTint } from "../../web/src/ants.ts";
 import { agentHues, agentShade, cssColour } from "../../web/src/squads.ts";
 import { CASTE_ICON_PATH } from "../../web/src/ui/deck/icons.ts";
-import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, groundSpan, leaderLine, lineDots, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Rect } from "../../web/src/words.ts";
+import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, groundSpan, leaderLine, lineDots, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Clip, type GroundSpan, type Rect } from "../../web/src/words.ts";
 import { Squads, squadCentres, squadTipText } from "../../web/src/squads.ts";
 import { Frame, MARK_LIFE_MS, Playback } from "../../web/src/buffer.ts";
 import { FOV, MIN_RADIUS, projector, type Pose } from "../../web/src/board3d/view.ts";
-import { Ground as Ground3D } from "../../web/src/board3d/ground.ts";
+import { Ground as Ground3D, screenClip } from "../../web/src/board3d/ground.ts";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
@@ -499,6 +499,38 @@ describe("marks as ground markers", () => {
     };
   };
 
+  // The same camera as the rows of a homogeneous projection (words.ts Clip): a world point's X, Y and depth w, whose
+  // quotients are signedProjector's screen point but for rounding.
+  const signedClip = (pose: Pose, w: number, h: number): Clip => {
+    const [tx, ty, tz] = pose.target;
+    const sb = Math.sin(pose.beta);
+    const ex = tx + pose.radius * Math.cos(pose.alpha) * sb, ey = ty + pose.radius * Math.cos(pose.beta), ez = tz + pose.radius * Math.sin(pose.alpha) * sb;
+    let fx = tx - ex, fy = ty - ey, fz = tz - ez;
+    const fl = Math.hypot(fx, fy, fz);
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = fz, rz = -fx;
+    const rl = Math.hypot(rx, rz);
+    rx /= rl; rz /= rl;
+    const ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx;
+    const k = h / 2 / Math.tan(FOV / 2);
+    const ef = ex * fx + ey * fy + ez * fz, er = ex * rx + ez * rz, eu = ex * ux + ey * uy + ez * uz;
+    return [
+      [w / 2 * fx + k * rx, w / 2 * fy, w / 2 * fz + k * rz, -(w / 2 * ef + k * er)],
+      [h / 2 * fx - k * ux, h / 2 * fy - k * uy, h / 2 * fz - k * uz, -(h / 2 * ef - k * eu)],
+      [fx, fy, fz, -ef],
+    ];
+  };
+  // A GroundSpan whose projections are counted into c.spans, failing at once past limit.
+  const countedSpan = (lines: GroundSpan, c: { spans: number }, limit: () => number): GroundSpan => ({
+    span: (ax, ay, bx, by) => {
+      const S = lines.span(ax, ay, bx, by);
+      c.spans += S.points.length;
+      if (c.spans > limit()) throw new Error("unbounded LINE dot spans");
+      return S;
+    },
+    error: (ax, ay, bx, by) => lines.error(ax, ay, bx, by),
+  });
+
   it("keeps a ground LINE's dots to those on screen when close 3D tilt puts its end next to the camera, and draws an ordinary pose's dots as before", () => {
     const w = 1280, h = 800, mapH = 96, screen = { x0: 0, y0: 0, x1: w, y1: h };
     const from = { tileX: 50, tileY: 40 }, to = { tileX: 52, tileY: 52 };
@@ -509,18 +541,15 @@ describe("marks as ground markers", () => {
     // ProjectToRef does, so ground behind the camera is mirrored rather than dropped; with its groundSpan over the relief.
     // Its projections are counted, failing at once past any bound the screen could need, so a regression fails fast.
     const board = (pose: Pose, relief: Relief, rows = mapH, limit = 50_000, spanLimit = 40 * limit) => {
-      const project = signedProjector(pose, w, h);
+      const project = signedProjector(pose, w, h), clip = signedClip(pose, w, h);
       const c = { calls: 0, spans: 0 };
       const ground: Ground = (x, y) => {
         if (++c.calls > limit) throw new Error("unbounded LINE dot sampling");
         const p = project(x, relief.heightAt(x, y), rows - y);
         return [p[0], p[1]];
       };
-      const span = groundSpan((x, y, z) => {
-        if (++c.spans > spanLimit) throw new Error("unbounded LINE dot spans");
-        return project(x, y, z);
-      }, relief, rows);
-      return { ground, span, c };
+      const span = countedSpan(groundSpan(clip, relief, rows), c, () => spanLimit);
+      return { ground, span, c, clip };
     };
     // Relief that is level at the line's end, so the end sits at the same depth on either ground.
     const flat: Relief = { heightAt: () => 0, slope: 0 };
@@ -634,6 +663,90 @@ describe("marks as ground markers", () => {
         }
       }
 
+      // Through the board's own camera and projection, a one-tile line whose marker lies almost in the camera's depth-0
+      // plane, about 2.4e19 px off screen: about 3e18 samples, and from sample 26,383 to 47,488 all at two tile points
+      // whose depth w rounds to exactly 0, so toScreen gives them no point. The proof works before the division by w,
+      // where w = 0 is an ordinary point, so the whole line is passed over in a few spans; ceilings past which it fails.
+      {
+        const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 20 }, relief = new Ground3D(scene, 128, 96, 2);
+        const real = new NullEngine({ renderWidth: w, renderHeight: h, textureSize: 256, deterministicLockstep: false, lockstepMaxSteps: 1 });
+        try {
+          const cam = new ArcRotateCamera("view", 0, 1, 10, Vector3.Zero(), new Scene(real));
+          cam.fov = FOV;
+          cam.minZ = 0.5;
+          cam.setTarget(new Vector3(4, 0, 10));
+          cam.alpha = 0.1669389203349821;
+          cam.beta = 0.8959337637545761;
+          cam.radius = 13.638626989202194;
+          const vp = new Matrix3D(), viewport = new Viewport(0, 0, 1, 1).toGlobal(w, h), tmp = new Vector3(), out = new Vector3();
+          cam.getViewMatrix(true).multiplyToRef(cam.getProjectionMatrix(true), vp);
+          const c = { calls: 0, spans: 0, limit: Infinity };
+          const ground: Ground = (tx, ty) => {
+            if (++c.calls > c.limit) throw new Error("unbounded LINE dot sampling");
+            tmp.set(tx, relief.heightAt(tx, ty), 96 - ty);
+            Vector3.ProjectToRef(tmp, Matrix3D.IdentityReadOnly, vp, viewport, out);
+            return [out.x, out.y];
+          };
+          const span = countedSpan(groundSpan(screenClip(vp, viewport), relief, 96), c, () => 40 * c.limit);
+          const [x, y] = marker(ground, a);
+          expect(x).toBeLessThan(-1e19);
+          const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
+          const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step);
+          expect(n).toBeGreaterThan(2.9e18);
+          const rows = new Set<number>();
+          for (let i = 26_383; i <= 47_488; i++) {
+            const row = a.tileY + 0.5 + i / n;
+            expect(Number.isFinite(ground(a.tileX + 0.5, row)[0])).toBe(false);
+            rows.add(row);
+          }
+          expect(rows.size).toBe(2);
+          for (let i = 0; i <= 100_000; i++) expect(onScreen(ground(a.tileX + 0.5, a.tileY + 0.5 + i / 100_000))).toBe(false);
+          Object.assign(c, { calls: 0, spans: 0, limit: 100 });
+          expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual([]);
+          expect(c.calls).toBeLessThan(10);
+          expect(c.spans).toBeLessThan(2_000);
+        } finally {
+          real.dispose();
+        }
+      }
+
+      // On an 800 x 1280 screen, a short line of three samples whose two inner ones land 5e-10 px either side of the
+      // marker's ring: the one outside it is drawn as before, or left out, as it lies within the rounding tolerance of
+      // the ring (6 T / |w| px, lineDots). Either is right; it is within it.
+      {
+        const sw = 800, sh = 1280, a = { tileX: 8, tileY: 20 }, b = { tileX: 8, tileY: 21 }, relief = new Ground3D(scene, 128, 96, 2);
+        const pose: Pose = { alpha: -Math.PI / 2, beta: 1.1417919206205114, radius: 5.541020022516234, target: [8.5, 0, 83.23585955351338] };
+        const project = signedProjector(pose, sw, sh), clip = signedClip(pose, sw, sh);
+        const c = { calls: 0, spans: 0 };
+        const ground: Ground = (tx, ty) => {
+          if (++c.calls > 20) throw new Error("unbounded LINE dot sampling");
+          const p = project(tx, relief.heightAt(tx, ty), 96 - ty);
+          return [p[0], p[1]];
+        };
+        const lines = groundSpan(clip, relief, 96);
+        const [x, y] = marker(ground, a);
+        expect([x, y]).toEqual([400, 40]);
+        const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
+        expect(Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step)).toBe(3);
+        const ring = MARK_DOT.ring + LINE_DOTS.r + 1;
+        const at = [1, 2].map((i) => ground(a.tileX + 0.5, a.tileY + 0.5 + i / 3));
+        const past = at.map(([px, py]) => Math.hypot(px - x, py - y) - ring);
+        expect(past[0]).toBeLessThan(0);
+        expect(past[0]).toBeGreaterThan(-1e-9);
+        expect(past[1]).toBeGreaterThan(0);
+        expect(samples(ground, a, b, x, y)).toEqual([at[1]]);
+        // The ring test's rounding bound T, from the projection's rows over the line, and the sample's depth w.
+        const [eX, eY, eW] = lines.error(a.tileX + 0.5, a.tileY + 0.5, b.tileX + 0.5, b.tileY + 0.5);
+        const T = eX + eY + (Math.abs(x) + Math.abs(y) + ring) * eW;
+        const row = a.tileY + 0.5 + 2 / 3, [rw0, rw1, rw2, rw3] = clip[2];
+        const depth = (a.tileX + 0.5) * rw0 + relief.heightAt(a.tileX + 0.5, row) * rw1 + (96 - row) * rw2 + rw3;
+        expect(past[1]).toBeLessThan(6 * T / Math.abs(depth));
+        expect(6 * T / Math.abs(depth)).toBeLessThan(1e-8);
+        c.calls = 0;
+        const { dots } = lineDots(a, b, x, y, ground, { x0: 0, y0: 0, x1: sw, y1: sh }, countedSpan(lines, c, () => 200))!;
+        expect([[], [at[1]]]).toContainEqual(dots);
+      }
+
       // A pose that holds rows 20.75 to 21.25 of the same line a hair above the screen's padded top edge, at y -4.000132 px,
       // with millions of samples there: the relief's own curve over each of its grid cells keeps that stretch off screen,
       // so it is passed over in a few spans, and the line draws exactly as before.
@@ -684,13 +797,7 @@ describe("marks as ground markers", () => {
             Vector3.ProjectToRef(tmp, Matrix3D.IdentityReadOnly, vp, viewport, out);
             return [out.x, out.y];
           };
-          const span = groundSpan((x, y, z) => {
-            if (++c.spans > 40 * c.limit) throw new Error("unbounded LINE dot spans");
-            tmp.set(x, y, z);
-            const m = vp.m;
-            Vector3.ProjectToRef(tmp, Matrix3D.IdentityReadOnly, vp, viewport, out);
-            return [out.x, out.y, x * m[3]! + y * m[7]! + z * m[11]! + m[15]!];
-          }, relief, 96);
+          const span = countedSpan(groundSpan(screenClip(vp, viewport), relief, 96), c, () => 40 * c.limit);
           expect(ground(8.5, 20.75)[1]).toBeCloseTo(-3.999995, 6);
           expect(ground(8.5, 21.25)[1]).toBeCloseTo(-4.000059, 6);
           const [x, y] = marker(ground, a);

@@ -56,7 +56,7 @@ import { Waiting } from "../waiting.ts";
 import { TOUCH_RADIUS_PX, linkLine } from "../compose.ts";
 import { excerptEnded, modeCopy } from "../replay.ts";
 import type { AntwarApi, ClientInfo, FrameResult } from "../main.ts";
-import { CLEAR_RGB, Ground } from "./ground.ts";
+import { CLEAR_RGB, Ground, screenClip } from "./ground.ts";
 import { colonyRgb, setMatchColonies } from "../colony-palette.ts";
 import { boardLook, type BoardLook } from "../board-look.ts";
 import { Ants3D } from "./ants3d.ts";
@@ -445,14 +445,6 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     Vector3.ProjectToRef(tmp, Matrix.IdentityReadOnly, vp, viewport, out);
     return [out.x, out.y];
   };
-  // Where the ground between two tile points can reach on screen through toScreen, so a LINE mark's dots are sampled
-  // only where they can be drawn (words.ts groundSpan): a world point's screen point and its clip w.
-  const lineSpan = groundSpan((x, y, z) => {
-    tmp.set(x, y, z);
-    const m = vp.m;
-    Vector3.ProjectToRef(tmp, Matrix.IdentityReadOnly, vp, viewport, out);
-    return [out.x, out.y, x * m[3]! + y * m[7]! + z * m[11]! + m[15]!];
-  }, ground, H);
   const toScreenRef = (tx: number, ty: number, point: ScreenPoint): void => {
     tmp.set(tx, ground.heightAt(tx, ty), H - ty);
     Vector3.ProjectToRef(tmp, Matrix.IdentityReadOnly, vp, viewport, out);
@@ -758,6 +750,9 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     markers.update(shown, toScreenRef);
     // The queen bite cues are placed first, clear of the panels, and reserved: the marks' labels and badges keep clear of them.
     const placementView = `${viewKey()}:${overlaysOn}`;
+    // A LINE mark's ground on screen in the very sums toScreen divides, so its dots are sampled only where they can be
+    // drawn (words.ts lineDots).
+    const lineSpan = groundSpan(screenClip(vp, viewport), ground, H);
     const dots = words.projectMarkers(shown, toScreen, placementView, toScreenInFront, lineSpan);
     const cueRects = cues.update(shown, { toScreen, bodyPx: (tx, ty, soldier) => ants.lengthTiles * tilePxAt(tx, ty) * (soldier ? 2 : 1) }, { w, h }, overlaysOn ? overlays.blocked() : [], words.layer.visible ? dots : [], markers.chips);
     words.update(shown, toScreen, blocked, placementView, squads.anchors(shown, toScreen), squads.badgeR, toScreenInFront, cueRects, lineSpan);

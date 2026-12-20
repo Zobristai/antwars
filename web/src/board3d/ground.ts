@@ -9,6 +9,8 @@
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import type { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
@@ -28,6 +30,7 @@ import { colonyRgb } from "../colony-palette.ts";
 import { heightAt, soilAt } from "./noise.ts";
 import { COLONY_LEVEL, NEUTRAL_LEVEL, laterColonies } from "./owner-levels.ts";
 import { WATER_GLSL, WaterMask, mirrorAxis } from "../terrain.ts";
+import type { Clip } from "../words.ts";
 
 /** The rated names' colours (colony-palette.ts gives the match's own). */
 export const COLONY_RGB = [
@@ -276,6 +279,21 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
     }
     return { CUSTOM_FRAGMENT_DEFINITIONS: definitions, CUSTOM_FRAGMENT_UPDATE_DIFFUSE: diffuse(n), CUSTOM_FRAGMENT_BEFORE_FOG: EMISSIVE };
   }
+}
+
+/**
+ * The projection toScreen applies through Vector3.ProjectToRef(point, identity, vp, viewport), as the rows of a LINE
+ * mark's groundSpan (words.ts Clip): ProjectToRef multiplies vp by the viewport's matrix and divides the point's X and Y
+ * rows by its w row, so the same multiplication here gives the very sums it divides.
+ */
+export function screenClip(vp: Matrix, viewport: Viewport): Clip {
+  const cw = viewport.width, ch = viewport.height, cx = viewport.x, cy = viewport.y;
+  const toViewport = Matrix.FromValues(cw / 2.0, 0, 0, 0, 0, -ch / 2.0, 0, 0, 0, 0, 0.5, 0, cx + cw / 2.0, ch / 2.0 + cy, 0.5, 1);
+  const m = new Matrix();
+  Matrix.IdentityReadOnly.multiplyToRef(vp, m);
+  m.multiplyToRef(toViewport, m);
+  const a = m.m;
+  return [[a[0]!, a[4]!, a[8]!, a[12]!], [a[1]!, a[5]!, a[9]!, a[13]!], [a[3]!, a[7]!, a[11]!, a[15]!]];
 }
 
 /** A nest mound as drawn: a half-ellipsoid centred at x, y (tiles) on base (world y), radius and height in world units. */
