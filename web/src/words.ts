@@ -557,12 +557,12 @@ function quadLeast(a: number, b: number, c: number, t0: number, t1: number): num
  *
  * The work is bounded. A run tries at most 4L + 2 spans, L = ceil(log2(n + 1)), so each turn of the loop below (a run,
  * the sample after it, and for a band its run and halving) at most 8L + 5 spans and L + 2 toScreen calls. A turn that
- * draws no dot ends at the line's end, where the ground between two adjacent samples crosses a bound shifted by
- * GROUND_SPAN_SLACK one way or the other (its proof follows the ground itself, rounding aside), or where a span would
- * cross more than SPAN_PIECES relief pieces. Within one relief piece the ground crosses each shifted screen edge at
- * most twice on each side of the depth-0 plane, that plane twice, and each shifted circle four times; the gap circle
- * moves only when a dot is drawn. So for a relief with cuts, a line crossing P pieces and drawing D dots takes at most
- * 1 + 9D + 75P turns.
+ * draws no dot ends at the line's end, at a sample toScreen gives no finite point for (only where w is 0), where a span
+ * would cross more than SPAN_PIECES relief pieces, or where the ground between two adjacent samples crosses a bound
+ * shifted by GROUND_SPAN_SLACK one way or the other, as its proof follows the ground itself (rounding aside). Within
+ * one relief piece w is quadratic, with at most two zeros, and between them the ground crosses each shifted screen edge
+ * at most twice and each shifted circle at most four times; the gap circle moves only when a dot is drawn. So for a
+ * relief with cuts, a line crossing P pieces and drawing D dots takes at most 1 + 9D + 77P turns.
  */
 export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE, span?: GroundSpan): { dots: [number, number][]; end: [number, number] } | null {
   const [ex, ey] = toScreen(end.tileX + 0.5, end.tileY + 0.5);
