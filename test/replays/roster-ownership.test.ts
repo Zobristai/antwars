@@ -3,7 +3,7 @@ import type { RecordingLobby } from "../../src/replays/history-routes.ts";
 import { attributeRoster, type CurrentRosterSeats } from "../../src/replays/roster-ownership.ts";
 
 const seatId = "fixture-seat-id", name = "sample-orbit";
-const rows = [{ id: "replay-1", seats: [{ handle: name, colony: 0 }, { handle: null, colony: 1 }] }];
+const rows = ["replay-1", "replay-2"].map(id => ({ id, seats: [{ handle: name, colony: 0 }, { handle: null, colony: 1 }] }));
 const lobby = async (): Promise<RecordingLobby> => ({ kind: "public", mode: null, size: 1, colonies: [[{ id: seatId, displayName: name }], []] });
 const failing: CurrentRosterSeats = async () => { throw Error(`owner read failed for ${name} ${seatId}`); };
 const warning = "antwar match list owner lookup failed; showing names without roster links";
