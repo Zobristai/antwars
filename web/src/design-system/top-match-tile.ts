@@ -141,20 +141,24 @@ function playerLine(doc: Document, side: TileSide | null, winner: boolean): HTML
   return line;
 }
 
+/** How a linked player is named in words: "colony" for the accessible name, where the player's own link already speaks
+ * the name; "name" for the tooltip, which names the player as the tile shows them. */
+type LinkedWords = "colony" | "name";
+
 /** One player in words: name and model, then its badges with "retired model". */
-function playerWords({ user, rosterUser, model, badges: kinds }: PlayerParts, colony: number): string {
+function playerWords({ user, rosterUser, model, badges: kinds }: PlayerParts, colony: number, linked: LinkedWords): string {
   const shown = badgeWords({ ...kinds, retired: false });
   const extra = [...shown, ...(kinds.retired ? ["retired model"] : [])];
-  // A linked player's name is spoken by its own control, not repeated in the replay summary.
-  return [user && userHref(rosterUser) ? `Colony ${colony + 1}` : user, model].filter(word => word !== null).join(" ") + (hasBadges(kinds) && extra.length ? ` (${extra.join(", ")})` : "");
+  // A linked player's name is spoken by its own control, not repeated in the replay summary; the tooltip names it.
+  return [user && linked === "colony" && userHref(rosterUser) ? `Colony ${colony + 1}` : user, model].filter(word => word !== null).join(" ") + (hasBadges(kinds) && extra.length ? ` (${extra.join(", ")})` : "");
 }
 
-/** A side in words, for the tile's accessible name: its player and its seats; where its seats differ, each seat group
- * joined by "and", a group of more than one seat with its count, as Matches reads a group. */
-function sideWords(side: TileSide | null, colony: number): string {
+/** A side in words, for the tile's accessible name and tooltip: its player and its seats; where its seats differ, each
+ * seat group joined by "and", a group of more than one seat with its count, as Matches reads a group. */
+function sideWords(side: TileSide | null, colony: number, linked: LinkedWords): string {
   if (side === null) return NOT_JOINED;
-  if (side.groups.length === 1) return playerWords(side.groups[0]!.parts, colony) + (side.seats > 1 ? `, ${side.seats} seats` : "");
-  return side.groups.map(group => playerWords(group.parts, colony) + (group.seats > 1 ? `, ${group.seats} seats` : "")).join(" and ");
+  if (side.groups.length === 1) return playerWords(side.groups[0]!.parts, colony, linked) + (side.seats > 1 ? `, ${side.seats} seats` : "");
+  return side.groups.map(group => playerWords(group.parts, colony, linked) + (group.seats > 1 ? `, ${group.seats} seats` : "")).join(" and ");
 }
 
 /** Words in a list: "a", "a and b", "a, b and c". */
@@ -230,13 +234,15 @@ export function topMatchTile(doc: Document, r: Recording, search: string, result
   tile.append(dateRow);
 
   const typeWords = type === null ? null : type.size === null ? type.kind : `${type.kind} · ${type.size}`;
-  const sideList = order.map(colony => sideWords(sides[colony] ?? null, colony));
-  const sidesWords = results === "hidden" ? (sideList.length > 2 ? listWords(sideList) : sideList.join(" versus "))
-    : winner === null ? sideList.join(" v ")
-    : `${sideList[0]} beat ${listWords(sideList.slice(1))}`;
-  const label = [sidesWords, typeWords, ended, length === null ? null : length.replace(" min", " minutes"), date].filter(word => word !== null && word !== "").join(", ");
-  link.setAttribute("aria-label", label);
-  link.title = label;
+  const words = (linked: LinkedWords): string => {
+    const sideList = order.map(colony => sideWords(sides[colony] ?? null, colony, linked));
+    const sidesWords = results === "hidden" ? (sideList.length > 2 ? listWords(sideList) : sideList.join(" versus "))
+      : winner === null ? sideList.join(" v ")
+      : `${sideList[0]} beat ${listWords(sideList.slice(1))}`;
+    return [sidesWords, typeWords, ended, length === null ? null : length.replace(" min", " minutes"), date].filter(word => word !== null && word !== "").join(", ");
+  };
+  link.setAttribute("aria-label", words("colony"));
+  link.title = words("name");
   item.append(tile);
   return item;
 }
