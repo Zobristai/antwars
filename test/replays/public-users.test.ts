@@ -1,6 +1,6 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -121,19 +121,18 @@ const oneMatch = () => match(0, ["fern", "river"]);
 const sourceWith = (scan: NonNullable<HistorySource["scan"]>): HistorySource => ({ scan, async list() { throw Error(); }, async open() { throw Error(); } });
 
 it("serves the first visitor after startup verification without rescanning or changing the cold answer", async () => {
-  // Same in-memory rows and 200 ms per simulated storage window in both runs; no real network storage.
+  // Same in-memory rows in several storage windows in both runs; no real network storage. The listing's timing is measured in users-listing-latency.test.ts.
   const rows = Array.from({ length: 512 }, (_, i) => match(i, ["sample-sage", "sample-amber"]));
   const scan = vi.fn(async function* () {
-    for (let i = 0; i < rows.length; i += 48) { await sleep(200); yield rows.slice(i, i + 48); }
+    for (let i = 0; i < rows.length; i += 48) { await nextTurn(); yield rows.slice(i, i + 48); }
   });
   const ratings = { leaderboard: async () => ({ ok: true as const, value: { entries: [] } }) };
-  async function timed(url: string, label: string) {
-    const start = performance.now(), res = await fetch(url + "/matches/users"), body = await res.text();
+  async function read(url: string) {
+    const res = await fetch(url + "/matches/users"), body = await res.text();
     expect(res.status).toBe(200);
-    console.info(`Synthetic Users ${label}: ${Math.round(performance.now() - start)} ms`);
     return body;
   }
-  const cold = await timed(await listen(sourceWith(scan), undefined, { ratings }), "on-demand cold read");
+  const cold = await read(await listen(sourceWith(scan), undefined, { ratings }));
   expect(JSON.parse(cold).users[0].matches).toBe(rows.length);
   const verified = Promise.withResolvers<void>();
   const url = await listen(sourceWith(scan), undefined, { ratings, warmUsersOnStart: true,
@@ -141,10 +140,10 @@ it("serves the first visitor after startup verification without rescanning or ch
   });
   // No request to the new route until its final policy check and synchronous publication finish.
   await verified.promise;
-  expect(await timed(url, "first read after startup warm")).toBe(cold);
-  expect(await timed(url, "subsequent hit")).toBe(cold);
+  expect(await read(url)).toBe(cold);
+  expect(await read(url)).toBe(cold);
   expect(scan).toHaveBeenCalledTimes(2);
-}, 15_000);
+});
 
 it("keeps the failure cooldown and retries on demand after an unsuccessful startup scan", async () => {
   let now = 0;

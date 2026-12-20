@@ -402,6 +402,31 @@ describe("the cues' layout", () => {
     expect(tilted.chips).toEqual([]);
   });
 
+  it("moves a squad badge whose first spot covers either board's damage chip to a spot clear of it", () => {
+    const frame = frameAt(biteTicks.find(t => t % 10 > 1 && simBites.has(t - 1))! * TICK_MS + 40);
+    const flat = new QueenHomes(scale), tilted = new MarkerSpecs3D();
+    flat.update(frame, false, board.toScreen);
+    tilted.update(frame, (x, y, out) => { [out.x, out.y] = board.toScreen(x, y); }, false);
+    const r = 7;
+    for (const chip of [flat.chips[0]!, tilted.chips[0]!]) {
+      // The anchor ant one badge step below the chip's middle: the badge's first spot, above the ant, covers the chip.
+      const anchor = [0, Math.round((chip.x0 + chip.x1) / 2), Math.round((chip.y0 + chip.y1) / 2) + r + 6] as const;
+      // As both boards' steps call them: the cues reserve the chips, and the marks' layout places the badges clear of them.
+      const badge = (chips: typeof flat.chips) => {
+        const words = new Words(screen), cues = new QueenBiteCues();
+        const cueRects = cues.update(frame, board, screen, [], words.projectMarkers(frame, board.toScreen, 1), chips);
+        words.update(frame, board.toScreen, [], 1, [anchor], r, board.toScreen, cueRects);
+        return words.badges.get(0)!;
+      };
+      const first = { x0: anchor[1] - r, y0: anchor[2] - 2 * r - 6, x1: anchor[1] + r, y1: anchor[2] - 6 };
+      expect(badge([])).toEqual(first);
+      expect(overlaps(first, chip)).toBe(true);
+      const moved = badge([chip]);
+      expect(moved).not.toEqual(first);
+      expect(overlaps(moved, chip)).toBe(false);
+    }
+  });
+
   it("raises either board's chip where only the outer stroke of a linked flyer patrol marker touches it", () => {
     const words = new Words(screen), cues = new QueenBiteCues();
     const mark = (id: number, tileX: number): StreamMark => ({ id, tileX, tileY: 8, agent: 0, colony: 0,
