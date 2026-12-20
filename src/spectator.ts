@@ -201,6 +201,10 @@ export async function startSpectatedServer(options: SpectatedServerOptions, live
       await server.close();
       hub.close();
     },
+    async shutdown(saveWithinMs) {
+      // The shutdown signal closes the underlying server directly: stop the Users listing build alongside its save.
+      await Promise.all([history?.close(), server.shutdown(saveWithinMs)]);
+    },
   };
 }
 

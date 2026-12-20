@@ -62,7 +62,7 @@ it("keeps serving if the startup policy cannot be read", async () => {
   expect(scan).toHaveBeenCalledTimes(1);
 });
 
-it("stops the startup build when the server closes, and reads no more of the listing after", async () => {
+it.each(["close", "shutdown"] as const)("stops the startup build on %s, and reads no more of the listing after", async stop => {
   const entered = Promise.withResolvers<AbortSignal>();
   let reads = 0;
   // A history that never ends: each storage window is read until the build's signal stops it.
@@ -76,7 +76,8 @@ it("stops the startup build when the server closes, and reads no more of the lis
   });
   const origin = await start(scan, "entry");
   const signal = await entered.promise;
-  await servers.get(origin)!.close();
+  const server = servers.get(origin)!;
+  await (stop === "close" ? server.close() : server.shutdown(1000));
   expect(signal.aborted).toBe(true);
   const closedAt = reads;
   await sleep(50);
