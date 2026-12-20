@@ -483,15 +483,21 @@ const SPAN_PIECES = 16;
  *   same sum of its inputs as rounded, which are within X, Y and Z.
  * - A tile point a + (b - a) t: a cut t, (line - a) / (b - a), is within 3u of itself and a midpoint (t0 + t1) / 2
  *   within 4u; b - a, the product and the sum add three more, so each coordinate is within 6u |b - a| + u |p|, at most
- *   13u X (or 13u max |ty|), and z = mapH - p within 14u Z. The point is within 8.5u len + u (X + Z) of where it should
- *   be, as |dx| + |dy| <= 1.42 len.
+ *   13u X (or 13u max |ty|), and z = mapH - p within 14u Z. A midpoint is within 8.5u len + u (X + Z) of where it
+ *   should be, and a cut point (t within 3u, so 5u |b - a|) within 7.1u len + u (X + Z), as |dx| + |dy| <= 1.42 len.
  * - A height, heightAt (ground.ts): the grid index lo + f is rounded within u (lo + 1) cells and f within 3u of a cell,
  *   which with its bilinear sum, within 4u |h| + 5u slope cell, keeps it within 4u |h| + u slope (|tx| + |ty| + reach)
  *   (Relief's reach); at a point off by d it is off by slope d more.
- * - A control height 2 hm - (h0 + h1) / 2 doubles hm's error, halves the others' and rounds twice: with the heights
- *   along the line at most H + slope len / 2, it is within 16u H + 32.1u slope len + u slope (6 (X + Z) + 3 reach),
- *   at most 10.7u Y (16/3 of its 3 H, 32.1/3 of its 3 slope len, 6 of its slope (X + Z + reach)). An end height is
- *   within 4/3 u Y, and a hull corner's (its band within 3u of itself, Math.hypot within 2u) within 2u Y.
+ * - A control height 2 hm - (h0 + h1) / 2 doubles hm's error, halves the sum of h0's and h1's and rounds twice. With
+ *   H' the most |h| along the line, hm is within 4u H' + 8.5u slope len + u slope (2 (X + Z) + reach), h0 and h1
+ *   each within 4u H' + 7.1u slope len + u slope (2 (X + Z) + reach), and the two roundings within u H' (h0 + h1) and
+ *   3u H' (the difference); so the control height is within (8 + 4 + 1 + 3)u H' + (2 x 8.5 + 7.1)u slope len +
+ *   u slope (6 (X + Z) + 3 reach). As H' <= H + slope len / 2, 16u H' adds 8u slope len: 16u H + (8 + 2 x 8.5 + 7.1 =
+ *   32.1)u slope len + u slope (6 (X + Z) + 3 reach), at most 10.7u Y (16/3 of its 3 H, 32.1/3 of its 3 slope len, 6
+ *   of its slope (X + Z + reach)). An end height is within 4/3 u Y. A hull corner's (h0 + h1) / 2 -+ band: its band,
+ *   slope hypot(bx - ax, by - ay) / 2, is within 4u of itself (one for the subtractions, two for Math.hypot, one for
+ *   the product), so with the ends' heights, the sum and the difference it is within 6u H + 2.5u slope len +
+ *   u slope (X + Z + reach), at most 2u Y.
  * So each point, and toScreen's own for each tile point (4u for its sum, 4/3 u Y for its height, u Z for z), is within
  * 4u S + 14u S = 18u S, under 32u; twice that leaves room for the tests lineDots evaluates on the points.
  */

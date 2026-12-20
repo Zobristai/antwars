@@ -919,16 +919,18 @@ describe("marks as ground markers", () => {
     const max = (a: Q, b: Q) => (less(a, b) ? b : a);
     // A double near a rational, within a part in 2^60 of it: enough to compare against bounds of a few u.
     const num = (a: Q) => Number((a.n << 60n) / a.d) / 2 ** 60;
-    // The square root of a rational, to within 2^-200 of it.
+    // The square root of a rational n / d, to within 2^-200 of it: sqrt(n d 2^400) / (d 2^200), the root taken as the
+    // whole number r with r^2 <= v < (r + 1)^2, by Newton's method down from a power of two above it.
     const sqrt = (a: Q): Q => {
       const v = (a.n << 400n) * a.d;
-      let r = BigInt(Math.floor(Math.sqrt(Number(v))));
-      if (r === 0n) r = 1n;
-      for (let i = 0; i < 200; i++) {
+      if (v === 0n) return of(0n, 1n);
+      let r = 1n << BigInt(Math.ceil(v.toString(2).length / 2));
+      for (;;) {
         const next = (r + v / r) >> 1n;
         if (next >= r) break;
         r = next;
       }
+      expect(r * r <= v && v < (r + 1n) * (r + 1n)).toBe(true);
       return of(r, a.d << 200n);
     };
     const ZERO = q(0), ONE = q(1), HALF = q(0.5);
