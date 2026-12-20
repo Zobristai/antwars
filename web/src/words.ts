@@ -446,11 +446,14 @@ export type Clip = readonly [ClipRow, ClipRow, ClipRow];
  * A 3D board's ground relief as groundSpan reads it: its height (world y) at tile (tx, ty); slope, its steepest rise per
  * tile anywhere; and, where it is made of pieces on each of which heightAt is bilinear in tx and ty, cuts: where the
  * straight tile segment (ax, ay) to (bx, by) passes from one piece to the next, as fractions of the way along it in
- * order, or null where it does so more than most times.
+ * order, or null where it does so more than most times. reach: how far, in tiles, heightAt's own rounding reaches past
+ * u (|tx| + |ty|), u = 2^-53: at a tile point on the board it is within 4u |h| + u slope (|tx| + |ty| + reach) of the
+ * relief's height h there (CLIP_ROUNDING); none is 0.
  */
 export type Relief = {
   heightAt(tx: number, ty: number): number;
   readonly slope: number;
+  readonly reach?: number;
   cuts?(ax: number, ay: number, bx: number, by: number, most: number): readonly number[] | null;
 };
 
@@ -471,11 +474,26 @@ export type GroundSpan = {
 const SPAN_PIECES = 16;
 
 /**
- * groundSpan's rounding bound, as a share of the sum of the magnitudes going into each coordinate. Each coordinate is
- * a sum of four products, rounded to within 4u of those magnitudes (u = 2^-53, the unit roundoff of a double); the
- * heights it takes are rounded within about 35u of theirs, and the tile points within about 4u of theirs; tile points
- * off the segment by rounding, and the relief's cuts, move the ground by slope times as much. That is under 32u in
- * all; twice that leaves room for the tests lineDots evaluates on the points.
+ * groundSpan's rounding bound, as a share of S = |r0| X + |r1| Y + |r2| Z + |r3| for each row r of the clip, where X, Y
+ * and Z are the magnitudes error() gives each world coordinate over the line: X = max |tx| + 1; Z = max(|ty|,
+ * |mapH - ty|) + 1, as z = mapH - ty is rounded from ty; Y = 3 (H + slope len) + slope (X + Z + reach) + 1, where H is
+ * the larger end height and reach the relief's (Relief). Counted to first order in u = 2^-53, the unit roundoff of a
+ * double, each operation rounding within u of its result:
+ * - The sum x r0 + y r1 + z r2 + r3: the first product passes through four roundings, so the sum is within 4u S of the
+ *   same sum of its inputs as rounded, which are within X, Y and Z.
+ * - A tile point a + (b - a) t: a cut t, (line - a) / (b - a), is within 3u of itself and a midpoint (t0 + t1) / 2
+ *   within 4u; b - a, the product and the sum add three more, so each coordinate is within 6u |b - a| + u |p|, at most
+ *   13u X (or 13u max |ty|), and z = mapH - p within 14u Z. The point is within 8.5u len + u (X + Z) of where it should
+ *   be, as |dx| + |dy| <= 1.42 len.
+ * - A height, heightAt (ground.ts): the grid index lo + f is rounded within u (lo + 1) cells and f within 3u of a cell,
+ *   which with its bilinear sum, within 4u |h| + 5u slope cell, keeps it within 4u |h| + u slope (|tx| + |ty| + reach)
+ *   (Relief's reach); at a point off by d it is off by slope d more.
+ * - A control height 2 hm - (h0 + h1) / 2 doubles hm's error, halves the others' and rounds twice: with the heights
+ *   along the line at most H + slope len / 2, it is within 16u H + 32.1u slope len + u slope (6 (X + Z) + 3 reach),
+ *   at most 10.7u Y (16/3 of its 3 H, 32.1/3 of its 3 slope len, 6 of its slope (X + Z + reach)). An end height is
+ *   within 4/3 u Y, and a hull corner's (its band within 3u of itself, Math.hypot within 2u) within 2u Y.
+ * So each point, and toScreen's own for each tile point (4u for its sum, 4/3 u Y for its height, u Z for z), is within
+ * 4u S + 14u S = 18u S, under 32u; twice that leaves room for the tests lineDots evaluates on the points.
  */
 const CLIP_ROUNDING = 64 * 2 ** -53;
 
@@ -517,10 +535,11 @@ export function groundSpan(clip: Clip, relief: Relief, mapH: number): GroundSpan
       return { curve: true, points };
     },
     error(ax, ay, bx, by) {
-      // The largest magnitude each world coordinate takes: control points' heights reach three times the ground's.
+      // The largest magnitude each world coordinate takes, as CLIP_ROUNDING counts them: control points' heights reach
+      // three times the ground's, and z is rounded from tile y.
       const len = Math.hypot(bx - ax, by - ay);
-      const x = Math.max(Math.abs(ax), Math.abs(bx)) + 1, z = Math.max(Math.abs(mapH - ay), Math.abs(mapH - by)) + 1;
-      const y = 3 * (Math.max(Math.abs(relief.heightAt(ax, ay)), Math.abs(relief.heightAt(bx, by))) + relief.slope * len) + relief.slope * (x + z) + 1;
+      const x = Math.max(Math.abs(ax), Math.abs(bx)) + 1, z = Math.max(Math.abs(mapH - ay), Math.abs(mapH - by), Math.abs(ay), Math.abs(by)) + 1;
+      const y = 3 * (Math.max(Math.abs(relief.heightAt(ax, ay)), Math.abs(relief.heightAt(bx, by))) + relief.slope * len) + relief.slope * (x + z + (relief.reach ?? 0)) + 1;
       const e = (r: ClipRow) => CLIP_ROUNDING * (Math.abs(r[0]) * x + Math.abs(r[1]) * y + Math.abs(r[2]) * z + Math.abs(r[3]));
       return [e(rx), e(ry), e(rw)];
     },

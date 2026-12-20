@@ -889,6 +889,136 @@ describe("marks as ground markers", () => {
     }
   }, 60_000);
 
+  it("keeps a 3D ground line's span points within groundSpan's stated rounding bound on a tall board and on a wide short one", () => {
+    // Exact rational arithmetic on doubles: n / d with BigInt, d > 0.
+    type Q = { n: bigint; d: bigint };
+    const gcd = (a: bigint, b: bigint): bigint => {
+      if (a < 0n) a = -a;
+      while (b) [a, b] = [b, a % b];
+      return a;
+    };
+    const of = (n: bigint, d: bigint): Q => {
+      if (d < 0n) [n, d] = [-n, -d];
+      const g = gcd(n, d) || 1n;
+      return { n: n / g, d: d / g };
+    };
+    const q = (v: number): Q => {
+      const view = new DataView(new ArrayBuffer(8));
+      view.setFloat64(0, v);
+      const hi = view.getUint32(0), exp = (hi >>> 20) & 0x7ff;
+      const m = ((BigInt(hi & 0xfffff) << 32n) | BigInt(view.getUint32(4))) | (exp === 0 ? 0n : 1n << 52n);
+      const e = (exp === 0 ? 1 : exp) - 1075, s = hi >>> 31 ? -1n : 1n;
+      return e >= 0 ? of(s * (m << BigInt(e)), 1n) : of(s * m, 1n << BigInt(-e));
+    };
+    const add = (a: Q, b: Q) => of(a.n * b.d + b.n * a.d, a.d * b.d);
+    const sub = (a: Q, b: Q) => of(a.n * b.d - b.n * a.d, a.d * b.d);
+    const mul = (a: Q, b: Q) => of(a.n * b.n, a.d * b.d);
+    const div = (a: Q, b: Q) => of(a.n * b.d, a.d * b.n);
+    const less = (a: Q, b: Q) => a.n * b.d < b.n * a.d;
+    const min = (a: Q, b: Q) => (less(a, b) ? a : b);
+    const max = (a: Q, b: Q) => (less(a, b) ? b : a);
+    // A double near a rational, within a part in 2^60 of it: enough to compare against bounds of a few u.
+    const num = (a: Q) => Number((a.n << 60n) / a.d) / 2 ** 60;
+    // The square root of a rational, to within 2^-200 of it.
+    const sqrt = (a: Q): Q => {
+      const v = (a.n << 400n) * a.d;
+      let r = BigInt(Math.floor(Math.sqrt(Number(v))));
+      if (r === 0n) r = 1n;
+      for (let i = 0; i < 200; i++) {
+        const next = (r + v / r) >> 1n;
+        if (next >= r) break;
+        r = next;
+      }
+      return of(r, a.d << 200n);
+    };
+    const ZERO = q(0), ONE = q(1), HALF = q(0.5);
+
+    // The relief's own height at a rational tile point: bilinear over the query grid heightAt reads (test-only access).
+    type Grid = { xs: number[]; ys: number[]; heights: Float32Array; gw: number };
+    const exactHeight = (relief: Ground3D, tx: Q, ty: Q): Q => {
+      const g = relief as unknown as Grid;
+      const cell = (axis: number[], v: Q): [number, Q] => {
+        let k = 0;
+        while (k + 2 < axis.length && !less(v, q(axis[k + 1]!))) k++;
+        return [k, div(sub(v, q(axis[k]!)), sub(q(axis[k + 1]!), q(axis[k]!)))];
+      };
+      const [i, f] = cell(g.xs, tx), [j, v] = cell(g.ys, ty), at = (a: number, b: number) => q(g.heights[b * g.gw + a]!);
+      const lerp = (a: Q, b: Q, t: Q) => add(a, mul(sub(b, a), t));
+      return lerp(lerp(at(i, j), at(i + 1, j), f), lerp(at(i, j + 1), at(i + 1, j + 1), f), v);
+    };
+
+    const engine = new NullEngine(), scene = new Scene(engine);
+    try {
+      // Rows that weigh x, y and z alone, so each coordinate's rounding meets only its own share of the bound; and rows
+      // that weigh them together.
+      const alone: Clip = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]];
+      const together: Clip = [[0.8, -2.5, 1.3, 40], [-0.05, 3, 0.7, -12], [0.02, 0.4, -0.9, 9]];
+      const random = rng(744);
+      let worstZ = 0;
+      // [board width, height, the line's ends]: across the last two rows of a 192-row board, where tile y needs 8 bits
+      // left of the point, and near the left edge of a 256 x 32 board, where heightAt's grid index needs as many.
+      for (const [mapW, mapH, lines] of [
+        [128, 192, [[8.5, 190.5, 8.5, 191.5], [8.5, 190.5, 11.5, 191.5]]],
+        [256, 32, [[0.5, 30.5, 2.5, 31.5], [0.5, 0.5, 1.5, 2.5], [0.5, 30.5, 60.5, 31.5]]],
+      ] as const) {
+        const relief = new Ground3D(scene, mapW, mapH, 2), mH = q(mapH);
+        for (const [ax, ay, bx, by] of lines) {
+          // Samples along the line as lineDots takes them, n of them.
+          const n = 2 ** 40 + 7;
+          const tx = (i: number) => ax + (bx - ax) * (i / n), ty = (i: number) => ay + (by - ay) * (i / n);
+          for (const clip of [alone, together]) {
+            const spans = groundSpan(clip, relief, mapH);
+            // The bound the comment states, 32u of each row's magnitudes: half of error() over the whole line.
+            const bound = spans.error(ax, ay, bx, by).map((e) => e / 2);
+            const project = (x: Q, y: Q, z: Q) => clip.map((r) => add(add(add(mul(x, q(r[0])), mul(y, q(r[1]))), mul(z, q(r[2]))), q(r[3])));
+            for (let k = 0; k < 60; k++) {
+              const i = k === 0 ? 0 : Math.floor(random() * (n - 2000)), j = k === 0 ? n : i + 1 + Math.floor(random() * (k % 2 ? 1000 : n - i - 1));
+              const [sx, sy, ex, ey] = [tx(i), ty(i), tx(j), ty(j)];
+              const got = spans.span(sx, sy, ex, ey);
+              const A = [q(sx), q(sy)], B = [q(ex), q(ey)], D = [sub(B[0]!, A[0]!), sub(B[1]!, A[1]!)];
+              const at = (t: Q) => [add(A[0]!, mul(D[0]!, t)), add(A[1]!, mul(D[1]!, t))] as const;
+              const want: Q[][] = [];
+              if (got.curve) {
+                // The exact pieces: cut where the exact segment crosses the grid's lines.
+                const g = relief as unknown as Grid, cuts: Q[] = [];
+                for (const [axis, a, b, c] of [[g.xs, sx, ex, 0], [g.ys, sy, ey, 1]] as const) {
+                  if (a === b) continue;
+                  for (const line of axis) if (line > Math.min(a, b) && line < Math.max(a, b)) cuts.push(div(sub(q(line), A[c]!), D[c]!));
+                }
+                cuts.sort((p, r) => (less(p, r) ? -1 : 1));
+                let t0 = ZERO, h0 = exactHeight(relief, A[0]!, A[1]!);
+                want.push(project(A[0]!, h0, sub(mH, A[1]!)));
+                for (const t1 of [...cuts, ONE]) {
+                  const [mx, my] = at(mul(add(t0, t1), HALF)), [px, py] = at(t1), h1 = exactHeight(relief, px, py);
+                  want.push(project(mx, sub(add(exactHeight(relief, mx, my), exactHeight(relief, mx, my)), mul(add(h0, h1), HALF)), sub(mH, my)), project(px, h1, sub(mH, py)));
+                  [t0, h0] = [t1, h1];
+                }
+              } else {
+                // The exact hull: the ends' heights, widened by slope over half the line.
+                const ha = exactHeight(relief, A[0]!, A[1]!), hb = exactHeight(relief, B[0]!, B[1]!), mid = mul(add(ha, hb), HALF);
+                const band = mul(mul(q(relief.slope), sqrt(add(mul(D[0]!, D[0]!), mul(D[1]!, D[1]!)))), HALF);
+                const lo = min(min(ha, hb), sub(mid, band)), hi = max(max(ha, hb), add(mid, band));
+                for (const [x, y, h] of [[A[0]!, A[1]!, lo], [A[0]!, A[1]!, hi], [B[0]!, B[1]!, lo], [B[0]!, B[1]!, hi]] as const) want.push(project(x, h, sub(mH, y)));
+              }
+              expect(got.points.length).toBe(want.length);
+              got.points.forEach((p, m) => {
+                for (let r = 0; r < 3; r++) {
+                  const off = Math.abs(num(sub(q(p[r]!), want[m]![r]!)));
+                  expect(off).toBeLessThanOrEqual(bound[r]!);
+                  if (clip === alone && r === 2 && m % 2 === 1 && mapH === 192) worstZ = Math.max(worstZ, off);
+                }
+              });
+            }
+          }
+        }
+      }
+      // The tall board's control points do round by more than 32u of the old z magnitude, max |mapH - ty| + 1 = 2.5 tiles.
+      expect(worstZ).toBeGreaterThan(32 * 2.5 * 2 ** -53);
+    } finally {
+      engine.dispose();
+    }
+  }, 60_000);
+
   it("matches direct overlap checks even across a cell boundary just beyond the screen", () => {
     const w = 382, h = 254;
     const blocked = [

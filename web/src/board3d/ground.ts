@@ -327,6 +327,11 @@ export class Ground {
    * between two points can stray from their heights, as a LINE mark's dots are bounded on screen (words.ts groundSpan).
    */
   readonly slope: number;
+  /**
+   * How far heightAt's own rounding reaches, in tiles, past u (|tx| + |ty|) at a tile point on the board (words.ts
+   * Relief): within 4u |h| + u slope (|tx| + |ty| + reach) of the relief's height h there.
+   */
+  readonly reach: number;
   readonly margin: number;
   readonly mapW: number;
   readonly mapH: number;
@@ -365,6 +370,22 @@ export class Ground {
       slope = Math.max(slope, Math.hypot(sx, sy));
     }
     this.slope = slope;
+    // At a point in cell k of an axis, gridIndex's k + f is rounded within u (k + 1) cells and f within 3u of a cell, so
+    // heightAt reads a point within u cell (k + 4) of it along that axis, which past the point's own coordinate (at least
+    // the cell's start, and 0, on the board) is the most below over the cells the board covers. Its bilinear sum is within
+    // 4u |h| + 5u slope cell, the widest such cell.
+    let reach = 0, widest = 0;
+    for (const [axis, side] of [[this.xs, mapW], [this.ys, mapH]] as const) {
+      let most = 0;
+      for (let k = 0; k + 1 < axis.length; k++) {
+        const a = axis[k]!, b = axis[k + 1]!;
+        if (b <= 0 || a > side) continue;
+        widest = Math.max(widest, b - a);
+        most = Math.max(most, (b - a) * (k + 4) - Math.max(0, a));
+      }
+      reach += most;
+    }
+    this.reach = reach + 5 * widest;
 
     const xs = groundAxis(mapW / physicalScale, per, denseMargin / physicalScale, margin / physicalScale).map(x => x * physicalScale);
     const ys = groundAxis(mapH / physicalScale, per, denseMargin / physicalScale, margin / physicalScale).map(y => y * physicalScale);
