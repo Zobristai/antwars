@@ -356,6 +356,28 @@ describe("in a browser, a four-colony match's colony names", () => {
   }
 });
 
+it.each([1280, 390])("fits an order in the open four-colony History at %i px", async width => {
+  const wide = width === 1280;
+  const { host, hud } = mounted(wide);
+  const frame = quadFrame();
+  const intent = "guard the colony while the other workers gather food";
+  frame.commands.push({ id: 1, tick: TICK, agent: 0, colony: 0, call: "order", accepted: true,
+    order: { kind: "attack", tileX: 4, tileY: 3, intent } });
+  hud.update(view(frame));
+  one(host, "sb-history").click();
+  const page = await browser.newPage({ viewport: { width, height: 844 } });
+  try {
+    await page.setContent(`<!doctype html>${root()}<head><style>${STYLES}</style></head><body><div class="aw-hud">${markup(host)}</div></body></html>`);
+    const history = page.locator(wide ? ".sb-history-strip" : ".d1-team.is-history-open");
+    const words = history.locator(".d1-tl-entry > p.d1-tl-what").filter({ hasText: intent });
+    expect(await words.isVisible()).toBe(true);
+    expect(await words.evaluate(p => {
+      const box = p.getBoundingClientRect(), row = p.parentElement!.getBoundingClientRect();
+      return box.left >= row.left - 0.5 && box.right <= row.right + 0.5 && p.scrollWidth <= p.clientWidth + 1;
+    })).toBe(true);
+  } finally { await page.close(); hud.destroy(); }
+});
+
 describe("the single-line state and separate match metadata", () => {
   for (const width of [390, 320]) {
     it(`keeps LIVE and waiting together, with all metadata available at ${width}px`, async () => {

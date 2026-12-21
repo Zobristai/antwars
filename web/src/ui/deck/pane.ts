@@ -861,6 +861,9 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
         lastSeed = seed;
         const anchor = captureScrollAnchor();
         for (const colony of colonies) writeHistory(colony, gameHistory(frame, colony, seed));
+        // Keep overflow-anchor: auto on the wide strip and narrow scroller for ordinary layout shifts.
+        // The browser may anchor elsewhere, so after a prepend correct scrollTop only for the visible
+        // History row's remaining movement, not the full height of the new rows.
         if (anchor && anchor.node.isConnected) {
           const delta = anchor.node.getBoundingClientRect().top - anchor.top;
           if (Math.abs(delta) > 0.5) anchor.scroller.scrollTop += delta;
