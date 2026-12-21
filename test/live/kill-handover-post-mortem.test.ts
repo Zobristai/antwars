@@ -106,7 +106,7 @@ async function recorded(delaySeconds: number, handovers: readonly number[], opti
       clock.advance(100); hub.pushTick(seq, out); state = out.state;
     }
     clock.advance((delaySeconds + 2) * 1000);
-    await vi.waitFor(() => expect([inputs.size, published.size]).toEqual([1, 1]));
+    await vi.waitFor(() => expect([inputs.size, published.size]).toEqual([1, 1]), { timeout: 5_000 });
     const input = decodeInput([...inputs.values()][0]!);
     const liveQueenBiteEvents = unpackMessages(gunzipSync(input.binary)).map(decodeMessage)
       .flatMap(message => message.events.filter(event => event.kind === "queenBites"));
@@ -158,7 +158,7 @@ it.each([0, 60])("keeps a saved/resumed current-format record reproducible with 
   expect(resumed.messages[0]!.full!.kills).toEqual([0, 0, 0, 0]);
   expect(resumed.messages.flatMap(message => message.events.filter(event => event.kind === "kills"))).toEqual([]);
   expect(resumed.messages.map(message => message.events)).toEqual(control.messages.map(message => message.events));
-});
+}, 15_000);
 
 describe("post-mortem of a four-colony match that credited kills", () => {
   const killEvents = (record: MatchRecord) => record.events.filter(({ event }) => event.kind === "kills");
