@@ -1,89 +1,9 @@
-/** Public default, loop-free fallback, and renderer-explicit capture contracts. */
+/** Quality sampling, capture and entrypoint contracts of the page's one board. Starting it: web/src/board3d/view.test.ts. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { captureQuery } from "../../web/capture/browser.ts";
-import { boardMode, fallbackUrl, runBoard, type Starters } from "../../web/src/webgl2.ts";
 import { QualityController, TIERS, WINDOW } from "../../web/src/board3d/quality.ts";
 import { createQualitySampler } from "../../web/src/board3d/main3d.ts";
-
-const origin = "https://example.test/";
-
-function page(href: string, options: { webgl2?: boolean; load3d?: () => Promise<void> } = {}) {
-  const starts: string[] = [];
-  const errors: unknown[] = [];
-  const state = { href, reloads: 0, messages: 0, rejected: false };
-  const starters: Starters = {
-    probe2: () => options.webgl2 ?? true,
-    start3d: async () => {
-      starts.push("3d");
-      await options.load3d?.();
-    },
-    start2d: async () => { starts.push("2d"); },
-    webglSupported: () => true,
-    show: () => { state.messages++; },
-    log: (error) => { errors.push(error); },
-    reject: () => { state.rejected = true; },
-    fallback2d: () => {
-      state.href = fallbackUrl(state.href);
-      state.reloads++;
-    },
-  };
-  const start = () => runBoard(boardMode(new URL(state.href).searchParams), starters);
-  return { state, starters, starts, errors, start };
-}
-
-describe("public board selection", () => {
-  it.each(["", "?board=3d", "?replay", "?replay&board=3d", "?match=7", "?board=unknown"])("%s starts 3D", async (query) => {
-    const p = page(`${origin}${query}`);
-    await p.start();
-    expect(p.starts).toEqual(["3d"]);
-    expect(p.state.reloads).toBe(0);
-  });
-
-  it.each(["?board=2d", "?board=2d&replay", "?board=2d&match=7"])("%s starts 2D without probing or loading 3D", async (query) => {
-    const p = page(`${origin}${query}`);
-    p.starters.probe2 = () => { throw new Error("2D must not probe WebGL2"); };
-    await p.start();
-    expect(p.starts).toEqual(["2d"]);
-    expect(p.state.messages).toBe(0);
-  });
-
-  it.each(["", "?board=3d", "?replay"])("%s starts 2D directly when WebGL2 is missing, without an error message or reload", async (query) => {
-    const p = page(`${origin}${query}`, { webgl2: false });
-    await p.start();
-    expect(p.starts).toEqual(["2d"]);
-    expect(p.errors).toEqual([]);
-    expect(p.state).toMatchObject({ reloads: 0, messages: 0, rejected: false });
-  });
-
-  it("an import failure reloads just once, then starts 2D with the same match, replay and capture parameters", async () => {
-    const fail = new TypeError("Failed to fetch dynamically imported module");
-    const href = `${origin}?match=7&replay&recording=fixture&capture=1&tilt=0&trails=0#board`;
-    const p = page(href, { load3d: () => Promise.reject(fail) });
-    await p.start();
-    expect(p.errors).toEqual([fail]);
-    const after = new URL(p.state.href);
-    expect(after.searchParams.get("board")).toBe("2d");
-    after.searchParams.delete("board");
-    expect([...after.searchParams]).toEqual([...new URL(href).searchParams]);
-    expect(after.hash).toBe("#board");
-    await p.start();
-    expect(p.starts).toEqual(["3d", "2d"]);
-    expect(p.state).toMatchObject({ reloads: 1, messages: 0, rejected: false });
-  });
-
-  it.each([origin, `${origin}?board=3d`, `${origin}?board=2d`, `${origin}?board=3d&board=3d&replay&x=1&x=2#view`])("fallback is explicit and idempotent for %s", (href) => {
-    const next = fallbackUrl(href);
-    const url = new URL(next);
-    expect(url.searchParams.getAll("board")).toEqual(["2d"]);
-    expect(boardMode(url.searchParams)).toBe("2d");
-    expect(fallbackUrl(next)).toBe(next);
-    const original = new URL(href);
-    original.searchParams.delete("board");
-    url.searchParams.delete("board");
-    expect(url.toString()).toBe(original.toString());
-  });
-});
 
 describe("reconnect catch-up quality sampling", () => {
   it("excludes reconnect catch-up intervals without carrying their cost into the next frame", () => {
@@ -141,14 +61,12 @@ describe("capture renderer selection", () => {
     const replay = captureQuery({ recording: "ignored", replay: true, tilt: false });
     expect(replay.has("recording")).toBe(false);
     expect(replay.has("replay")).toBe(true);
-    expect(boardMode(replay)).toBe("2d");
   });
 
   it("stills --board 3d keeps selecting 3D, including a labelled replay", () => {
     for (const replay of [false, true]) {
       const query = captureQuery({ recording: "fixture", replay, tilt: true, board: "3d" });
       expect(query.get("board")).toBe("3d");
-      expect(boardMode(query)).toBe("3d");
     }
   });
 });
@@ -177,26 +95,30 @@ describe("entrypoint wiring", () => {
   // pass requires the HUD's Agents panel shown, its heading whole and clear on the screen.
   it("without WebGL the rest of the page works: the message's starter mounts the HUD with the message, and the stills pass requires the Agents panel", () => {
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
-    expect(main).toMatch(/show: \(\) => \{[^}]*showNeedsWebGL\(document\);[^}]*startWithoutBoard\(document\.getElementById\("aw-waiting"\)\)/);
+    expect(main).toMatch(/show: \(\) => \{[^}]*startWithoutBoard\(showNeedsWebGL\(document\)\)/);
     expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[\s\S]*new Overlays\(document\.body[\s\S]*overlays\.update\(frame\)[\s\S]*overlays\.mountHud\(\{ deck: false, replay: controls\?\.el \?\? null, teamView: null, waiting: message \}\)/);
     const stills = readFileSync(new URL("../../web/capture/stills.ts", import.meta.url), "utf8");
     expect(stills).toContain(`page.waitForSelector(".d2-agents-title"`);
     expect(stills).toContain("the Agents panel is not shown");
   });
 
-  it("context loss and a failed 3D board use the explicit-2D fallback; a slow one only lowers its quality", () => {
+  it("a lost context, a throw and a slow 3D board each take their own path, and none of them another board", () => {
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
     const three = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
-    expect(main).toContain("location.replace(fallbackUrl(location.href))");
-    expect(main).toContain("fallback: fallbackTo2d");
-    expect(main).toContain("fallback2d: fallbackTo2d");
-    expect(three).toContain("engine.onContextLostObservable.add(() => giveUp(");
-    expect(three).toContain("addEventListener(\"webglcontextlost\", () => giveUp(");
+    expect(three).toContain("engine.onContextLostObservable.add(() => giveUp(client.contextLost,");
+    expect(three).toContain("addEventListener(\"webglcontextlost\", () => giveUp(client.contextLost,");
+    // Watched before the source is awaited: a context lost while the match loads is not a blank board for good.
+    expect(three.indexOf("engine.onContextLostObservable.add(")).toBeLessThan(three.indexOf("await openSource("));
+    // Told a match known already before there is a context to lose.
+    expect(three.indexOf("client.matchKnown(known)")).toBeGreaterThan(-1);
+    expect(three.indexOf("client.matchKnown(known)")).toBeLessThan(three.indexOf("new Engine("));
+    expect(three.slice(three.indexOf("export async function start3d("), three.indexOf("client.matchKnown(known)"))).not.toContain("await");
+    expect(three).toContain('giveUp(client.failed, "it threw while running")');
     expect(three).toContain("if (gaveUp) return");
-    expect(three).toContain("client.fallback(why)");
-    expect(main).toContain('console.warn(`3D board: ${reason}; reloading as the 2D board`)');
-    expect(main).toContain('const fallbackTo2d = (reason = "it failed to start")');
-    expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
     expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');
+    expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
+    expect(main).toContain("contextLost, failed: reloadWithoutBoard, matchKnown: id => { shownMatch = id; }, keepMatch: keep => { handOver = keep; }, isRecoveryReload: () => recovering");
+    // Nothing starts the 2D board.
+    expect(main).not.toMatch(/(?<!async function )\bstart\(/);
   });
 });

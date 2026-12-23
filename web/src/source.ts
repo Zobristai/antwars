@@ -1,4 +1,4 @@
-/** One source contract shared by 3D, 2D and boardless spectator playback. */
+/** One source contract shared by spectator playback with a board and without one. */
 import type { StreamMessage } from "../../src/live/format.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
 import { openPreparedFeed, type PreparedFeed } from "./feed.ts";
@@ -15,8 +15,6 @@ import { inviteRecordingRequest, lobbyRecordingPath } from "./invite-recording.t
 import { restateRatings, storedReplayRatings } from "./replay-ratings.ts";
 import { liveStarting } from "./waiting.ts";
 import { keep } from "./ui/format.ts";
-import { boardMode, type BoardMode } from "./webgl2.ts";
-import { MANUAL_3D_PARAM, RETRY_3D_PARAM } from "./3d-recovery.ts";
 
 /** Bound discovery and the initial stream wait while a recording can stand in. */
 export const CONNECT_MS = 2000;
@@ -28,13 +26,17 @@ export const FALLBACK_HANDOVER_MS = 60_000;
 interface RendererHandover { lobbyId: string; route: string; at: number; delaySeconds?: number }
 function fallbackRoute(params: URLSearchParams, pathname: string): string {
   const copy = new URLSearchParams(params);
-  copy.delete("board"); copy.sort();
+  copy.sort();
   return `${pathname}?${copy}`;
 }
-function consumeRendererHandover(view: Window | null, params: URLSearchParams): RendererHandover | null {
+/** Forget what the page before this one handed over: it is for one page only. */
+function forget(view: Window | null, key: string): void {
+  try { view?.sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
+}
+/** The live match a recovery reload handed to this page, left in place for openSource to take. */
+function pendingRendererHandover(view: Window | null, params: URLSearchParams): RendererHandover | null {
   try {
     const raw = view?.sessionStorage.getItem(FALLBACK_HANDOVER_KEY);
-    view?.sessionStorage.removeItem(FALLBACK_HANDOVER_KEY);
     if (!raw || params.has("replay") || params.has("recording")) return null;
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null ||
@@ -48,58 +50,53 @@ function consumeRendererHandover(view: Window | null, params: URLSearchParams): 
   } catch { return null; }
 }
 
-/** Carry a replay position across a board switch or an explicit 2D recovery reload, not an ordinary refresh. */
+/** Carry a replay position across a recovery reload, not an ordinary refresh. */
 export const REPLAY_POSITION_KEY = "antwar-replay-position";
-interface ReplayPosition { recordingId?: string; recover2d?: true; route: string; board: BoardMode; positionMs: number; at: number }
-function rememberReplayPosition(view: Window | null, params: URLSearchParams, positionMs: number, recover2d: boolean, storedId: string | null): void {
-  // A bare link needs the selected match as well as its position; an ordinary refresh ignores the handover.
+interface ReplayPosition { recordingId?: string; route: string; positionMs: number; at: number }
+function rememberReplayPosition(view: Window | null, params: URLSearchParams, positionMs: number, storedId: string | null): void {
+  // A bare link needs the selected match as well as its position.
   const recordingId = params.get("replay") === "" ? storedId ?? undefined : undefined;
   if (!view || (!recordingId && !(positionMs > 0))) return;
   try {
     view.sessionStorage.setItem(REPLAY_POSITION_KEY, JSON.stringify({
-      route: fallbackRoute(params, view.location.pathname), board: recover2d ? "2d" : boardMode(params), ...(recover2d && { recover2d: true }), recordingId, positionMs, at: wallClockNow(),
+      route: fallbackRoute(params, view.location.pathname), recordingId, positionMs, at: wallClockNow(),
     } satisfies ReplayPosition));
-  } catch { /* Storage is optional: without it the other board starts the replay from its beginning. */ }
+  } catch { /* Storage is optional: without it the reloaded page starts the replay from its beginning. */ }
 }
-/** The stored position this page would resume: this replay, recent and past the start, from a board switch or recovery. */
-function pendingReplayPosition(raw: string | null | undefined, view: Window | null, params: URLSearchParams): ReplayPosition | null {
-  if (!raw) return null;
-  const value: unknown = JSON.parse(raw);
-  if (typeof value !== "object" || value === null ||
-    !("route" in value) || value.route !== fallbackRoute(params, view?.location.pathname ?? "") ||
-    !("board" in value) || (value.board !== "2d" && value.board !== "3d") ||
-    (value.board === boardMode(params) && !(value.board === "2d" && "recover2d" in value && value.recover2d === true)) ||
-    !("at" in value) || typeof value.at !== "number" || !Number.isFinite(value.at) ||
-    wallClockNow() < value.at || wallClockNow() - value.at > FALLBACK_HANDOVER_MS ||
-    !("positionMs" in value) || typeof value.positionMs !== "number" || !Number.isFinite(value.positionMs) || value.positionMs < 0) return null;
-  let recordingId: string | undefined;
-  if ("recordingId" in value) {
-    if (params.get("replay") !== "" || typeof value.recordingId !== "string" || replayDate(value.recordingId) === null) return null;
-    recordingId = value.recordingId;
-  }
-  if (value.positionMs === 0 && !recordingId) return null;
-  return { route: value.route, board: value.board, recordingId, positionMs: value.positionMs, at: value.at };
-}
-function consumeReplayPosition(view: Window | null, params: URLSearchParams): ReplayPosition | null {
+/** The stored position this page resumes: this replay's, recent and past the start. openSource takes it, so a page that
+ * fails before then leaves it for the next one. */
+function pendingReplayPosition(view: Window | null, params: URLSearchParams): ReplayPosition | null {
   try {
     const raw = view?.sessionStorage.getItem(REPLAY_POSITION_KEY);
-    view?.sessionStorage.removeItem(REPLAY_POSITION_KEY);
-    return pendingReplayPosition(raw, view, params);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null ||
+      !("route" in value) || value.route !== fallbackRoute(params, view?.location.pathname ?? "") ||
+      !("at" in value) || typeof value.at !== "number" || !Number.isFinite(value.at) ||
+      wallClockNow() < value.at || wallClockNow() - value.at > FALLBACK_HANDOVER_MS ||
+      !("positionMs" in value) || typeof value.positionMs !== "number" || !Number.isFinite(value.positionMs) || value.positionMs < 0) return null;
+    let recordingId: string | undefined;
+    if ("recordingId" in value) {
+      if (params.get("replay") !== "" || typeof value.recordingId !== "string" || replayDate(value.recordingId) === null) return null;
+      recordingId = value.recordingId;
+    }
+    if (value.positionMs === 0 && !recordingId) return null;
+    return { route: value.route, recordingId, positionMs: value.positionMs, at: value.at };
   } catch { return null; }
 }
+
 /**
- * The 3D board is giving up before its source opened (a failed start, failed module loading, no WebGL2), so it never
- * took the position a board change passed it. Pass that position on to the 2D board as the 3D board's own.
- * Call on the 3D page, just before it becomes the 2D board; anything else is left as it is.
+ * The page's match as far as its link and what the last page handed it say, before openSource opens it: a link's own, the
+ * one a recovery reload keeps, or the one Watch reloaded to show. Null while Watch or a bare replay link has yet to
+ * choose (openSource's onMatch), and for a bundled recording or a local match.
  */
-export function carryReplayPositionToFallback(view: Window | null, params: URLSearchParams): void {
-  if (!view || boardMode(params) !== "3d") return;
-  const own = new URLSearchParams(params);
-  own.delete(RETRY_3D_PARAM); own.delete(MANUAL_3D_PARAM);
-  try {
-    const pending = pendingReplayPosition(view.sessionStorage.getItem(REPLAY_POSITION_KEY), view, own);
-    if (pending) view.sessionStorage.setItem(REPLAY_POSITION_KEY, JSON.stringify({ ...pending, board: "3d" } satisfies ReplayPosition));
-  } catch { /* Storage is optional: without it the 2D board starts the replay from its beginning. */ }
+export function knownMatch(view: Window, params: URLSearchParams): string | null {
+  if (params.has("replay")) return params.get("replay") || (pendingReplayPosition(view, params)?.recordingId ?? null);
+  if (params.get("recording")) return null;
+  if (params.has("lobby")) return params.get("lobby") || null;
+  const kept = pendingRendererHandover(view, params);
+  if (kept) return kept.lobbyId;
+  try { return view.sessionStorage.getItem(HANDOVER_KEY); } catch { return null; }
 }
 
 /** A dropped feed changes source only after repeated confirmed catalog absence. */
@@ -277,11 +274,14 @@ export const LOBBY_SCREENS: LobbyScreens = {
 };
 
 type SourceOptions = NonNullable<Parameters<typeof openPreparedFeed>[3]> & {
-  /** The active 2D renderer is replacing this document after context loss, even if discovery is still pending. */
+  /** The failed board is replacing this document, even if discovery is still pending. */
   isRecoveryReload?: () => boolean;
+  /** Told the page's match once chosen, which for a live match is before its first frame: the replay's stored id, else the
+   * live lobby's. Never called for a bundled recording or a local match. What is known sooner: knownMatch. */
+  onMatch?: (id: string) => void;
 };
 
-export async function openSource(params: URLSearchParams, clock: { now(): number }, doc: Document, reject: (error: Error) => void, { isRecoveryReload, ...liveOptions }: SourceOptions = {}, screens: LobbyScreens = LOBBY_SCREENS): Promise<SpectatorSource | null> {
+export async function openSource(params: URLSearchParams, clock: { now(): number }, doc: Document, reject: (error: Error) => void, { isRecoveryReload, onMatch, ...liveOptions }: SourceOptions = {}, screens: LobbyScreens = LOBBY_SCREENS): Promise<SpectatorSource | null> {
   const replay = params.has("replay");
   let storedId = replay ? params.get("replay") || null : null;
   const name = replay ? null : params.get("recording");
@@ -290,8 +290,10 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
   // Numeric main-match links now enter ordinary Watch discovery, never a retired route.
   const automatic = !replay && !name && !params.has("lobby") && !local;
   const view = doc.defaultView;
-  const rendererHandover = consumeRendererHandover(view, params);
-  const handover = replay ? consumeReplayPosition(view, params) : null;
+  const rendererHandover = pendingRendererHandover(view, params);
+  forget(view, FALLBACK_HANDOVER_KEY);
+  const handover = replay ? pendingReplayPosition(view, params) : null;
+  if (replay) forget(view, REPLAY_POSITION_KEY);
   let resumeAt = handover?.positionMs || null;
   let resumeGeneration: number | null = null;
   let feed: PreparedFeed | null = null;
@@ -316,7 +318,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     abort.abort(); clearTimeout(connectTimer); clearTimeout(recordingTimer);
     closeStatus?.(); recording?.close(); feed?.link.close();
   };
-  /** What the next document reads (consumeRendererHandover) to watch the same live match, whatever its catalog says. */
+  /** What the next document reads (pendingRendererHandover) to watch the same live match, whatever its catalog says. */
   const liveHandover = (lobbyId: string): RendererHandover =>
     ({ lobbyId, route: fallbackRoute(params, view?.location.pathname ?? ""), at: wallClockNow(), delaySeconds });
   const reload = (handover = false) => {
@@ -341,6 +343,10 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     abort.signal.addEventListener("abort", () => resolve(null), { once: true });
   });
   const fail = (error: Error) => { if (!abort.signal.aborted) { recordingError(doc, error); reject(error); } };
+  const tellMatch = () => {
+    const id = replay || fallback !== null ? storedId : name ? null : rendererHandover?.lobbyId ?? selected?.lobbyId ?? params.get("lobby");
+    if (id) onMatch?.(id);
+  };
   // Only startup is timed out, not a large recording's paced, backpressured download.
   const standIn = async (path: string, replayId: string | null) => {
     const startup = new AbortController();
@@ -369,6 +375,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     }
     if (abort.signal.aborted) return null;
     if (storedId === null) { noStoredReplays(doc); return null; }
+    tellMatch();
     try { return await standIn(replayPath(new URLSearchParams({ replay: storedId })), storedId); }
     catch (error) {
       closeRecording(); storedId = null;
@@ -376,15 +383,14 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       return null;
     }
   };
-  // Leaving an explicit replay keeps its position for a board switch or a recovery reload.
+  // A recovery reload keeps an explicit replay's position; leaving it any other way does not.
   view?.addEventListener("pagehide", () => {
-    if (replay) {
-      const recovery = isRecoveryReload?.() ?? false;
+    if (replay && isRecoveryReload?.()) {
       // During a seek the decoder starts again at zero. Hand over the viewer's target, not that cursor.
       const seekTarget = recording?.seekTarget ?? null;
       // While the length is loading, keep the pending resume. If discovery failed, playback continued without it.
       const pending = recording?.duration === null && recording.durationError !== null ? null : resumeAt;
-      rememberReplayPosition(view, params, seekTarget ?? pending ?? recording?.position ?? 0, recovery, storedId);
+      rememberReplayPosition(view, params, seekTarget ?? pending ?? recording?.position ?? 0, storedId);
     } else if ((selected || rendererHandover) && isRecoveryReload?.()) {
       // Failed before this page's source opened (prepareFallback), as while the chosen match has yet to send a frame:
       // the next page still gets the same match, from Watch's choice here or else the page before.
@@ -438,6 +444,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       } catch { /* Optional. */ }
     }
     if (abort.signal.aborted) return null;
+    tellMatch();
     const replayParams = storedId ? new URLSearchParams({ replay: storedId }) : params;
     const liveLobbyId = rendererHandover?.lobbyId ?? (automatic ? selected?.lobbyId : params.get("lobby"));
     const path = replay ? (lobbyRecording ? lobbyRecordingPath(params) : replayPath(replayParams))
@@ -573,8 +580,8 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       linkState: () => state,
       take(realMs) {
         if (recording) {
-          // Resume a board change's position once the scrubber can seek (the recording's length is known). The target is
-          // kept until that seek has landed, so leaving mid-seek (another board change) passes it on, not the start.
+          // Resume a recovery reload's position once the scrubber can seek (the recording's length is known). The target is
+          // kept until that seek has landed, so a reload mid-seek passes it on, not the start.
           if (resumeAt !== null && resumeGeneration === null && recording.duration !== null) {
             recording.seek(resumeAt);
             resumeGeneration = recording.generation;

@@ -1,17 +1,17 @@
 /**
- * Which board the page starts and what it shows when none can start
- * (web/src/webgl2.ts), that the 3D board's code stays out of the 2D page
+ * Whether the page starts the 3D board and what stands in its place when it cannot
+ * (web/src/webgl2.ts), that the 3D board's code stays out of a page without one
  * (web/src/main.ts), and where the queens stand (web/src/board3d/nests.ts).
  *
- * The regressions these catch: the 2D page asking for WebGL2 or showing the message on a good
- * start; ?board=3d without WebGL2 starting the 3D board or showing a message instead of the 2D
- * board; the message replacing a board that failed for another reason; a board started, or an
- * error logged, with WebGL off; the WebGL2 probe leaking its context; a
- * static import pulling Babylon into the 2D page; queens drawn off their tiles.
+ * The regressions these catch: the 3D board started without WebGL2; the needs-WebGL message
+ * replacing a board that failed for another reason; an error logged with WebGL off; a second
+ * lost context reloading for ever; the WebGL2 probe leaking its context; a
+ * static import pulling Babylon into the first page load; queens drawn off their tiles.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { NEEDS_WEBGL_HEADING, boardMode, fallbackUrl, hasWebGL2, runBoard, type Starters } from "../webgl2.ts";
+import { describe, expect, it, vi } from "vitest";
+import { NO_BOARD_PARAM } from "../3d-recovery.ts";
+import { CONTEXT_LOST_KEY, LOST_AGAIN_MS, NEEDS_WEBGL_HEADING, hasWebGL2, lostContextLately, reloadAfterContextLoss, runBoard, type Starters } from "../webgl2.ts";
 import { queenTiles } from "./nests.ts";
 import { FAR_TOO_SLOW_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
 import { antLengthPx } from "../ants.ts";
@@ -21,8 +21,8 @@ import { ANT_BODY, COVER_MARGIN, FILL_HEIGHT, FILL_WIDTH, HERO_ALPHA, HERO_BETA,
 import { FALL_FILL, FALL_ZOOM, HOME_TILE_PX, fightLane, queensBox } from "../camera.ts";
 import { QUEEN_FRAME_TILES } from "../buffer.ts";
 
-/** Every starter recorded; start2d and start3d resolve unless told to fail. */
-function starters(o: { webgl2?: boolean; webgl?: boolean; fail2d?: Error; fail3d?: Error } = {}) {
+/** Every starter recorded; start3d resolves unless told to fail. */
+function starters(o: { webgl2?: boolean; lost?: boolean; fail3d?: Error } = {}) {
   const calls: string[] = [];
   const errors: { logged: unknown[]; rejected: unknown[] } = { logged: [], rejected: [] };
   const s: Starters = {
@@ -31,90 +31,135 @@ function starters(o: { webgl2?: boolean; webgl?: boolean; fail2d?: Error; fail3d
       calls.push("start3d");
       if (o.fail3d) throw o.fail3d;
     },
-    start2d: async () => {
-      calls.push("start2d");
-      if (o.fail2d) throw o.fail2d;
-    },
-    webglSupported: () => (calls.push("webglSupported"), o.webgl ?? true),
+    lostContext: () => o.lost ?? false,
     show: () => calls.push("show"),
-    fallback2d: () => calls.push("fallback2d"),
+    startWithoutBoard: () => calls.push("startWithoutBoard"),
     log: (e) => errors.logged.push(e),
     reject: (e) => errors.rejected.push(e),
   };
   return { s, calls, errors };
 }
 
-describe("board mode", () => {
-  it("defaults to 3D; only board=2d explicitly selects 2D", () => {
-    expect(boardMode(new URLSearchParams(""))).toBe("3d");
-    expect(boardMode(new URLSearchParams("match=4&tilt=0"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("board=2d"))).toBe("2d");
-    expect(boardMode(new URLSearchParams("board=3D"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("board=3d"))).toBe("3d");
-  });
-});
-
-describe("starting a board", () => {
-  it("2D: a good start asks whether WebGL is there, never for WebGL2, and shows no message", async () => {
+describe("starting the board", () => {
+  it.each(["", "match=4&tilt=0", "replay", "board=3d", "board=2d", "board=2d&replay&capture=1", "board=unknown"])("?%s starts 3D, whatever board an old link asks for", async query => {
     const { s, calls, errors } = starters();
-    await runBoard("2d", s);
-    expect(calls).toEqual(["webglSupported", "start2d"]);
+    await runBoard(new URLSearchParams(query), s);
+    expect(calls).toEqual(["probe2", "start3d"]);
     expect(errors).toEqual({ logged: [], rejected: [] });
   });
 
-  // Regression caught in the stills' WebGL-off pass (baseline to db23bd5): the 2D board started on Pixi's canvas
-  // renderer and threw reading renderer.gl, logged as a console error, before the message showed.
-  it("2D without WebGL: no board starts, nothing is logged, ready rejects with the needs-WebGL reason and the message shows", async () => {
-    const { s, calls, errors } = starters({ webgl: false });
-    await runBoard("2d", s);
-    expect(calls).toEqual(["webglSupported", "show"]);
+  it.each(["", "board=2d"])("without WebGL2 (?%s): no board starts and the message shows, nothing is logged, and ready rejects with that reason", async query => {
+    const { s, calls, errors } = starters({ webgl2: false });
+    await runBoard(new URLSearchParams(query), s);
+    expect(calls).toEqual(["probe2", "show"]);
     expect(errors.logged).toEqual([]);
     expect(errors.rejected).toEqual([expect.objectContaining({ message: NEEDS_WEBGL_HEADING })]);
   });
 
-  it("2D: a failed start while WebGL works shows no message, and the failure still propagates", async () => {
-    const fail = new Error("stream closed");
-    const { s, calls, errors } = starters({ webgl: true, fail2d: fail });
-    await runBoard("2d", s);
-    expect(calls).toEqual(["webglSupported", "start2d"]);
+  it("a failed start (its code fails to load, or it throws) leaves the page without a board and without the needs-WebGL message, and the failure propagates", async () => {
+    const fail = new TypeError("Failed to fetch dynamically imported module");
+    const { s, calls, errors } = starters({ fail3d: fail });
+    await runBoard(new URLSearchParams(), s);
+    expect(calls).toEqual(["probe2", "start3d", "startWithoutBoard"]);
     expect(errors).toEqual({ logged: [fail], rejected: [fail] });
   });
 
-  it("3D without WebGL2: the 3D start is not called, the 2D start is, and no message shows", async () => {
-    const { s, calls, errors } = starters({ webgl2: false });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "webglSupported", "start2d"]);
-    expect(errors).toEqual({ logged: [], rejected: [] });
+  // The browser may refuse a new context after a loss: the failure stands, never the message that WebGL is off.
+  it.each([true, false])("a page reloaded because its board failed starts none, and says why to ready (WebGL2 now: %s)", async webgl2 => {
+    const { s, calls, errors } = starters({ webgl2 });
+    await runBoard(new URLSearchParams(`replay&${NO_BOARD_PARAM}=1`), s);
+    expect(calls).toEqual(["startWithoutBoard"]);
+    expect(errors).toEqual({ logged: [], rejected: [expect.objectContaining({ message: "The 3D board failed" })] });
   });
 
-  it("3D with WebGL2: the 3D start is called and the 2D start is not", async () => {
-    const { s, calls } = starters({ webgl2: true });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "start3d"]);
-  });
-
-  it("3D without WebGL2 or WebGL: no board starts and the message shows, with nothing logged", async () => {
-    const { s, calls, errors } = starters({ webgl2: false, webgl: false });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "webglSupported", "show"]);
-    expect(errors.logged).toEqual([]);
-    expect(errors.rejected).toEqual([expect.objectContaining({ message: NEEDS_WEBGL_HEADING })]);
-  });
-
-  it("3D start failure (its code fails to load, or it throws): the page reloads as 2D, with no message and no rejection", async () => {
-    const fail = new TypeError("Failed to fetch dynamically imported module");
-    const { s, calls, errors } = starters({ webgl2: true, fail3d: fail });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "start3d", "fallback2d"]);
-    expect(errors).toEqual({ logged: [fail], rejected: [] });
+  it("the reload after a first lost context that gets no new one counts as a failed board, not as WebGL turned off", async () => {
+    const { s, calls, errors } = starters({ webgl2: false, lost: true });
+    await runBoard(new URLSearchParams("replay"), s);
+    expect(calls).toEqual(["probe2", "startWithoutBoard"]);
+    expect(errors).toEqual({ logged: [], rejected: [expect.objectContaining({ message: "The 3D board failed" })] });
   });
 });
 
-describe("the reload to 2D", () => {
-  it("sets board=2d and keeps every other parameter", () => {
-    expect(fallbackUrl("http://localhost:4718/index.html?recording=sample&capture=1&board=3d&tilt=1")).toBe("http://localhost:4718/index.html?recording=sample&capture=1&board=2d&tilt=1");
-    expect(fallbackUrl("https://example.test/?board=3d&frametime=1&match=7")).toBe("https://example.test/?board=2d&frametime=1&match=7");
-    expect(fallbackUrl("https://example.test/?board=3d")).toBe("https://example.test/?board=2d");
+describe("a lost graphics context", () => {
+  function tab(o: { broken?: "read" | "write" } = {}) {
+    const saved = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => { if (o.broken === "read") throw new Error("denied"); return saved.get(key) ?? null; },
+      setItem: (key: string, value: string) => { if (o.broken) throw new Error("denied"); saved.set(key, value); },
+    };
+    const location = { pathname: "/", search: "?watch=1" } as Location;
+    return { saved, location, view: { sessionStorage: storage as unknown as Storage, location } };
+  }
+
+  it("reloads the board once, not again within a minute of the last loss, and again after that", () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const { view } = tab();
+      expect(lostContextLately(view)).toBe(false);
+      expect(reloadAfterContextLoss(view, "one")).toBe(true);
+      vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
+      expect(lostContextLately(view)).toBe(true);
+      expect(reloadAfterContextLoss(view, "one")).toBe(false);
+      // Measured from the last loss, not from the last reload.
+      vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
+      expect(reloadAfterContextLoss(view, "one")).toBe(false);
+      vi.advanceTimersByTime(LOST_AGAIN_MS);
+      expect(lostContextLately(view)).toBe(false);
+      expect(reloadAfterContextLoss(view, "one")).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["read", "write"] as const)("never reloads when storage cannot be %s: a second loss could not be told from the first", broken => {
+    expect(reloadAfterContextLoss(tab({ broken }).view, "one")).toBe(false);
+    expect(lostContextLately(tab({ broken }).view)).toBe(false);
+  });
+
+  it("counts a loss on another match as a first one, on the same page (Watch) or another", () => {
+    const { view, location } = tab();
+    expect(reloadAfterContextLoss(view, "one")).toBe(true);
+    expect(reloadAfterContextLoss(view, "two")).toBe(true);
+    location.search = "?replay=three";
+    expect(reloadAfterContextLoss(view, "three")).toBe(true);
+    // The browser that refuses this page a context did give one within the minute, whichever match had it.
+    expect(lostContextLately(view)).toBe(true);
+  });
+
+  it("remembers a match's loss through losses on other matches, and forgets each a minute after it", () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const { view, saved } = tab();
+      expect(reloadAfterContextLoss(view, "one")).toBe(true);
+      vi.advanceTimersByTime(20_000);
+      expect(reloadAfterContextLoss(view, "two")).toBe(true);
+      vi.advanceTimersByTime(20_000);
+      expect(reloadAfterContextLoss(view, "one")).toBe(false);
+      expect(reloadAfterContextLoss(view, "two")).toBe(false);
+      vi.advanceTimersByTime(LOST_AGAIN_MS);
+      expect(reloadAfterContextLoss(view, "two")).toBe(true);
+      expect(JSON.parse(saved.get(CONTEXT_LOST_KEY)!)).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("knows the same match at another address", () => {
+    const { view, location } = tab();
+    expect(reloadAfterContextLoss(view, "one")).toBe(true);
+    location.search = "?lobby=one";
+    expect(reloadAfterContextLoss(view, "one")).toBe(false);
+  });
+
+  it.each([[null, "one"], ["one", null], [null, null]])("goes by the page's address when a loss came before its match was known (%s, then %s)", (first, second) => {
+    const here = tab(), elsewhere = tab();
+    expect(reloadAfterContextLoss(here.view, first)).toBe(true);
+    expect(reloadAfterContextLoss(here.view, second)).toBe(false);
+    expect(reloadAfterContextLoss(elsewhere.view, first)).toBe(true);
+    elsewhere.location.search = "?replay=other";
+    expect(reloadAfterContextLoss(elsewhere.view, second)).toBe(true);
+  });
+
+  it.each(["not a record", "1000000", "null", '{"at":1}', '[null,1,{"at":1}]'])("reloads over a malformed record: %s", record => {
+    const { view, saved } = tab();
+    saved.set(CONTEXT_LOST_KEY, record);
+    expect(reloadAfterContextLoss(view, "one")).toBe(true);
   });
 });
 

@@ -1,16 +1,19 @@
 /** Retry a failed module graph in a fresh document, once. The build's pre-entry
- * import map gives retry/manual-return graphs fresh URLs (including dependencies):
+ * import map gives a retry's graph fresh URLs (including dependencies):
  * WebKit can retain failed module URLs even across navigation. No storage is used.
  */
 export const RETRY_3D_PARAM = "aw-3d-retry";
-export const MANUAL_3D_PARAM = "aw-3d-manual";
+/** The 3D board failed after it had begun to start: the fresh document runs the page without a board. Removed on load,
+ * so the viewer's own refresh tries 3D again. */
+export const NO_BOARD_PARAM = "aw-3d-off";
 export const RETRY_3D_DELAY_MS = 750;
 
-export function clear3dRetryUrl(href: string): string {
+/** The page's own address, without either marker. */
+export function clear3dMarkersUrl(href: string): string {
   const url = new URL(href);
-  if (!url.searchParams.has(RETRY_3D_PARAM) && !url.searchParams.has(MANUAL_3D_PARAM)) return href;
+  if (!url.searchParams.has(RETRY_3D_PARAM) && !url.searchParams.has(NO_BOARD_PARAM)) return href;
   url.searchParams.delete(RETRY_3D_PARAM);
-  url.searchParams.delete(MANUAL_3D_PARAM);
+  url.searchParams.delete(NO_BOARD_PARAM);
   return url.toString();
 }
 
@@ -18,15 +21,13 @@ export function clear3dRetryUrl(href: string): string {
 export function retry3dUrl(href: string): string | null {
   const url = new URL(href);
   if (url.searchParams.has(RETRY_3D_PARAM)) return null;
-  url.searchParams.delete(MANUAL_3D_PARAM);
   url.searchParams.set(RETRY_3D_PARAM, "1");
   return url.toString();
 }
 
-export function returnTo3dUrl(href: string): string {
-  const url = new URL(clear3dRetryUrl(href));
-  url.searchParams.set("board", "3d");
-  url.searchParams.set(MANUAL_3D_PARAM, "1");
+export function withoutBoardUrl(href: string): string {
+  const url = new URL(clear3dMarkersUrl(href));
+  url.searchParams.set(NO_BOARD_PARAM, "1");
   return url.toString();
 }
 

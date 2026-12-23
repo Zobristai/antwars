@@ -5,11 +5,11 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 
 /** Serialized into a classic script before any module or preload can resolve.
  * WebKit can retain a failed module URL across navigation. Give the entire graph
- * fresh identities on retry/manual return, not just its entry. No URL data is copied.
+ * fresh identities on retry, not just its entry. No URL data is copied.
  */
 export function install3dRecoveryMap(chunks: readonly string[]): void {
   const params = new URL(location.href).searchParams;
-  if (!params.has("aw-3d-retry") && !params.has("aw-3d-manual")) return;
+  if (!params.has("aw-3d-retry")) return;
   const nonce = [...crypto.getRandomValues(new Uint32Array(4))].map(n => n.toString(16)).join("-");
   const imports: Record<string, string> = Object.create(null);
   for (const chunk of chunks) {
