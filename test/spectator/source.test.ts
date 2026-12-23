@@ -511,14 +511,13 @@ it("a finished lobby's link replaces the page with that match's public replay li
   } finally { h.cleanup(); }
 });
 
-it("a finished lobby's link opened on the 2D board keeps the 2D board in its replay link", async () => {
+it("an old 2D link to a finished lobby opens its replay without the board choice", async () => {
   const h = handoverClient(false, 0, true);
   try {
-    // board=2d, chosen by the viewer or set by the 3D board's fallback reload.
     Object.assign(h.location, { search: "?lobby=selected&board=2d" });
     h.finish();
     expect(await h.open({ board: "2d" })).toBeNull();
-    expect(h.location.replace).toHaveBeenCalledExactlyOnceWith(`/?replay=${encodeURIComponent(FINISHED_REPLAY)}&board=2d`);
+    expect(h.location.replace).toHaveBeenCalledExactlyOnceWith(`/?replay=${encodeURIComponent(FINISHED_REPLAY)}`);
     expect(h.reject).not.toHaveBeenCalled();
   } finally { h.cleanup(); }
 });

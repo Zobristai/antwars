@@ -35,11 +35,11 @@ const rowKinds = (tile: ElementPort) => tile.byClass("aw-tile")[0]!.children.fil
   .map(row => KINDS.find(kind => row.classes().includes(kind)) ?? row.className);
 
 describe("a top-match tile", () => {
-  it("is one link to its replay, keeping the board, with no media to play", () => {
+  it("is one link to its replay, without an old link's board choice, with no media to play", () => {
     const { doc } = dom();
     const tile = topMatchTile(doc, recording(), "?board=2d", "shown") as unknown as ElementPort;
     expect(tagged(tile, "a")).toHaveLength(1);
-    expect(link(tile).href).toBe("/?replay=2026-11-11T10-34-00-000Z-1&board=2d");
+    expect(link(tile).href).toBe("/?replay=2026-11-11T10-34-00-000Z-1");
     expect([...tagged(tile, "video"), ...tagged(tile, "img"), ...tagged(tile, "canvas"), ...tagged(tile, "button")]).toEqual([]);
   });
 

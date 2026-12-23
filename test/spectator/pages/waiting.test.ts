@@ -316,7 +316,7 @@ describe("house challenges on the Waiting card", () => {
     mounted.update(view({ status: "ready", rows: [] }));
     // The state line is unchanged; the offer is a line of its own, keeping the page's kept parameters (ui/format.ts keep).
     expect(card().byClass("d1p-state")[0]!.textContent).toBe("No agent waiting");
-    expect(links()).toEqual([["challenge a house handle", "/?page=leaderboard&mode=house-1v1&board=3d"]]);
+    expect(links()).toEqual([["challenge a house handle", "/?page=leaderboard&mode=house-1v1"]]);
     // The site's cyan button (deck.css .d1-agent-button), not the grey pill; no house slug on the card.
     expect(card().all().find(node => node.tag === "a")!.classes()).toEqual(["d1-agent-button"]);
     expect(card().textContent).not.toMatch(/antwars\//);
