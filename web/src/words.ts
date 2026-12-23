@@ -590,6 +590,9 @@ function nextUp(v: number): number {
   return d.getFloat64(0);
 }
 
+/** A ground LINE's visible dots. Its larger end dot is absent at or behind the 3D camera. */
+type GroundLine = { dots: [number, number][]; end: [number, number] | null };
+
 /**
  * The dotted line from a LINE mark's marker at screen (x, y) to its far end: points sampled in tile space between the
  * two tile centres and projected one by one through toScreen, so on the 3D board they follow the ground's relief, about
@@ -597,6 +600,10 @@ function nextUp(v: number): number {
  * Only the dots that reach screen (padded by a dot and its outline) are drawn, each at least LINE_DOT_MIN_GAP from the
  * dot drawn before it. Past 2^53 samples, where a double no longer holds each whole number, the samples are every
  * double below n.
+ *
+ * The sampling and work bound below count dots before filtering by depth. On the 3D board only dots with positive
+ * clip w are painted, but the others still count for spacing and the projected end still reserves its layout space.
+ * This keeps every dot and label in front of the camera where it was, even between the eye and the near plane.
  *
  * With a span (the 3D board's groundSpan) the samples are still taken in order, but a run of them is passed over whole
  * where its ground is proven past a bound: one side of the screen (on either side of the camera's depth-0 plane), the
@@ -636,12 +643,16 @@ function nextUp(v: number): number {
  * 10 + 8D + 27P: D + 1 taking a sample, D + 1 runs before those, 1 at the end, P / 14 + 1 runs over more than
  * SPAN_PIECES pieces, and 8P + 12P + 6(P + D + 1) rises through the edge, ring and end dot, and gap tests.
  */
-export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE, span?: GroundSpan): { dots: [number, number][]; end: [number, number] } | null {
-  const [ex, ey] = toScreen(end.tileX + 0.5, end.tileY + 0.5);
+export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: number; tileY: number }, x: number, y: number, toScreen: (tx: number, ty: number) => [number, number], screen: ScreenRect = EVERYWHERE, span?: GroundSpan): (GroundLine & { layoutEnd: [number, number] }) | null {
+  const bx = end.tileX + 0.5, by = end.tileY + 0.5;
+  const layoutEnd = toScreen(bx, by), [ex, ey] = layoutEnd;
   if (!Number.isFinite(ex) || !Number.isFinite(ey)) return null;
   const n = Math.max(1, Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step));
   const dots: [number, number][] = [];
-  if (!Number.isFinite(n)) return { dots, end: [ex, ey] };
+  // A span over a single tile point gives the very w that toScreen divided by, on a curve or in a hull.
+  const showEnd = !span || span.span(bx, by, bx, by).points[0]![2] > 0;
+  const line = { dots, end: showEnd ? layoutEnd : null, layoutEnd };
+  if (!Number.isFinite(n)) return line;
   const pad = LINE_DOTS.r + 2;
   const r = { x0: screen.x0 - pad, y0: screen.y0 - pad, x1: screen.x1 + pad, y1: screen.y1 + pad };
   const ring = MARK_DOT.ring + LINE_DOTS.r + 1, endRing = LINE_DOTS.endR + LINE_DOTS.r + 1;
@@ -652,8 +663,8 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
   const shown = ([dx, dy]: [number, number]): boolean => Number.isFinite(dx) && Number.isFinite(dy) && dx >= r.x0 && dx <= r.x1 && dy >= r.y0 && dy <= r.y1 && Math.hypot(dx - x, dy - y) >= ring && Math.hypot(dx - ex, dy - ey) >= endRing;
   // Whether a screen point is at least LINE_DOT_MIN_GAP from the last dot drawn.
   const clear = ([dx, dy]: [number, number]): boolean => last === null || Math.hypot(dx - last[0], dy - last[1]) >= LINE_DOT_MIN_GAP;
-  const draw = (p: [number, number]) => {
-    dots.push(p);
+  const draw = (p: [number, number], inFront = true) => {
+    if (inFront) dots.push(p);
     last = p;
   };
   // The sample after s: s + 1, or the next double where s is past the whole numbers a double holds.
@@ -663,7 +674,7 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
       const p = toScreen(tx(i), ty(i));
       if (shown(p) && clear(p)) draw(p);
     }
-    return { dots, end: [ex, ey] };
+    return line;
   }
 
   // The last sample, the largest below n.
@@ -796,7 +807,8 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
     if (passed(i, i) < 0) {
       const p = toScreen(tx(i), ty(i));
       if (shown(p)) {
-        if (clear(p)) draw(p);
+        // passed(i, i) left this sample's homogeneous point in over.
+        if (clear(p)) draw(p, over[2] > 0);
         else dense = true;
       }
       // The samples after i at the same tile point give the same screen point, so none of them is drawn.
@@ -823,7 +835,7 @@ export function lineDots(m: Pick<StreamMark, "tileX" | "tileY">, end: { tileX: n
     stride = Math.max(1, ok - i);
     i = after(ok);
   }
-  return { dots, end: [ex, ey] };
+  return line;
 }
 
 /**
@@ -1028,7 +1040,7 @@ export class Words {
   private points: { mark: StreamMark; x: number; y: number }[] = [];
   private pointById = new Map<number, { mark: StreamMark; x: number; y: number }>();
   /** Each live LINE mark's dotted line at the last layout, by mark id (lineDots). */
-  private lines = new Map<number, { dots: [number, number][]; end: [number, number] }>();
+  private lines = new Map<number, GroundLine>();
   /** Each air route at the last layout: its oldest mark, whose owner shades it; its drawn marks in chain order; its dashes (airRouteDashes). */
   private routes: { owner: StreamMark; marks: StreamMark[]; dashes: [number, number, number, number][] }[] = [];
   /** Marker footprints for damage chips, including the outer stroke on linked flyer patrol marks. */
@@ -1204,7 +1216,7 @@ export class Words {
   }
 
   /** Each LINE mark's dotted line drawn now: its mark, dots and far end on screen, for checks of what is on screen. */
-  drawnLines(): { id: number; dots: [number, number][]; end: [number, number] }[] {
+  drawnLines(): (GroundLine & { id: number })[] {
     return [...this.lines].map(([id, l]) => ({ id, dots: l.dots, end: l.end }));
   }
 
@@ -1290,8 +1302,8 @@ export class Words {
       const line = end === null ? null : lineDots(m, end, p.x, p.y, toScreen, screen, span);
       if (line === null) continue;
       this.lines.set(m.id, line);
-      const h = LINE_DOTS.endR + 3;
-      const r = { x0: line.end[0] - h, y0: line.end[1] - h, x1: line.end[0] + h, y1: line.end[1] + h };
+      const [ex, ey] = line.layoutEnd, h = LINE_DOTS.endR + 3;
+      const r = { x0: ex - h, y0: ey - h, x1: ex + h, y1: ey + h };
       dots.push(r);
     }
     this.dots = dots;
@@ -1415,7 +1427,7 @@ export class Words {
       const line = this.lines.get(m.id);
       if (line) {
         for (const [x, y] of line.dots) this.dotG.circle(x, y, LINE_DOTS.r).fill({ color: shade, alpha: a }).stroke({ width: 1.5, color: 0x000000, alpha: 0.7 * a });
-        this.dotG.circle(line.end[0], line.end[1], LINE_DOTS.endR).fill({ color: shade, alpha: a }).stroke({ width: 1.5, color: 0x000000, alpha: 0.8 * a });
+        if (line.end) this.dotG.circle(line.end[0], line.end[1], LINE_DOTS.endR).fill({ color: shade, alpha: a }).stroke({ width: 1.5, color: 0x000000, alpha: 0.8 * a });
       }
       // A flyer LINE mark's air segment, under its marker: the faint shadow on the ground, a post at each end up to the
       // bar, and the solid bar lifted above the ground, in the owner's shade on a dark casing at the marker's alpha.

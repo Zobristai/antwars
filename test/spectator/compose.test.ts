@@ -531,6 +531,41 @@ describe("marks as ground markers", () => {
     error: (ax, ay, bx, by) => lines.error(ax, ay, bx, by),
   });
 
+  it("keeps exactly the front dots of a ground LINE whose far end mirrors onto the screen behind the 3D camera", () => {
+    const w = 1280, h = 800, mapH = 96;
+    const pose: Pose = { alpha: -Math.PI / 2, beta: 1.35, radius: MIN_RADIUS, target: [50.5, 0, mapH - 45] };
+    const project = signedProjector(pose, w, h);
+    const ground = (tx: number, ty: number): [number, number] => {
+      const [x, y] = project(tx, 0, mapH - ty);
+      return [x, y];
+    };
+    const span = groundSpan(signedClip(pose, w, h), { heightAt: () => 0, slope: 0 }, mapH);
+    const line: StreamMark = { ...mark(3, 50, 40, 0), verb: "LINE", toTileX: 50, toTileY: 65 };
+    const [x, y] = ground(50.5, 40.5).map(Math.round);
+    const [ex, ey, depth] = project(50.5, 0, mapH - 65.5);
+    expect(depth).toBeLessThan(0);
+    expect(ex).toBeCloseTo(w / 2);
+    expect(ey).toBeGreaterThan(0);
+    expect(ey).toBeLessThan(h);
+
+    // Walk the original samples, including the mirrored ones in the spacing rule, before filtering by depth.
+    const n = Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step), pad = LINE_DOTS.r + 2;
+    const front: [number, number][] = [], mirrored: [number, number][] = [];
+    let last: [number, number] | undefined;
+    for (let i = 1; i < n; i++) {
+      const [px, py, d] = project(50.5, 0, mapH - (40.5 + 25 * (i / n)));
+      if (py < -pad || py > h + pad || Math.hypot(px - x, py - y) < MARK_DOT.ring + LINE_DOTS.r + 1 || Math.hypot(px - ex, py - ey) < LINE_DOTS.endR + LINE_DOTS.r + 1) continue;
+      if (last && Math.hypot(px - last[0], py - last[1]) < 0.5) continue;
+      last = [px, py];
+      (d > 0 ? front : mirrored).push(last);
+    }
+    expect(front.length).toBeGreaterThan(0);
+    expect(mirrored.length).toBeGreaterThan(0);
+    const words = new Words({ w, h });
+    words.projectMarkers(frameOf([line]), ground, "close", ground, span);
+    expect(words.drawnLines()).toEqual([{ id: line.id, dots: front, end: null }]);
+  });
+
   it("keeps a ground LINE's dots to those on screen when close 3D tilt puts its end next to the camera, and draws an ordinary pose's dots as before", () => {
     const w = 1280, h = 800, mapH = 96, screen = { x0: 0, y0: 0, x1: w, y1: h };
     const from = { tileX: 50, tileY: 40 }, to = { tileX: 52, tileY: 52 };
@@ -607,13 +642,20 @@ describe("marks as ground markers", () => {
       // from far above the screen to its middle and back: the one that lands on screen is drawn, as before.
       {
         const a = { tileX: 8, tileY: 19 }, b = { tileX: 8, tileY: 23 };
-        const { ground, span } = board({ alpha: -Math.PI / 2, beta: 1.16, radius: 6.5007615355256325, target: [8.5, 0, 79.28925171848717] }, new Ground3D(scene, 128, 96, 2), 96);
+        const pose: Pose = { alpha: -Math.PI / 2, beta: 1.16, radius: 6.5007615355256325, target: [8.5, 0, 79.28925171848717] };
+        const relief = new Ground3D(scene, 128, 96, 2);
+        const { ground, span } = board(pose, relief, 96);
         const [x, y] = marker(ground, a);
         const [ex, ey] = ground(b.tileX + 0.5, b.tileY + 0.5);
         expect(Math.ceil(Math.hypot(ex - x, ey - y) / LINE_DOTS.step)).toBe(48);
         const at = (i: number) => ground(a.tileX + 0.5, a.tileY + 0.5 + 4 * i / 48);
         expect([36, 37, 38, 39].map((i) => Math.round(at(i)[1]))).toEqual([-485, -459, 400, -550]);
         const before = samples(ground, a, b, x, y).filter(onScreen);
+        // In front of the eye, even though the camera's near plane at 0.5 would cut it off.
+        const row = 19.5 + 4 * 38 / 48;
+        const depth = signedProjector(pose, w, h)(8.5, relief.heightAt(8.5, row), 96 - row)[2];
+        expect(depth).toBeGreaterThan(0);
+        expect(depth).toBeLessThan(0.5);
         expect(before).toEqual([at(38)]);
         expect(lineDots(a, b, x, y, ground, screen, span)!.dots).toEqual(before);
       }
