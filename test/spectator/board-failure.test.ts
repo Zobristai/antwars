@@ -274,7 +274,7 @@ it("a failed board is said at once, while a live match has not sent its first fr
   const { page, close } = await open(withWebgl, 390, async page => {
     await page.route("**/assets/main3d-*", route => route.abort());
     await page.route("**/watch/status/soon", route => route.fulfill(json({ lobbyId: "soon", started: true, playbackFinished: false, delaySeconds: 60 })));
-    await page.route("**/watch/live/soon", () => {}); // Its delayed stream has released nothing yet.
+    await page.route("**/watch/live/soon?*", () => {}); // Its delayed stream has released nothing yet.
   }, "?lobby=soon");
   try {
     await failedPanel(page);
@@ -363,6 +363,38 @@ it("a context lost before Watch's match sends its first frame counts against tha
     await failedPanel(page);
     expect(documents).toEqual([withoutBoardUrl(address)]);
   } finally { await close(); }
+}, TIMEOUT);
+
+it("a context lost on Watch, then on the same match's own link while the fonts are still loading, is that match's second", async () => {
+  const recording = (await readFixtures([resolve(web, "render-check/fixtures.json")]))[`/replays/${FREE_FOR_ALL_REPLAY}`]!.bytes!;
+  const body = unpackMessages(recording).slice(0, 5).map(sseFrame).join("");
+  const { page, documents, close } = await open(withWebgl, 390, async page => {
+    await page.route("**/watch/catalog", route => route.fulfill(json({ matches: [{ lobbyId: "one", startedAt: 0, rated: false, delaySeconds: 0 }], lobbies: [] })));
+    await page.route("**/watch/status/one", route => route.fulfill(json({ lobbyId: "one", started: true, playbackFinished: false, delaySeconds: 0 })));
+    await page.route("**/watch/live/one?*", route => route.fulfill({ status: 200, contentType: "text/event-stream", body }));
+  }, "?watch=1");
+  let release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    expect(await renderer(page)).toMatch(/^babylon /);
+
+    const link = `${ORIGIN}/?lobby=one`;
+    let fonts = 0, streams = 0;
+    await page.route("**/*.woff2", async route => { fonts++; await held; await route.fallback(); });
+    page.on("request", request => { if (request.url().includes("/watch/live/one")) streams++; });
+    await page.goto(link, { waitUntil: "commit" });
+    documents.length = streams = 0;
+    await page.locator("canvas").first().waitFor({ state: "attached" });
+    await expect.poll(() => fonts).toBeGreaterThan(0);
+    // The source opens only once the fonts have loaded.
+    expect(streams).toBe(0);
+    await loseContext(page);
+    await expect.poll(() => documents).toEqual([withoutBoardUrl(link)]);
+    release();
+    await failedPanel(page);
+  } finally { release(); await close(); }
 }, TIMEOUT);
 
 it("a board that fails to start says so in its area", async () => {

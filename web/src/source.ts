@@ -29,10 +29,14 @@ function fallbackRoute(params: URLSearchParams, pathname: string): string {
   copy.sort();
   return `${pathname}?${copy}`;
 }
-function consumeRendererHandover(view: Window | null, params: URLSearchParams): RendererHandover | null {
+/** Forget what the page before this one handed over: it is for one page only. */
+function forget(view: Window | null, key: string): void {
+  try { view?.sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
+}
+/** The live match a recovery reload handed to this page, left in place for openSource to take. */
+function pendingRendererHandover(view: Window | null, params: URLSearchParams): RendererHandover | null {
   try {
     const raw = view?.sessionStorage.getItem(FALLBACK_HANDOVER_KEY);
-    view?.sessionStorage.removeItem(FALLBACK_HANDOVER_KEY);
     if (!raw || params.has("replay") || params.has("recording")) return null;
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null ||
@@ -59,12 +63,11 @@ function rememberReplayPosition(view: Window | null, params: URLSearchParams, po
     } satisfies ReplayPosition));
   } catch { /* Storage is optional: without it the reloaded page starts the replay from its beginning. */ }
 }
-/** The stored position this page resumes: this replay's, recent and past the start. A page that fails before its source
- * opens never takes it, so it waits for the next one. */
-function consumeReplayPosition(view: Window | null, params: URLSearchParams): ReplayPosition | null {
+/** The stored position this page resumes: this replay's, recent and past the start. openSource takes it, so a page that
+ * fails before then leaves it for the next one. */
+function pendingReplayPosition(view: Window | null, params: URLSearchParams): ReplayPosition | null {
   try {
     const raw = view?.sessionStorage.getItem(REPLAY_POSITION_KEY);
-    view?.sessionStorage.removeItem(REPLAY_POSITION_KEY);
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null ||
@@ -80,6 +83,20 @@ function consumeReplayPosition(view: Window | null, params: URLSearchParams): Re
     if (value.positionMs === 0 && !recordingId) return null;
     return { route: value.route, recordingId, positionMs: value.positionMs, at: value.at };
   } catch { return null; }
+}
+
+/**
+ * The page's match as far as its link and what the last page handed it say, before openSource opens it: a link's own, the
+ * one a recovery reload keeps, or the one Watch reloaded to show. Null while Watch or a bare replay link has yet to
+ * choose (openSource's onMatch), and for a bundled recording or a local match.
+ */
+export function knownMatch(view: Window, params: URLSearchParams): string | null {
+  if (params.has("replay")) return params.get("replay") || (pendingReplayPosition(view, params)?.recordingId ?? null);
+  if (params.get("recording")) return null;
+  if (params.has("lobby")) return params.get("lobby") || null;
+  const kept = pendingRendererHandover(view, params);
+  if (kept) return kept.lobbyId;
+  try { return view.sessionStorage.getItem(HANDOVER_KEY); } catch { return null; }
 }
 
 /** A dropped feed changes source only after repeated confirmed catalog absence. */
@@ -259,8 +276,8 @@ export const LOBBY_SCREENS: LobbyScreens = {
 type SourceOptions = NonNullable<Parameters<typeof openPreparedFeed>[3]> & {
   /** The failed board is replacing this document, even if discovery is still pending. */
   isRecoveryReload?: () => boolean;
-  /** Told the page's match as soon as it is known, which for a live match is before its first frame: the replay's stored
-   * id, else the live lobby's. Never called for a bundled recording or a local match. */
+  /** Told the page's match once chosen, which for a live match is before its first frame: the replay's stored id, else the
+   * live lobby's. Never called for a bundled recording or a local match. What is known sooner: knownMatch. */
   onMatch?: (id: string) => void;
 };
 
@@ -273,8 +290,10 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
   // Numeric main-match links now enter ordinary Watch discovery, never a retired route.
   const automatic = !replay && !name && !params.has("lobby") && !local;
   const view = doc.defaultView;
-  const rendererHandover = consumeRendererHandover(view, params);
-  const handover = replay ? consumeReplayPosition(view, params) : null;
+  const rendererHandover = pendingRendererHandover(view, params);
+  forget(view, FALLBACK_HANDOVER_KEY);
+  const handover = replay ? pendingReplayPosition(view, params) : null;
+  if (replay) forget(view, REPLAY_POSITION_KEY);
   let resumeAt = handover?.positionMs || null;
   let resumeGeneration: number | null = null;
   let feed: PreparedFeed | null = null;
@@ -299,7 +318,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     abort.abort(); clearTimeout(connectTimer); clearTimeout(recordingTimer);
     closeStatus?.(); recording?.close(); feed?.link.close();
   };
-  /** What the next document reads (consumeRendererHandover) to watch the same live match, whatever its catalog says. */
+  /** What the next document reads (pendingRendererHandover) to watch the same live match, whatever its catalog says. */
   const liveHandover = (lobbyId: string): RendererHandover =>
     ({ lobbyId, route: fallbackRoute(params, view?.location.pathname ?? ""), at: wallClockNow(), delaySeconds });
   const reload = (handover = false) => {
@@ -382,8 +401,6 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     close();
   }, { once: true });
   setFallback(null);
-  // A link names its match, and a recovery reload was handed one; Watch and a bare replay link choose theirs below.
-  tellMatch();
   try {
     const invite = new URLSearchParams(view?.location?.hash.slice(1)).get("invite");
     const lobbyRecording = replay && params.has("lobby") && storedId !== null;

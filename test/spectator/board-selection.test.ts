@@ -109,6 +109,10 @@ describe("entrypoint wiring", () => {
     expect(three).toContain("addEventListener(\"webglcontextlost\", () => giveUp(client.contextLost,");
     // Watched before the source is awaited: a context lost while the match loads is not a blank board for good.
     expect(three.indexOf("engine.onContextLostObservable.add(")).toBeLessThan(three.indexOf("await openSource("));
+    // Told a match known already before there is a context to lose.
+    expect(three.indexOf("client.matchKnown(known)")).toBeGreaterThan(-1);
+    expect(three.indexOf("client.matchKnown(known)")).toBeLessThan(three.indexOf("new Engine("));
+    expect(three.slice(three.indexOf("export async function start3d("), three.indexOf("client.matchKnown(known)"))).not.toContain("await");
     expect(three).toContain('giveUp(client.failed, "it threw while running")');
     expect(three).toContain("if (gaveUp) return");
     expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');

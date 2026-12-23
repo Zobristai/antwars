@@ -48,7 +48,7 @@ import { FONT_LICENCE, Words, groundSpan, loadFonts, nestRects, nestZoneRect, ty
 import { Camera, FALL_MOVE_MS, easeInOut, fightLane, keepPinch, queensBox, reducedMotion, type View } from "../camera.ts";
 import { Squads, agentHues } from "../squads.ts";
 import { Overlays } from "../overlays.ts";
-import { openSource } from "../source.ts";
+import { knownMatch, openSource } from "../source.ts";
 import { TeamView, teamViewControl } from "../team-view.ts";
 import { mountReplayControls } from "../replay-controls.ts";
 import { colonyNamesOf } from "../../../src/sim/colonyNames.ts";
@@ -111,7 +111,8 @@ export interface Client3d {
   contextLost: (why: string) => void;
   /** The board threw while running: replaces this document with the page without a board. */
   failed: (why: string) => void;
-  /** Told the match's id as soon as it is known, before its first frame (source.ts onMatch). */
+  /** Told the match's id as soon as it is known: before the board has a context to lose (source.ts knownMatch), else once
+   * the source has chosen it, before its first frame (onMatch). */
   matchKnown: (id: string) => void;
   /** Takes how to hand a live match to the document that replaces this one, once its source has opened. */
   keepMatch: (keep: () => void) => void;
@@ -126,6 +127,9 @@ export interface Client3d {
  */
 export async function start3d(client: Client3d): Promise<void> {
   const params = new URLSearchParams(location.search);
+  // Before the board has a context to lose: a loss while the fonts load is this match's too.
+  const known = knownMatch(window, params);
+  if (known !== null) client.matchKnown(known);
   const capture = params.has("capture");
   let w = window.innerWidth;
   let h = window.innerHeight;

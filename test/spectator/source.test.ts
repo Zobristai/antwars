@@ -10,7 +10,7 @@ import { Texture, type Particle, type Renderer } from "pixi.js";
 import { Waiting } from "../../web/src/waiting.ts";
 import { INBOX_CAP } from "../../web/src/inbox.ts";
 import type { IntakeReply, IntakeRequest, IntakeWorker } from "../../web/src/intake.ts";
-import { FALLBACK_HANDOVER_KEY, FALLBACK_HANDOVER_MS, REPLAY_POSITION_KEY, finishedLobbyReplay, openSource, type SpectatorSource } from "../../web/src/source.ts";
+import { FALLBACK_HANDOVER_KEY, FALLBACK_HANDOVER_MS, HANDOVER_KEY, REPLAY_POSITION_KEY, finishedLobbyReplay, knownMatch, openSource, type SpectatorSource } from "../../web/src/source.ts";
 import type { EventSourceLike } from "../../web/src/stream.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 import { mountResultModal } from "../../web/src/ui/deck/result-modal.ts";
@@ -362,11 +362,12 @@ function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, default
   Object.assign(doc, { querySelector: () => null });
   const saved = new Map<string, string>();
   const location = { pathname: "/", hash: "", origin: "http://localhost", reload: vi.fn(), replace: vi.fn() };
-  Object.assign(doc.defaultView!, { location, sessionStorage: {
+  const sessionStorage = {
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => saved.set(key, value),
     removeItem: (key: string) => saved.delete(key),
-  } });
+  };
+  Object.assign(doc.defaultView!, { location, sessionStorage });
   let ended = false;
   const paths: string[] = [];
   vi.stubGlobal("fetch", async (path: string) => {
@@ -389,7 +390,7 @@ function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, default
       return es;
     },
   }, defaultScreens ? undefined : { leaderboard, replay, topMatches });
-  return { open, saved, paths, leaderboard, replay, topMatches, location, reject, finish: () => { ended = true; }, cleanup: () => listeners.get("pagehide")?.() };
+  return { open, saved, sessionStorage, paths, leaderboard, replay, topMatches, location, reject, finish: () => { ended = true; }, cleanup: () => listeners.get("pagehide")?.() };
 }
 
 it.each([false, true])("preserves a finishing selected lobby through fallback, consumes it once, then retains normal idle behavior (automatic=%s)", async automatic => {
@@ -440,28 +441,40 @@ it("a page whose board fails again before its source opens hands the same live m
   }
 });
 
-it("tells the page its live match before the match's first frame: Watch's once chosen, a link's or a handed-over one at once", async () => {
+it("tells the page Watch's match once chosen, before its first frame, and a reloaded page knows it before opening its source", async () => {
   const events: string[] = [];
   const h = handoverClient(true, 0, false, id => events.push(id));
+  const known = () => knownMatch({ location: h.location, sessionStorage: h.sessionStorage } as unknown as Window, new URLSearchParams());
   try {
+    expect(known()).toBeNull();
     const opening = h.open();
-    expect(events).toEqual([]);
     await vi.waitFor(() => expect(h.paths).toHaveLength(1));
     expect(events).toEqual(["selected"]);
     const first = (await opening)!;
     first.prepareFallback(); first.close();
-    // The reloaded page knows it without waiting for the list of matches.
-    const resumed = h.open();
-    expect(events).toEqual(["selected", "selected"]);
-    (await resumed)!.close();
+    // Reading it leaves it for the source to take.
+    expect([known(), known()]).toEqual(["selected", "selected"]);
+    (await h.open())!.close();
+    expect(known()).toBeNull();
   } finally { h.cleanup(); }
-  events.length = 0;
-  const link = handoverClient(false, 0, false, id => events.push(id));
-  try {
-    const opening = link.open();
-    expect(new Set(events)).toEqual(new Set(["selected"]));
-    (await opening)!.close();
-  } finally { link.cleanup(); }
+});
+
+it("a page knows its match before its source opens: a link's, the one a recovery reload keeps, or the one Watch reloaded to show", () => {
+  const replay = "2026-10-18T12-34-56-789Z-1", saved = new Map<string, string>(), at = Date.now();
+  const view = { location: { pathname: "/" }, sessionStorage: { getItem: (key: string) => saved.get(key) ?? null } } as unknown as Window;
+  const known = (query: string) => knownMatch(view, new URLSearchParams(query));
+  const links = () => ["lobby=one", `replay=${replay}`, `replay=${replay}&lobby=one`, "watch=1", "", "replay", "lobby", "recording=bench"].map(known);
+  expect(links()).toEqual(["one", replay, replay, null, null, null, null, null]);
+  saved.set(HANDOVER_KEY, "next");
+  expect(links()).toEqual(["one", replay, replay, "next", "next", null, null, null]);
+  saved.set(FALLBACK_HANDOVER_KEY, JSON.stringify({ lobbyId: "kept", route: "/?watch=1", at }));
+  saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: "/?replay=", recordingId: replay, positionMs: 0, at }));
+  expect(links()).toEqual(["one", replay, replay, "kept", "next", replay, null, null]);
+  // Neither an old record nor blocked storage stops the page.
+  saved.set(FALLBACK_HANDOVER_KEY, JSON.stringify({ lobbyId: "kept", route: "/?watch=1", at: at - FALLBACK_HANDOVER_MS - 1000 }));
+  expect(known("watch=1")).toBe("next");
+  const blocked = { location: { pathname: "/" }, get sessionStorage(): Storage { throw new Error("denied"); } } as unknown as Window;
+  expect(["watch=1", "replay", "lobby=one"].map(query => knownMatch(blocked, new URLSearchParams(query)))).toEqual([null, null, "one"]);
 });
 
 it("waits for an explicit-lobby handover's final snapshot arriving after the normal connection timeout", async () => {
