@@ -20,6 +20,8 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "claude-opus-5-5-medium": ["medium", null, "Claude Opus 5.5", ["medium"]],
   "claude-opus-5-5-xhigh": ["xhigh", null, "Claude Opus 5.5", ["xhigh"]],
   "claude-opus-5-5-max": ["max", null, "Claude Opus 5.5", ["max"]],
+  // One handle at xhigh on the standard tier, so no Fast badge.
+  "claude-opus-5-6-xhigh": ["xhigh", "standard", "Claude Opus 5.6", ["xhigh"]],
   // Its model is no longer offered: the retired badge follows its level.
   "claude-fable-5-1": ["max", null, "Claude Fable 5.1", ["max", "retired"]],
   "claude-fable-5-2": ["max", null, "Claude Fable 5.2", ["max"]],
@@ -28,6 +30,8 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "claude-fable-5-2-medium": ["medium", null, "Claude Fable 5.2", ["medium"]],
   "claude-fable-5-2-low": ["low", null, "Claude Fable 5.2", ["low"]],
   "claude-sonnet-5-5": ["max", null, "Claude Sonnet 5.5", ["max"]],
+  // One handle at high on the standard tier, so no Fast badge.
+  "claude-sonnet-5-6-high": ["high", "standard", "Claude Sonnet 5.6", ["high"]],
   "glm-5-3": ["max", null, "GLM-5.3", ["max", "retired"]],
   "glm-5-4-low": ["low", null, "GLM-5.4", ["low", "retired"]],
   "glm-5-4-high": ["high", null, "GLM-5.4", ["high", "retired"]],
