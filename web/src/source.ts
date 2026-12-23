@@ -102,6 +102,10 @@ export function carryReplayPositionToFallback(view: Window | null, params: URLSe
   } catch { /* Storage is optional: without it the 2D board starts the replay from its beginning. */ }
 }
 
+/** How long the server must go on answering that it has no such match before Watch gives up a match kept through a failed
+ * board. A restarted match server answers that while it waits to resume its match, up to 20 s (src/slots/slotServer.ts,
+ * HANDOVER_SAVE_WAIT_MS). */
+export const KEPT_MATCH_GONE_MS = 60_000;
 /** A dropped feed changes source only after repeated confirmed catalog absence. */
 export const DROP_CHECKS = 2;
 
@@ -181,14 +185,16 @@ export async function liveLobbyDelay(lobbyId: string, invite: string | null, sig
   return (await liveLobbyStatus(lobbyId, invite, signal, request))?.delaySeconds;
 }
 
-/** The explicit lobby's delay, and whether it exists with its match not yet finished, started or not (the waiting panel, else the Leaderboard). */
-export async function liveLobbyStatus(lobbyId: string, invite: string | null, signal: AbortSignal, request: typeof fetch = fetch): Promise<{ delaySeconds: number; awaiting: boolean } | undefined> {
+/** The explicit lobby's delay, and whether it exists with its match not yet finished, started or not (the waiting panel, else the Leaderboard).
+ * Null when the server answers that it has no such match to watch; undefined when no answer could be read. */
+export async function liveLobbyStatus(lobbyId: string, invite: string | null, signal: AbortSignal, request: typeof fetch = fetch): Promise<{ delaySeconds: number; awaiting: boolean } | null | undefined> {
   try {
     const response = await request(`/watch/status/${encodeURIComponent(lobbyId)}`, {
       headers: invite ? { "x-antwar-invite": invite } : {},
       credentials: "same-origin", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     });
+    if (response.status === 404) return null;
     if (!response.ok) return undefined;
     const value: unknown = await response.json();
     if (signal.aborted || typeof value !== "object" || value === null || !("lobbyId" in value) || value.lobbyId !== lobbyId ||
@@ -333,16 +339,17 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     }
     view?.location.reload();
   };
-  let asking = false, unconfirmed = 0;
+  let asking = false, goneSince: number | null = null;
   /** A renderer handover's match can be missing from a list and still be on, so its own status decides: choose afresh once
-   * it has ended, or once nothing has confirmed it for DROP_CHECKS lists in a row. */
+   * it has ended, or once the server has answered for KEPT_MATCH_GONE_MS, without a break, that it has no such match. A
+   * status that cannot be read says nothing about the match, so it stays selected. */
   const releaseEnded = async (lobbyId: string) => {
     if (asking) return;
     asking = true;
     const status = await liveLobbyStatus(lobbyId, null, abort.signal);
     asking = false;
-    unconfirmed = status ? 0 : unconfirmed + 1;
-    if (status?.awaiting === false || unconfirmed >= DROP_CHECKS) reload();
+    goneSince = status === null ? goneSince ?? wallClockNow() : null;
+    if (status?.awaiting === false || (goneSince !== null && wallClockNow() - goneSince >= KEPT_MATCH_GONE_MS)) reload();
   };
   const limit = (ms = CONNECT_MS) => new Promise<null>(resolve => {
     connectTimer = setTimeout(() => resolve(null), ms);
@@ -423,7 +430,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
           // Keep the selected delayed connection until it delivers a running snapshot. Merely listing
           // another lobby says nothing about its readiness and must not cause repeated random reloads.
           const listed = selected !== null && matches.some(match => match.lobbyId === selected!.lobbyId);
-          if (listed) unconfirmed = 0;
+          if (listed) goneSince = null;
           else if (matches.length) { if (rendererHandover) void releaseEnded(rendererHandover.lobbyId); else reload(); }
         }
         const present = selected !== null && matches.some(match => match.lobbyId === selected!.lobbyId);

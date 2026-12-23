@@ -5,13 +5,14 @@ import { packMessages, unpackMessages } from "../../src/live/snapshot.ts";
 import { playerLabel, ratingResultRows } from "../../web/src/compose.ts";
 import type { Intake, IntakeTick } from "../../web/src/intake.ts";
 import { modeCopy, setFallback } from "../../web/src/replay.ts";
-import { CONNECT_MS, DROP_CHECKS, FINISHED_REPLAY_RECHECKS, HANDOVER_KEY, LOBBY_SCREENS, LOBBY_STATUS_RECHECK_MS, openSource, type SpectatorSource } from "../../web/src/source.ts";
+import { CONNECT_MS, DROP_CHECKS, FINISHED_REPLAY_RECHECKS, HANDOVER_KEY, KEPT_MATCH_GONE_MS, LOBBY_SCREENS, LOBBY_STATUS_RECHECK_MS, openSource, type SpectatorSource } from "../../web/src/source.ts";
 import { decodeData, type EventSourceLike } from "../../web/src/stream.ts";
 import { STARTING_COPY } from "../../web/src/waiting.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 import { DEFAULT_CONFIG } from "../../src/sim/config.ts";
 import { withGridScale } from "../../src/sim/gridScale.ts";
 import { playScripted } from "../../src/live/record.ts";
+import { HANDOVER_SAVE_WAIT_MS } from "../../src/slots/slotServer.ts";
 import { excerpt } from "../../web/capture/excerpt.ts";
 
 /** A result line as the HUDs show it (ratingResultRows): a seat's shown name and its rating change. */
@@ -47,10 +48,11 @@ function page(stored: Record<string, string> = {}) {
   return { doc, reload, storage, view, error, state };
 }
 function serve(initial: ReturnType<typeof match>[] = [], history: string[] = []) {
-  const server = { matches: initial, history, catalogFailure: false, recordingFailure: false, paths: [] as string[], status: null as object | null,
+  const server = { matches: initial, history, catalogFailure: false, statusFailure: false, recordingFailure: false, paths: [] as string[], status: null as object | null,
     recording: bytes, ratings: { ratings: [] } as object | "fail", replayId: null as string | null | "fail" };
   vi.stubGlobal("fetch", async (path: string) => {
     server.paths.push(path);
+    if (path.startsWith("/watch/status/") && server.statusFailure) return new Response(null, { status: 503 });
     if (path.startsWith("/watch/status/")) return server.status ? Response.json(server.status) : new Response(null, { status: 404 });
     // A lobby's stored replay once its match finished playing (src/live/watch-routes.ts); null until then, or with no match.
     if (path.startsWith("/watch/recording/")) return server.replayId === "fail" ? new Response(null, { status: 503 }) : Response.json({ replayId: server.replayId });
@@ -460,18 +462,53 @@ it("a match kept through a failed board that ended before its first frame gives 
   expect(await nextWatches(kept)).toEqual(["/watch/live/two"]);
 });
 
-it("a match kept through a failed board gives way once no list or status has confirmed it DROP_CHECKS times running, not sooner", async () => {
+it("a match kept through a failed board, still on but unlisted, is kept however often its status cannot be read, then watched", async () => {
+  vi.useFakeTimers();
+  const kept = await keptMatchUnlisted(running);
+  kept.server.statusFailure = true;
+  await vi.advanceTimersByTimeAsync(2 * KEPT_MATCH_GONE_MS);
+  expect(kept.server.paths.filter(path => path === "/watch/status/one").length).toBeGreaterThanOrEqual(20);
+  expect(kept.reload).not.toHaveBeenCalled();
+  kept.stream().emit(packets[0]!);
+  await vi.waitFor(() => expect(kept.reload).toHaveBeenCalledTimes(1));
+  expect(await nextWatches(kept)).toEqual(["/watch/live/one"]);
+});
+
+it("a match kept while its status could not be read gives way once a status says it has ended", async () => {
+  vi.useFakeTimers();
+  const kept = await keptMatchUnlisted({ ...running, playbackFinished: true });
+  kept.server.statusFailure = true;
+  await vi.advanceTimersByTimeAsync(2 * KEPT_MATCH_GONE_MS);
+  expect(kept.reload).not.toHaveBeenCalled();
+  kept.server.statusFailure = false;
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(kept.reload).toHaveBeenCalledTimes(1);
+  expect(await nextWatches(kept)).toEqual(["/watch/live/two"]);
+});
+
+it("a match kept through a failed board is watched when its restarted server, which first knows no such match, resumes it", async () => {
   vi.useFakeTimers();
   const kept = await keptMatchUnlisted(null);
-  await vi.advanceTimersByTimeAsync(1500 * (DROP_CHECKS - 1));
+  expect(KEPT_MATCH_GONE_MS).toBeGreaterThanOrEqual(2 * HANDOVER_SAVE_WAIT_MS);
+  await vi.advanceTimersByTimeAsync(2 * HANDOVER_SAVE_WAIT_MS);
   expect(kept.reload).not.toHaveBeenCalled();
-  // One list that names it again starts the count over.
-  kept.server.matches = [match("one", 300), match("two", 300)];
+  kept.stream().emit(packets[0]!);
+  await vi.waitFor(() => expect(kept.reload).toHaveBeenCalledTimes(1));
+  expect(await nextWatches(kept)).toEqual(["/watch/live/one"]);
+});
+
+it.each(["a list naming it", "an unreadable status"])("a match kept through a failed board gives way once the server has known no such match for KEPT_MATCH_GONE_MS, counted afresh after %s", async broken => {
+  vi.useFakeTimers();
+  const kept = await keptMatchUnlisted(null);
+  const almost = KEPT_MATCH_GONE_MS - 3000;
+  await vi.advanceTimersByTimeAsync(almost);
+  if (broken === "a list naming it") kept.server.matches = [match("one", 300), match("two", 300)]; else kept.server.statusFailure = true;
   await vi.advanceTimersByTimeAsync(1500);
   kept.server.matches = [match("two", 300)];
-  await vi.advanceTimersByTimeAsync(1500 * (DROP_CHECKS - 1));
+  kept.server.statusFailure = false;
+  await vi.advanceTimersByTimeAsync(almost);
   expect(kept.reload).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1500);
+  await vi.advanceTimersByTimeAsync(6000);
   expect(kept.reload).toHaveBeenCalledTimes(1);
   expect(await nextWatches(kept)).toEqual(["/watch/live/two"]);
 });
