@@ -5,7 +5,7 @@ import { chromium, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { decodeMessage, encodeMessage } from "../../../src/live/format.ts";
 import { packMessages, unpackMessages } from "../../../src/live/snapshot.ts";
-import { boardReadiness, GROUPED_SEATS_REPLAY, longClockExcerpt, viewport, WIDTHS } from "../../../web/render-check/check.ts";
+import { boardReadiness, GROUPED_SEATS_REPLAY, longClockExcerpt, rendererProblem, viewport, WIDTHS } from "../../../web/render-check/check.ts";
 import { applyTextSize, drawnFonts, fontconfigFor, fontProblem, rootFontSize, TEXT_SIZES, TYPEFACES } from "../../../web/render-check/fonts.ts";
 import { ORIGIN, readFixtures, readSnapshot, serveSite } from "../../../web/render-check/serve.ts";
 
@@ -59,6 +59,7 @@ it.each(TYPEFACES.flatMap(typeface => [[typeface, "grouped"], [typeface, "single
         // The board API appears only once the board script has loaded; a slow start must not read it early.
         await page.waitForFunction(() => !!window.__antwar);
         expect(await boardReadiness(page)).toEqual({ state: "ready" });
+        expect(await rendererProblem(page)).toBeNull();
         await fullBatch(page);
         const start = await step(page);
         // Establish a visible position different from both the opening snapshot and either target.

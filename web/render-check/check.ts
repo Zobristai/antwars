@@ -208,6 +208,15 @@ export async function boardReadiness(page: Page, timeoutMs = 30_000): Promise<Bo
     new Promise<BoardReadiness>(res => setTimeout(() => res({ state: "timed out", ms }), ms))]), timeoutMs);
 }
 
+/** Why the page's board is not the 3D one, or null: a page whose 3D board gave way to the 2D one is ready and plays too. */
+export async function rendererProblem(page: Page, timeoutMs = 30_000): Promise<string | null> {
+  const renderer = await page.evaluate(ms => Promise.race([
+    window.__antwar.ready.then(info => info.rendererName),
+    new Promise<null>(res => setTimeout(() => res(null), ms))]), timeoutMs);
+  return renderer === null ? "its board was no longer ready when it was judged"
+    : renderer.startsWith("babylon ") ? null : `expected the 3D board, got ${renderer}`;
+}
+
 /**
  * Wait for a Watch page (which may show either a live board or the top-matches list) to settle: resolves with
  * BoardReadiness if its board becomes ready or rejects, or null as soon as the top-matches list (#aw-top-matches-page)
@@ -789,6 +798,9 @@ async function renderAll(o: Options): Promise<Render[]> {
               urlFonts = address.fonts;
               if (address.problem) invalid.push(address.problem);
             }
+            // Asked last, so a board that gave way at any step above is caught.
+            const wrongBoard = surface.board && settled.readiness?.state === "ready" ? await rendererProblem(page) : null;
+            if (wrongBoard) invalid.push(wrongBoard);
             const limits = { ...RULE_LIMITS, addressLabelOnly: surface.addressLabelOnly, panelOnly: surface.panelOnly, topBar: surface.topBar, resultDialog: surface.resultDialog, markList: surface.markList,
               comparisonColonies: surface.comparisonColonies, comparisonOnly: surface.comparisonOnly, expectedKills: surface.expectedKills };
             judged = await page.evaluate(judgePage, limits);

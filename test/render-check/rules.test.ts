@@ -13,7 +13,7 @@ import { rulesConfig } from "../../src/sim/config.ts";
 import { newMatchConfig } from "../../src/sim/gridScale.ts";
 import { ruleSections } from "../../web/rules.ts";
 import { RESULTS_KEY } from "../../web/src/pages/top-matches.ts";
-import { SURFACES, TEXT_SIZES, WIDTHS, boardProblem, boardReadiness, captureClipState, createGate, hudOnScreen, playRecording, rulesSectionsProblem, saveInvalidEvidence, scrollHome, shoot, viewport, watchReadiness, type BoardReadiness, type Playback, type RenderEvidence } from "../../web/render-check/check.ts";
+import { SURFACES, TEXT_SIZES, WIDTHS, boardProblem, boardReadiness, captureClipState, createGate, hudOnScreen, playRecording, rendererProblem, rulesSectionsProblem, saveInvalidEvidence, scrollHome, shoot, viewport, watchReadiness, type BoardReadiness, type Playback, type RenderEvidence } from "../../web/render-check/check.ts";
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", headless: true, args: ["--no-sandbox"] }); });
@@ -994,6 +994,19 @@ describe("render check replay readiness", () => {
     const stuck = await readiness("new Promise(() => {})");
     expect(stuck).toEqual({ state: "timed out", ms: 300 });
     expect(boardProblem(replay, stuck, null)).toMatch(/never reached a ready, playing HUD.*not ready after 0.3 s/);
+  });
+
+  it("makes a ready replay invalid when its board is not the 3D one, as after a fallback", async () => {
+    const page = await browser.newPage();
+    const problem = async (ready: string) => {
+      await page.setContent(`<!doctype html><script>window.__antwar = { ready: ${ready} };</script>`);
+      return rendererProblem(page, 300);
+    };
+    try {
+      expect(await problem('Promise.resolve({ rendererName: "babylon 8.0.0 webgl2" })')).toBeNull();
+      expect(await problem('Promise.resolve({ rendererName: "webgl" })')).toBe("expected the 3D board, got webgl");
+      expect(await problem("new Promise(() => {})")).toBe("its board was no longer ready when it was judged");
+    } finally { await page.close(); }
   });
 
   it("makes a ready replay invalid unless its recording plays and its HUD is shown", async () => {
