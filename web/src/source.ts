@@ -22,7 +22,7 @@ import { MANUAL_3D_PARAM, RETRY_3D_PARAM } from "./3d-recovery.ts";
 export const CONNECT_MS = 2000;
 /** Keep the confirmed live selection across its recording-to-live reload. */
 export const HANDOVER_KEY = "antwar-live-handover";
-/** One renderer reload, not a fresh visit: preserve the selected live lobby even if it just ended. */
+/** One recovery reload, not a fresh visit: preserve the selected live lobby even if it just ended. */
 export const FALLBACK_HANDOVER_KEY = "antwar-renderer-handover";
 export const FALLBACK_HANDOVER_MS = 60_000;
 interface RendererHandover { lobbyId: string; route: string; at: number; delaySeconds?: number }
@@ -35,7 +35,7 @@ function consumeRendererHandover(view: Window | null, params: URLSearchParams): 
   try {
     const raw = view?.sessionStorage.getItem(FALLBACK_HANDOVER_KEY);
     view?.sessionStorage.removeItem(FALLBACK_HANDOVER_KEY);
-    if (!raw || params.get("board") !== "2d" || params.has("replay") || params.has("recording")) return null;
+    if (!raw || params.has("replay") || params.has("recording")) return null;
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null ||
       !("lobbyId" in value) || typeof value.lobbyId !== "string" || !value.lobbyId || value.lobbyId.length > 256 ||
@@ -129,7 +129,7 @@ export interface SpectatorSource {
   now(realMs: number): number;
   /** After the displayed result, automatic Watch chooses again; explicit links stay pinned. */
   nextMatch(): void;
-  /** Preserve the live selection for an imminent recovery reload as 2D. */
+  /** Preserve the live selection for an imminent recovery reload. */
   prepareFallback(): void;
   close(): void;
 }
@@ -272,7 +272,6 @@ export const LOBBY_SCREENS: LobbyScreens = {
   replay(doc, replayId) {
     const view = doc.defaultView;
     const url = view && watchUrl(view.location.origin, { private: false, replayId, lobbyId: null });
-    // The chosen board (board=2d, picked or fallen back to) follows the viewer to the replay, as on the site's links.
     if (url) view.location.replace(keep(url, view.location.search));
   },
 };
@@ -306,7 +305,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
   let state: LinkState = "connecting";
   let next = 0;
   let fallback: Fallback | null = null;
-  let selected: MatchStatus[number] | null = null;
+  let selected: Pick<MatchStatus[number], "lobbyId"> & Partial<MatchStatus[number]> | null = null;
   let catalog: MatchStatus | null = null;
   const latestCatalog = () => catalog;
   const closeRecording = () => recording?.close();
@@ -317,15 +316,33 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     abort.abort(); clearTimeout(connectTimer); clearTimeout(recordingTimer);
     closeStatus?.(); recording?.close(); feed?.link.close();
   };
+  /** What the next document reads (consumeRendererHandover) to watch the same live match, whatever its catalog says. */
+  const liveHandover = (lobbyId: string): RendererHandover =>
+    ({ lobbyId, route: fallbackRoute(params, view?.location.pathname ?? ""), at: wallClockNow(), delaySeconds });
   const reload = (handover = false) => {
     // Explicit links stay pinned; a lobby link reloads only while the Leaderboard stands in for its lobby.
     if (reloading || abort.signal.aborted || (!automatic && fallback === null && !lobbyIdle)) return;
     reloading = true;
     const handoverId = automatic ? selected?.lobbyId : params.get("lobby");
     if (handover && handoverId) {
-      try { view?.sessionStorage.setItem(HANDOVER_KEY, handoverId); } catch { /* Storage is optional. */ }
+      try {
+        // A renderer handover's match goes on as one: its first frame may come before the catalog lists it.
+        if (automatic && rendererHandover) view?.sessionStorage.setItem(FALLBACK_HANDOVER_KEY, JSON.stringify(liveHandover(handoverId)));
+        else view?.sessionStorage.setItem(HANDOVER_KEY, handoverId);
+      } catch { /* Storage is optional. */ }
     }
     view?.location.reload();
+  };
+  let asking = false, unconfirmed = 0;
+  /** A renderer handover's match can be missing from a list and still be on, so its own status decides: choose afresh once
+   * it has ended, or once nothing has confirmed it for DROP_CHECKS lists in a row. */
+  const releaseEnded = async (lobbyId: string) => {
+    if (asking) return;
+    asking = true;
+    const status = await liveLobbyStatus(lobbyId, null, abort.signal);
+    asking = false;
+    unconfirmed = status ? 0 : unconfirmed + 1;
+    if (status?.awaiting === false || unconfirmed >= DROP_CHECKS) reload();
   };
   const limit = (ms = CONNECT_MS) => new Promise<null>(resolve => {
     connectTimer = setTimeout(() => resolve(null), ms);
@@ -376,6 +393,12 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       // While the length is loading, keep the pending resume. If discovery failed, playback continued without it.
       const pending = recording?.duration === null && recording.durationError !== null ? null : resumeAt;
       rememberReplayPosition(view, params, seekTarget ?? pending ?? recording?.position ?? 0, recovery, storedId);
+    } else if ((selected || rendererHandover) && isRecoveryReload?.()) {
+      // Failed before this page's source opened (prepareFallback), as while the chosen match has yet to send a frame:
+      // the next page still gets the same match, from Watch's choice here or else the page before.
+      try {
+        if (!view.sessionStorage.getItem(FALLBACK_HANDOVER_KEY)) view.sessionStorage.setItem(FALLBACK_HANDOVER_KEY, JSON.stringify(selected ? liveHandover(selected.lobbyId) : rendererHandover));
+      } catch { /* Storage is optional. */ }
     }
     close();
   }, { once: true });
@@ -399,7 +422,9 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
           topReason?.(fallback);
           // Keep the selected delayed connection until it delivers a running snapshot. Merely listing
           // another lobby says nothing about its readiness and must not cause repeated random reloads.
-          if (matches.length && (!selected || !matches.some(match => match.lobbyId === selected!.lobbyId))) reload();
+          const listed = selected !== null && matches.some(match => match.lobbyId === selected!.lobbyId);
+          if (listed) unconfirmed = 0;
+          else if (matches.length) { if (rendererHandover) void releaseEnded(rendererHandover.lobbyId); else reload(); }
         }
         const present = selected !== null && matches.some(match => match.lobbyId === selected!.lobbyId);
         dropped = live && !present && state !== "open" && !ended ? dropped + 1 : 0;
@@ -411,6 +436,8 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       let handover: string | null = null;
       try { handover = view?.sessionStorage.getItem(HANDOVER_KEY) ?? null; view?.sessionStorage.removeItem(HANDOVER_KEY); } catch { /* Optional. */ }
       selected = matches?.find(match => match.lobbyId === handover) ?? selected;
+      // A renderer handover's match is the selection, listed yet or not: a late first frame must return to it.
+      if (rendererHandover) selected = matches?.find(match => match.lobbyId === rendererHandover.lobbyId) ?? { lobbyId: rendererHandover.lobbyId };
       handedOver = selected !== null && selected.lobbyId === handover;
       delaySeconds = rendererHandover?.delaySeconds ?? selected?.delaySeconds;
     } else if (!replay && !name && params.has("lobby")) {
@@ -527,7 +554,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
           const confirmed = latestCatalog();
           setFallback(fallback = confirmed === null ? "failed" : confirmed.length ? "starting" : "idle");
           if (firstRunning) void firstRunning.then(() => {
-            if (catalog?.some(match => match.lobbyId === selected?.lobbyId)) reload(true);
+            if (rendererHandover || catalog?.some(match => match.lobbyId === selected?.lobbyId)) reload(true);
           });
           // A visitor's page shows the top recorded matches; the live subscriptions stay open, so a live match still takes
           // over (reload). A capture route keeps playing the newest stored recording.
@@ -582,9 +609,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       prepareFallback() {
         if (replay || legacy || fallback || !liveLobbyId || abort.signal.aborted) return;
         try {
-          view?.sessionStorage.setItem(FALLBACK_HANDOVER_KEY, JSON.stringify({
-            lobbyId: liveLobbyId, route: fallbackRoute(params, view.location.pathname), at: wallClockNow(), delaySeconds,
-          } satisfies RendererHandover));
+          view?.sessionStorage.setItem(FALLBACK_HANDOVER_KEY, JSON.stringify(liveHandover(liveLobbyId)));
         } catch { /* Storage is optional; retain ordinary navigation if unavailable. */ }
       },
       close,

@@ -351,6 +351,145 @@ it("handover pins the confirmed lobby rather than picking another random match, 
   expect(storage.has(HANDOVER_KEY)).toBe(false);
 });
 
+/** Automatic Watch on a page whose board fails (or not) as it is left, its streams silent until the test emits. */
+function watchSilently(doc: Document, failed: boolean) {
+  const paths: string[] = [], streams: Source[] = [];
+  const pending = openSource(new URLSearchParams(), { now: () => 0 }, doc, vi.fn(), {
+    source: path => { paths.push(path.split("?")[0]!); streams.push(new Source()); return streams.at(-1)!; }, intake, isRecoveryReload: () => failed,
+  }, { ...LOBBY_SCREENS, topMatches: top.show });
+  return { paths, pending, stream: () => streams.at(-1)! };
+}
+/** A page left before the match it chose, "one", has sent a frame. From then on chance alone would choose the last listed. */
+async function leaveBeforeFirstFrame(failed: boolean) {
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  const left = page(), watch = watchSilently(left.doc, failed);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS / 2);
+  expect(watch.paths).toEqual(["/watch/live/one"]);
+  left.view.dispatchEvent(new Event("pagehide"));
+  expect(await watch.pending).toBeNull();
+  random.mockReturnValue(0.99);
+  return Object.fromEntries(left.storage);
+}
+
+it.each(["lists it", "cannot be read", "omits it"])("a match chosen but still silent when its board fails is watched by the next page, whose catalog %s", async catalog => {
+  vi.useFakeTimers();
+  const server = serve([match("one", 300), match("two", 300)]);
+  const { doc, reload } = page(await leaveBeforeFirstFrame(true));
+  server.catalogFailure = catalog === "cannot be read";
+  if (catalog === "omits it") server.matches = [match("two", 300)];
+  const next = watchSilently(doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS + 1000);
+  next.stream().emit(packets[0]!);
+  const source = (await next.pending)!;
+  active.push(source);
+  expect(next.paths).toEqual(["/watch/live/one"]);
+  expect([source.source, source.recorded, source.delaySeconds]).toEqual(["/watch/live/one", false, 300]);
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it("an ordinary departure before the first frame chooses afresh", async () => {
+  vi.useFakeTimers();
+  serve([match("one", 300), match("two", 300)]);
+  const { doc, view } = page(await leaveBeforeFirstFrame(false)), next = watchSilently(doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS / 2);
+  expect(next.paths).toEqual(["/watch/live/two"]);
+  view.dispatchEvent(new Event("pagehide"));
+  await next.pending;
+});
+
+it.each([false, true])("a match kept through a failed board stays the match when its first frame comes after the top matches show (catalog unread=%s)", async unread => {
+  vi.useFakeTimers();
+  const server = serve([match("one", 300), match("two", 300)]);
+  const second = page(await leaveBeforeFirstFrame(true));
+  server.catalogFailure = unread;
+  const waiting = watchSilently(second.doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS + 10_000);
+  expect(await waiting.pending).toBeNull();
+  expect(top.show).toHaveBeenCalledExactlyOnceWith(second.doc, unread ? "failed" : "starting");
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(second.reload).not.toHaveBeenCalled();
+  waiting.stream().emit(packets[0]!);
+  await vi.waitFor(() => expect(second.reload).toHaveBeenCalledTimes(1));
+  second.view.dispatchEvent(new Event("pagehide"));
+  const third = page(Object.fromEntries(second.storage)), live = watchSilently(third.doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS);
+  live.stream().emit(packets[0]!);
+  active.push((await live.pending)!);
+  expect(live.paths).toEqual(["/watch/live/one"]);
+});
+
+/** The page after a failed board, past every wait for the kept match "one", as the catalog begins to list only "two". */
+async function keptMatchUnlisted(status: object | null) {
+  const server = serve([match("one", 300), match("two", 300)]);
+  const second = page(await leaveBeforeFirstFrame(true)), waiting = watchSilently(second.doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS + 10_000);
+  expect(await waiting.pending).toBeNull();
+  server.status = status;
+  server.matches = [match("two", 300)];
+  return { ...second, server, stream: waiting.stream };
+}
+/** The match the document after this one opens first. */
+async function nextWatches(left: { storage: Map<string, string>; view: EventTarget }) {
+  left.view.dispatchEvent(new Event("pagehide"));
+  const after = page(Object.fromEntries(left.storage)), watch = watchSilently(after.doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS);
+  after.view.dispatchEvent(new Event("pagehide"));
+  await watch.pending;
+  return watch.paths;
+}
+const running = { lobbyId: "one", started: true, playbackFinished: false, delaySeconds: 300 };
+
+it.each([1, 20])("a match kept through a failed board, still silent when %i lists omit it, is watched once its first frame comes", async lists => {
+  vi.useFakeTimers();
+  const kept = await keptMatchUnlisted(running);
+  await vi.advanceTimersByTimeAsync(1500 * lists);
+  expect(kept.reload).not.toHaveBeenCalled();
+  if (lists === 1) kept.server.matches = [match("one", 300), match("two", 300)];
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(kept.reload).not.toHaveBeenCalled();
+  kept.stream().emit(packets[0]!);
+  await vi.waitFor(() => expect(kept.reload).toHaveBeenCalledTimes(1));
+  expect(await nextWatches(kept)).toEqual(["/watch/live/one"]);
+});
+
+it("a match kept through a failed board that ended before its first frame gives way to a fresh choice", async () => {
+  vi.useFakeTimers();
+  const kept = await keptMatchUnlisted({ ...running, playbackFinished: true });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(kept.reload).toHaveBeenCalledTimes(1);
+  expect(await nextWatches(kept)).toEqual(["/watch/live/two"]);
+});
+
+it("a match kept through a failed board gives way once no list or status has confirmed it DROP_CHECKS times running, not sooner", async () => {
+  vi.useFakeTimers();
+  const kept = await keptMatchUnlisted(null);
+  await vi.advanceTimersByTimeAsync(1500 * (DROP_CHECKS - 1));
+  expect(kept.reload).not.toHaveBeenCalled();
+  // One list that names it again starts the count over.
+  kept.server.matches = [match("one", 300), match("two", 300)];
+  await vi.advanceTimersByTimeAsync(1500);
+  kept.server.matches = [match("two", 300)];
+  await vi.advanceTimersByTimeAsync(1500 * (DROP_CHECKS - 1));
+  expect(kept.reload).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(kept.reload).toHaveBeenCalledTimes(1);
+  expect(await nextWatches(kept)).toEqual(["/watch/live/two"]);
+});
+
+it("a board that fails again while the kept match is still silent hands the same match on, however long it waited", async () => {
+  vi.useFakeTimers();
+  serve([match("one", 300), match("two", 300)]);
+  const second = page(await leaveBeforeFirstFrame(true)), waiting = watchSilently(second.doc, true);
+  await vi.advanceTimersByTimeAsync(120_000);
+  await waiting.pending;
+  second.view.dispatchEvent(new Event("pagehide"));
+  const third = page(Object.fromEntries(second.storage)), next = watchSilently(third.doc, false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS);
+  expect(next.paths).toEqual(["/watch/live/one"]);
+  third.view.dispatchEvent(new Event("pagehide"));
+  await next.pending;
+});
+
 it("catalog failure does not make a dropped live feed idle; repeated confirmed absence does", async () => {
   vi.useFakeTimers();
   const server = serve([match("selected")]), { doc, reload } = page(), es = new Source();
