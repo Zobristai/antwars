@@ -39,7 +39,7 @@ describe("a top-match tile", () => {
     const { doc } = dom();
     const tile = topMatchTile(doc, recording(), "?board=2d", "shown") as unknown as ElementPort;
     expect(tagged(tile, "a")).toHaveLength(1);
-    expect(link(tile).href).toBe("/?replay=2026-11-11T10-34-00-000Z-1&board=2d");
+    expect(link(tile).href).toBe("/?replay=2026-11-11T10-34-00-000Z-1");
     expect([...tagged(tile, "video"), ...tagged(tile, "img"), ...tagged(tile, "canvas"), ...tagged(tile, "button")]).toEqual([]);
   });
 

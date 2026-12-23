@@ -84,9 +84,9 @@ describe("Leaderboard", () => {
       { result: "W", replayId: "2026-10-26T10-00-00-000Z-1" }, { result: "L", replayId: null }, { result: "D", replayId: "2026-10-25T09-00-00-000Z-2" },
     ] as const;
     expect(formMarks({ form }, "?page=leaderboard&board=2d")).toEqual([
-      { result: "W", label: `${C.resultWords.W}, ${C.watchReplay}`, href: "/?replay=2026-10-26T10-00-00-000Z-1&board=2d" },
+      { result: "W", label: `${C.resultWords.W}, ${C.watchReplay}`, href: "/?replay=2026-10-26T10-00-00-000Z-1" },
       { result: "L", label: C.resultWords.L, href: null },
-      { result: "D", label: `${C.resultWords.D}, ${C.watchReplay}`, href: "/?replay=2026-10-25T09-00-00-000Z-2&board=2d" },
+      { result: "D", label: `${C.resultWords.D}, ${C.watchReplay}`, href: "/?replay=2026-10-25T09-00-00-000Z-2" },
     ]);
     expect(formMarks({}, "?board=2d")).toEqual([]);
   });

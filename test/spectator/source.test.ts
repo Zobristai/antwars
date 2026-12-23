@@ -10,7 +10,7 @@ import { Texture, type Particle, type Renderer } from "pixi.js";
 import { Waiting } from "../../web/src/waiting.ts";
 import { INBOX_CAP } from "../../web/src/inbox.ts";
 import type { IntakeReply, IntakeRequest, IntakeWorker } from "../../web/src/intake.ts";
-import { FALLBACK_HANDOVER_KEY, FALLBACK_HANDOVER_MS, REPLAY_POSITION_KEY, carryReplayPositionToFallback, finishedLobbyReplay, openSource, type SpectatorSource } from "../../web/src/source.ts";
+import { FALLBACK_HANDOVER_KEY, FALLBACK_HANDOVER_MS, REPLAY_POSITION_KEY, finishedLobbyReplay, openSource, type SpectatorSource } from "../../web/src/source.ts";
 import type { EventSourceLike } from "../../web/src/stream.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 import { mountResultModal } from "../../web/src/ui/deck/result-modal.ts";
@@ -373,7 +373,8 @@ function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, default
     throw new Error(`Unexpected request ${path}`);
   });
   const leaderboard = vi.fn(), replay = vi.fn(), topMatches = vi.fn(() => vi.fn()), reject = vi.fn();
-  const open = (extra: Record<string, string> = {}) => openSource(new URLSearchParams({ ...(automatic ? {} : { lobby: "selected" }), ...extra }), { now: () => 0 }, doc, reject, {
+  const open = (isRecoveryReload = () => false) => openSource(new URLSearchParams(automatic ? {} : { lobby: "selected" }), { now: () => 0 }, doc, reject, {
+    isRecoveryReload,
     source: path => {
       paths.push(path);
       const es = new Source(), m = structuredClone(messages[0]!);
@@ -395,7 +396,7 @@ it.each([false, true])("preserves a finishing selected lobby through fallback, c
     expect(first.recorded).toBe(false);
     first.prepareFallback(); first.close(); h.finish();
     expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(true);
-    const resumed = (await h.open({ board: "2d" }))!;
+    const resumed = (await h.open())!;
     expect(resumed).not.toBeNull();
     expect(resumed.recorded).toBe(false);
     expect(resumed.head.full!.result?.winner).toBe(1);
@@ -410,7 +411,7 @@ it.each([false, true])("preserves a finishing selected lobby through fallback, c
     expect(playback.sample(5000, frame)).toBe(true);
     expect(frame.board!.result?.winner).toBe(1);
     resumed.close();
-    expect(await h.open({ board: "2d" })).toBeNull();
+    expect(await h.open()).toBeNull();
     // A later plain visit to the finished lobby's link opens that match's replay, not the Leaderboard; a later automatic
     // visit, with no live match, shows the top matches.
     if (!automatic) expect(h.replay).toHaveBeenCalledExactlyOnceWith(expect.anything(), FINISHED_REPLAY);
@@ -420,12 +421,28 @@ it.each([false, true])("preserves a finishing selected lobby through fallback, c
   } finally { h.cleanup(); }
 });
 
+it("a page whose board fails again before its source opens hands the same live match on; an ordinary departure does not", async () => {
+  for (const recovery of [true, false]) {
+    const h = handoverClient(true);
+    const first = (await h.open())!;
+    first.prepareFallback(); first.close();
+    const record = h.saved.get(FALLBACK_HANDOVER_KEY)!;
+    expect(JSON.parse(record).lobbyId).toBe("selected");
+    const second = h.open(() => recovery);
+    expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(false);
+    h.cleanup();
+    expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(recovery);
+    if (recovery) expect(JSON.parse(h.saved.get(FALLBACK_HANDOVER_KEY)!)).toEqual(JSON.parse(record));
+    await second;
+  }
+});
+
 it("waits for an explicit-lobby handover's final snapshot arriving after the normal connection timeout", async () => {
   const h = handoverClient(false, 3000);
   try {
     const first = (await h.open())!;
     first.prepareFallback(); first.close(); h.finish();
-    const resumed = await h.open({ board: "2d" });
+    const resumed = await h.open();
     expect(resumed).not.toBeNull();
     expect(h.leaderboard).not.toHaveBeenCalled();
     expect(resumed!.head.full!.result?.winner).toBe(1);
@@ -452,7 +469,7 @@ it("waits for an explicit-lobby handover's final snapshot arriving after the nor
   } finally { h.cleanup(); }
 });
 
-it.each(["expired", "future", "wrong route", "wrong board", "malformed"])("refuses a %s renderer handover without changing a normal finished-lobby visit", async invalid => {
+it.each(["expired", "future", "wrong route", "malformed"])("refuses a %s renderer handover without changing a normal finished-lobby visit", async invalid => {
   const h = handoverClient(false);
   try {
     const first = (await h.open())!;
@@ -462,7 +479,7 @@ it.each(["expired", "future", "wrong route", "wrong board", "malformed"])("refus
     if (invalid === "future") saved.at = Date.now() + 60_000;
     if (invalid === "wrong route") saved.route = "/?lobby=another";
     h.saved.set(FALLBACK_HANDOVER_KEY, invalid === "malformed" ? "{" : JSON.stringify(saved));
-    expect(await h.open({ board: invalid === "wrong board" ? "3d" : "2d" })).toBeNull();
+    expect(await h.open()).toBeNull();
     expect(h.replay).toHaveBeenCalledExactlyOnceWith(expect.anything(), FINISHED_REPLAY);
     expect(h.leaderboard).not.toHaveBeenCalled();
     expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(false);
@@ -511,14 +528,13 @@ it("a finished lobby's link replaces the page with that match's public replay li
   } finally { h.cleanup(); }
 });
 
-it("a finished lobby's link opened on the 2D board keeps the 2D board in its replay link", async () => {
+it("an old 2D link to a finished lobby opens its replay without the board choice", async () => {
   const h = handoverClient(false, 0, true);
   try {
-    // board=2d, chosen by the viewer or set by the 3D board's fallback reload.
     Object.assign(h.location, { search: "?lobby=selected&board=2d" });
     h.finish();
-    expect(await h.open({ board: "2d" })).toBeNull();
-    expect(h.location.replace).toHaveBeenCalledExactlyOnceWith(`/?replay=${encodeURIComponent(FINISHED_REPLAY)}&board=2d`);
+    expect(await h.open()).toBeNull();
+    expect(h.location.replace).toHaveBeenCalledExactlyOnceWith(`/?replay=${encodeURIComponent(FINISHED_REPLAY)}`);
     expect(h.reject).not.toHaveBeenCalled();
   } finally { h.cleanup(); }
 });
@@ -536,7 +552,9 @@ it("reads a finished lobby's replay id only when the server names a valid one", 
   expect(await finishedLobbyReplay("x", signal, answer(new Error("offline")))).toBeNull();
 });
 
-/** A replay page with its own document over one tab's session storage, the external port a board change keeps. */
+/** The page is being reloaded because its board failed. */
+const RECOVERY = { isRecoveryReload: () => true };
+/** A replay page with its own document over one tab's session storage, the external port a recovery reload keeps. */
 function replayTab(latest?: () => string) {
   const id = "2026-10-18T12-34-56-789Z-1";
   vi.stubGlobal("fetch", async (input: string) => {
@@ -575,14 +593,12 @@ function replayTab(latest?: () => string) {
     }
     return f;
   };
-  return { id, saved, page, settle, view: tab as unknown as Window };
+  return { id, saved, page, settle };
 }
 
-it.each([
-  ["2D to 3D", "2d", "3d"], ["3D to 2D", "3d", "2d"], ["default 3D to 2D", null, "2d"],
-])("a replay reopened on the other board (%s) resumes at the position it had reached", async (_, from, to) => {
+it("a replay reloaded because its board failed resumes at the position it had reached", async () => {
   const t = replayTab();
-  const first = await t.page({ replay: t.id, ...(from ? { board: from } : {}) });
+  const first = await t.page({ replay: t.id }, RECOVERY);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(1000);
   const before = await t.settle(first.source);
@@ -590,7 +606,7 @@ it.each([
   expect(reached).toBe(1000);
   first.leave();
   expect(t.saved.has(REPLAY_POSITION_KEY)).toBe(true);
-  const second = await t.page({ replay: t.id, board: to });
+  const second = await t.page({ replay: t.id });
   try {
     expect(t.saved.has(REPLAY_POSITION_KEY)).toBe(false);
     const after = await t.settle(second.source);
@@ -600,9 +616,19 @@ it.each([
   } finally { second.source.close(); }
 });
 
-it.each(["for the same board", "for another replay", "expired", "future", "malformed"])("a position record that is %s leaves a replay at its start", async invalid => {
+it("an ordinary departure stores no position, so a refresh starts the replay from its beginning", async () => {
   const t = replayTab();
-  const first = await t.page({ replay: t.id, board: "2d" });
+  const first = await t.page({ replay: t.id }, { isRecoveryReload: () => false });
+  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
+  first.source.recording!.seek(1000);
+  await t.settle(first.source);
+  first.leave();
+  expect(t.saved.has(REPLAY_POSITION_KEY)).toBe(false);
+});
+
+it.each(["for another replay", "expired", "future", "malformed"])("a position record that is %s leaves a replay at its start", async invalid => {
+  const t = replayTab();
+  const first = await t.page({ replay: t.id }, RECOVERY);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(1000);
   await t.settle(first.source);
@@ -612,7 +638,7 @@ it.each(["for the same board", "for another replay", "expired", "future", "malfo
   if (invalid === "expired") record.at = Date.now() - FALLBACK_HANDOVER_MS - 1;
   if (invalid === "future") record.at = Date.now() + 60_000;
   t.saved.set(REPLAY_POSITION_KEY, invalid === "malformed" ? "{" : JSON.stringify(record));
-  const second = await t.page({ replay: t.id, board: invalid === "for the same board" ? "2d" : "3d" });
+  const second = await t.page({ replay: t.id });
   try {
     expect(t.saved.has(REPLAY_POSITION_KEY)).toBe(false);
     await t.settle(second.source);
@@ -623,13 +649,13 @@ it.each(["for the same board", "for another replay", "expired", "future", "malfo
 
 it("leaving while a resumed position is still being reached passes that position on, not the start", async () => {
   const t = replayTab();
-  const first = await t.page({ replay: t.id, board: "2d" });
+  const first = await t.page({ replay: t.id }, RECOVERY);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(1000);
   await t.settle(first.source);
   first.leave();
-  // The 3D board takes over, starts reaching 1000 ms, and falls back to 2D before it gets there.
-  const second = await t.page({ replay: t.id, board: "3d" });
+  // The reloaded board starts reaching 1000 ms, and fails again before it gets there.
+  const second = await t.page({ replay: t.id }, RECOVERY);
   const r = second.source.recording!;
   for (let i = 0; i < 2000 && r.generation === 0; i++) {
     await new Promise(resolve => setImmediate(resolve));
@@ -640,55 +666,28 @@ it("leaving while a resumed position is still being reached passes that position
   expect(r.position).toBe(0);
   second.leave();
   expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(1000);
-  const third = await t.page({ replay: t.id, board: "2d" });
+  const third = await t.page({ replay: t.id }, RECOVERY);
   try {
     await t.settle(third.source);
     expect(third.source.recording!.position).toBe(1000);
   } finally { third.source.close(); }
 });
 
-it.each([
-  ["a 3D board that falls back before its source opens", "3d", {}, 1000],
-  ["a 3D board whose module retry falls back before its source opens", "3d", { "aw-3d-retry": "1" }, 1000],
-  ["a 3D board reached by the board control that falls back before its source opens", "3d", { "aw-3d-manual": "1" }, 1000],
-  ["a same-board 2D reload", "2d", {}, 0],
-])("a 2D replay position survives %s only when the board changed", async (_, between, markers, resumed) => {
-  const t = replayTab();
-  const first = await t.page({ replay: t.id, board: "2d" });
-  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
-  first.source.recording!.seek(1000);
-  await t.settle(first.source);
-  first.leave();
-  // The page in between never opens its source: the 3D board gives up and the page becomes the 2D board.
-  carryReplayPositionToFallback(t.view, new URLSearchParams({ replay: t.id, board: between, ...markers }));
-  const second = await t.page({ replay: t.id, board: "2d" });
-  try {
-    await t.settle(second.source);
-    expect(second.source.recording!.position).toBe(resumed);
-  } finally { second.source.close(); }
-});
-
-const BOARD_SWITCHES = [["2D to 3D", "2d", "3d"], ["3D to 2D", "3d", "2d"]] as const;
-
-it.each([
-  ["2D to 3D", "2d", "3d"], ["3D to 2D", "3d", "2d"],
-  ["pre-open 3D fallback", "2d", "2d"], ["ordinary refresh", "2d", "2d"],
-])("a bare replay link keeps its match and position only on a board change: %s", async (visit, from, to) => {
+it.each(["recovery reload", "ordinary refresh"])("a bare replay link keeps its match and position only on a recovery reload: %s", async visit => {
+  const refresh = visit === "ordinary refresh";
   const older = "2026-10-18T12-34-56-789Z-1", newer = "2026-10-18T12-35-56-789Z-2";
   let newest = older;
   const t = replayTab(() => newest);
-  const first = await t.page({ replay: "", board: from });
+  const first = await t.page({ replay: "" }, { isRecoveryReload: () => !refresh });
   expect(first.source.storedId).toBe(older);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(1000);
   await t.settle(first.source);
   first.leave();
   newest = newer;
-  if (visit === "pre-open 3D fallback") carryReplayPositionToFallback(t.view, new URLSearchParams({ replay: "", board: "3d" }));
-  const second = await t.page({ replay: "", board: to });
+  const second = await t.page({ replay: "" });
   try {
     await t.settle(second.source);
-    const refresh = visit === "ordinary refresh";
     expect(second.source.storedId).toBe(refresh ? newer : older);
     expect(second.source.recording!.position).toBe(refresh ? 0 : 1000);
   } finally { second.source.close(); }
@@ -705,8 +704,8 @@ it.each([
     // Keep playback open so its download cannot supply the end tick when the independent scan fails.
     return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(packMessages(packets))); } }));
   });
-  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, board: "2d", positionMs: target, at: Date.now() }));
-  const page = await t.page({ replay: t.id, board: "3d" });
+  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, positionMs: target, at: Date.now() }));
+  const page = await t.page({ replay: t.id }, RECOVERY);
   const r = page.source.recording!;
   try {
     await vi.waitFor(() => expect(r.durationError).not.toBeNull());
@@ -722,12 +721,11 @@ it.each([
   } finally { page.source.close(); }
 });
 
-it.each(BOARD_SWITCHES.flatMap(([name, from, to]) => [
-  [name, "the first seek has landed", from, to, true],
-  [name, "the first seek is replaced before it lands", from, to, false],
-] as const))("a board switch (%s) while the viewer's next seek is still being reached resumes at that seek, when %s", async (_, _when, from, to, firstLands) => {
+it.each([
+  ["the first seek has landed", true], ["the first seek is replaced before it lands", false],
+] as const)("a recovery reload while the viewer's next seek is still being reached resumes at that seek, when %s", async (_, firstLands) => {
   const t = replayTab();
-  const first = await t.page({ replay: t.id, board: from });
+  const first = await t.page({ replay: t.id }, RECOVERY);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(500);
   if (firstLands) await t.settle(first.source);
@@ -736,16 +734,16 @@ it.each(BOARD_SWITCHES.flatMap(([name, from, to]) => [
   expect(first.source.recording!.seeking).toBe(true);
   expect(first.source.recording!.position).toBeLessThan(1000);
   first.leave();
-  const second = await t.page({ replay: t.id, board: to });
+  const second = await t.page({ replay: t.id });
   try {
     await t.settle(second.source);
     expect(second.source.recording!.position).toBe(1000);
   } finally { second.source.close(); }
 });
 
-it.each(BOARD_SWITCHES)("a board switch (%s) after a second seek has landed resumes at the landed position", async (_, from, to) => {
+it("a recovery reload after a second seek has landed resumes at the landed position", async () => {
   const t = replayTab();
-  const first = await t.page({ replay: t.id, board: from });
+  const first = await t.page({ replay: t.id }, RECOVERY);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(500);
   await t.settle(first.source);
@@ -754,23 +752,7 @@ it.each(BOARD_SWITCHES)("a board switch (%s) after a second seek has landed resu
   expect(first.source.recording!.seeking).toBe(false);
   first.leave();
   expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(1000);
-  const second = await t.page({ replay: t.id, board: to });
-  try {
-    await t.settle(second.source);
-    expect(second.source.recording!.position).toBe(1000);
-  } finally { second.source.close(); }
-});
-
-it("a 2D recovery reload during a seek resumes at the chosen position", async () => {
-  const t = replayTab();
-  const first = await t.page({ replay: t.id, board: "3d" }, { isRecoveryReload: () => true });
-  await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
-  first.source.recording!.seek(1000);
-  expect(first.source.recording!.seeking).toBe(true);
-  first.leave();
-  const record = JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!);
-  expect(record).toMatchObject({ board: "2d", recover2d: true, positionMs: 1000 });
-  const second = await t.page({ replay: t.id, board: "2d" });
+  const second = await t.page({ replay: t.id });
   try {
     await t.settle(second.source);
     expect(second.source.recording!.position).toBe(1000);

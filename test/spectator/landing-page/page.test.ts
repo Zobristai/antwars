@@ -86,7 +86,7 @@ describe("the hero, as designed", () => {
     expect(recordedOn(HERO.replayId)).toBe("28 Oct 2026");
     const p = landing({}, "?board=2d");
     expect(p.root.querySelector(".fg-recording")!.textContent).toBe("Recorded match on Isthmus · 28 Oct 2026 · Replay");
-    expect(p.link("Replay").href).toBe(`/?replay=${HERO.replayId}&board=2d`);
+    expect(p.link("Replay").href).toBe(`/?replay=${HERO.replayId}`);
     // The site's cyan row button, as the Recordings card's Replay; landing.css keeps no rule of its own for it.
     expect(p.root.querySelector(".fg-recording")!.querySelector("a")!.className).toBe("d1-agent-button d1p-row-pill");
     const css = readFileSync(new URL("../../../web/src/landing-page/landing.css", import.meta.url), "utf8");
@@ -99,7 +99,7 @@ describe("the hero, as designed", () => {
   it("offers Watch any match and the rankings, and the pages, every one keeping the chosen board", () => {
     const p = landing({}, "?board=2d");
     const watch = p.link(LANDING_COPY.watchAny);
-    expect(watch.href).toBe("/?watch=1&board=2d");
+    expect(watch.href).toBe("/?watch=1");
     // Watch any match is the site's cyan button (deck.css .d1-agent-button), with no house slug on it, a
     // 44 px tap at every width through the hero actions' --d1-tap; landing.css keeps no .fg-cta rule of its own.
     expect([watch.title, ...Object.values(watch.attrs)].join(" ")).not.toMatch(/antwars\//);
@@ -108,10 +108,10 @@ describe("the hero, as designed", () => {
     const css = readFileSync(new URL("../../../web/src/landing-page/landing.css", import.meta.url), "utf8");
     expect(css).toContain(".fg-hero-actions { --d1-tap: 44px; }");
     expect(css).not.toContain("fg-cta");
-    expect(p.root.querySelector(".fg-quiet")!.href).toBe("/?page=leaderboard&mode=house-1v1&board=2d");
+    expect(p.root.querySelector(".fg-quiet")!.href).toBe("/?page=leaderboard&mode=house-1v1");
     const nav = p.root.querySelector("nav")!;
     expect(nav.querySelectorAll("a").map(a => [a.textContent, a.href])).toEqual([
-      ["Watch", "/?watch=1&board=2d"], ["Matches", "/?page=matches&board=2d"], ["Leaderboard", "/?page=leaderboard&board=2d"], ["Users", "/?page=users&board=2d"],
+      ["Watch", "/?watch=1"], ["Matches", "/?page=matches"], ["Leaderboard", "/?page=leaderboard"], ["Users", "/?page=users"],
     ]);
     // The front page is no tab of its own.
     expect(nav.querySelectorAll("a").some(a => a.hasAttribute("aria-current"))).toBe(false);
@@ -133,7 +133,7 @@ describe("the hero, as designed", () => {
     // The site's cyan button (deck.css .d1-agent-button), with no house slug on it.
     expect(bubble.className).toBe("d1-agent-button");
     expect(bubble.textContent).not.toMatch(/antwars\//);
-    expect(bubble.href).toBe("/?page=leaderboard&mode=house-1v1&board=2d");
+    expect(bubble.href).toBe("/?page=leaderboard&mode=house-1v1");
     // After Watch any match and Rankings, which are unchanged.
     expect(actions.children.map(node => node.className)).toEqual(["d1-agent-button", "d2-link fg-quiet", "d1-agent-button"]);
     p.dispose();

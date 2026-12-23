@@ -247,7 +247,7 @@ describe("the band and its cyan Refresh", () => {
     expect(css).toContain('.d1p .d1-agent-button[data-key="challenge-new"] { white-space: normal;');
     expect(readFileSync(new URL("../../../web/src/ui/ui.css", import.meta.url), "utf8")).not.toContain("challenge-new");
     expect(bubble.textContent).toBe("NEW: Your agent can challenge the top models");
-    expect(bubble.href).toBe("/?page=leaderboard&mode=house-1v1&board=2d");
+    expect(bubble.href).toBe("/?page=leaderboard&mode=house-1v1");
     dispose();
   });
 

@@ -7,14 +7,14 @@ describe("no-WebGL watch HUD icon initialization", () => {
   it.each(["?watch=1", "?watch=1&direction=1"])("mounts and loads the masks for %s before data or a renderer", async search => {
     const source = readFileSync("web/src/main.ts", "utf8");
     const start = source.indexOf("async function startWithoutBoard(");
-    const end = source.indexOf("\nasync function start()", start);
+    const end = source.indexOf("\n}\n", start) + 2;
     const entry = stripTypeScriptTypes(source.slice(start, end), { mode: "strip" });
     const doc = {}, clock = {}, rejectReady = vi.fn();
     const mount = vi.fn(), load = vi.fn(async () => {});
     const openSource = vi.fn(async () => null), linkHome = vi.fn();
     // Returning no source bounds this test to startup. No Application, WebGL, renderer or fixture is supplied.
     const run = new Function("document", "location", "mountIconDom", "loadIcons", "createClock", "openSource", "rejectReady", "linkNeedsWebGLHome",
-      `${entry}\nreturn startWithoutBoard(null);`);
+      `${entry}\nreturn startWithoutBoard({});`);
     await run(doc, { search }, mount, load, () => clock, openSource, rejectReady, linkHome);
     expect(mount).toHaveBeenCalledExactlyOnceWith(doc);
     expect(load).toHaveBeenCalledExactlyOnceWith();

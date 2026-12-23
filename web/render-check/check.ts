@@ -43,8 +43,8 @@ export const HUD_PLAY_MS = 10_000;
 /**
  * A surface: a page of the site, or a page that may show a match HUD over a board (hud). On a HUD surface the client's
  * animation clock (performance.now, web/src/clock.ts) is the check's: it stands still except when the check steps
- * it, so the HUD shows one fixed moment while it is judged and its renders are saved, and the 3D board never measures
- * itself too slow in a software renderer and reloads as 2D. The replay also loads with capture=1 (as web/capture
+ * it, so the HUD shows one fixed moment while it is judged and its renders are saved, and the board never measures
+ * itself too slow in a software renderer and lowers its quality. The replay also loads with capture=1 (as web/capture
  * does), so its board draws only when the check steps it.
  */
 export interface Surface {
@@ -68,7 +68,7 @@ export interface Surface {
   topBar?: "hud" | "pages";
   expectedKills?: readonly string[];
   /** Open and judge the grouped marks at the late clock and again at the finish. */
-  markList?: "2d" | "3d";
+  markList?: boolean;
   /** The surface exists to show a match HUD over a board (a replay): if its board never becomes ready, the HUD was
    * never judged and the render is invalid. Watch with no live match shows a list instead and leaves this unset. */
   board?: boolean;
@@ -145,28 +145,26 @@ export const SURFACES: readonly Surface[] = [
   { id: "rules", url: "/rules", hud: false, what: "the Rules page, as the server renders it before a map is drawn" },
   { id: "rules-intermediate-text", url: "/rules", hud: false, widths: [320], textSizes: [24], what: "Rules at intermediate phone text" },
   { id: "replay-free-for-all", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true, what: "a Free-for-all replay: the match HUD (Score Band) over the board" },
-  { id: "replay-panel-large-text", url: `/?replay=${FREE_FOR_ALL_REPLAY}&board=2d&capture=1`, hud: true, board: true,
+  { id: "replay-panel-large-text", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true,
     panelOnly: true, widths: [320], textSizes: [40, 64], what: "The replay panel on a phone at above-double text" },
-  { id: "replay-top-bar-large-text", url: `/?replay=${FREE_FOR_ALL_REPLAY}&board=2d&capture=1`, hud: true, board: true,
+  { id: "replay-top-bar-large-text", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true,
     topBar: "hud", widths: [320], textSizes: [64], what: "The match top bar at large phone text" },
   { id: "watch-top-bar-large-text", url: "/?watch=1", hud: true,
     topBar: "pages", widths: [320], textSizes: [64], what: "The Watch list's top bar at large phone text" },
-  { id: "replay-comparison-sample", url: `/?replay=${FREE_FOR_ALL_REPLAY}&board=2d&capture=1`, hud: true, board: true, comparisonColonies: 4,
+  { id: "replay-comparison-sample", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true, comparisonColonies: 4,
     comparisonOnly: true, fixtures: "comparison-sample-fixture.json", what: "The comparison band with recorded figures for all four colonies" },
-  { id: "replay-comparison-crowded", url: `/?replay=${FREE_FOR_ALL_REPLAY}&board=2d&capture=1`, hud: true, board: true,
+  { id: "replay-comparison-crowded", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true,
     comparisonOnly: true, comparisonColonies: 4, expectedKills: ["0", "0", "512", "1,000"],
     fixtures: "comparison-crowded-fixture.json", widths: [320], textSizes: [32], what: "Crowded Kills at enlarged phone text" },
-  { id: "replay-comparison-leading-total", url: `/?replay=${FREE_FOR_ALL_REPLAY}&board=2d&capture=1`, hud: true, board: true,
+  { id: "replay-comparison-leading-total", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true,
     comparisonOnly: true, comparisonColonies: 4, expectedKills: ["1,000", "0", "0", "0"],
     fixtures: "comparison-leading-total-fixture.json", widths: [320], textSizes: [32], what: "Wide first Kills total at enlarged phone text" },
-  { id: "replay-comparison-thousands", url: `/?replay=${FREE_FOR_ALL_REPLAY}&board=2d&capture=1`, hud: true, board: true,
+  { id: "replay-comparison-thousands", url: `/?replay=${FREE_FOR_ALL_REPLAY}&capture=1`, hud: true, board: true,
     comparisonOnly: true, comparisonColonies: 4, expectedKills: ["1,000", "1,000", "1,000", "1,000"],
     fixtures: "comparison-thousands-fixture.json", widths: [320], textSizes: [32], what: "Four Kills totals that need two lines at enlarged phone text" },
   { id: "replay-result", url: `/?replay=${GROUPED_SEATS_REPLAY}&capture=1`, hud: true, board: true, fixtures: "result-standings-fixture.json", resultDialog: true, what: "Rated result with long player names, badges and signed ratings" },
   { id: "replay-mark-list", url: `/?replay=${GROUPED_SEATS_REPLAY}&capture=1`, hud: true, board: true, fixtures: "result-standings-fixture.json",
-    markList: "3d", widths: [320, 390], textSizes: [32], what: "Open grouped nest losses with a long colony name at enlarged phone text" },
-  { id: "replay-mark-list-2d", url: `/?replay=${GROUPED_SEATS_REPLAY}&board=2d&capture=1`, hud: true, board: true, fixtures: "result-standings-fixture.json",
-    markList: "2d", widths: [320, 390], textSizes: [32], what: "Open grouped nest losses in the 2D replay at enlarged phone text" },
+    markList: true, widths: [320, 390], textSizes: [32], what: "Open grouped nest losses with a long colony name at enlarged phone text" },
   { id: "replay-grouped-seats", comparisonColonies: 2, url: `/?replay=${GROUPED_SEATS_REPLAY}&capture=1`, hud: true, board: true, what: "a 2v2 replay where one player holds both seats of each colony: the Score Band's grouped seat badges over the board" },
 ];
 
@@ -740,11 +738,6 @@ async function renderAll(o: Options): Promise<Render[]> {
               }
             }
             if (surface.markList && settled.readiness?.state === "ready") {
-              // Both renderers mount the Score Band. The URL selects a renderer but does not prove which one started.
-              const renderer = await page.evaluate(async () => (await window.__antwar.ready).rendererName);
-              if (surface.markList === "2d" ? renderer !== "webgl" : !renderer.startsWith("babylon ")) {
-                invalid.push(`expected the ${surface.markList} replay board, got ${renderer}`);
-              }
               const hud = page.locator(".d1-hud.score-band");
               await hud.locator(".aw-mark.group").waitFor({ state: "attached" });
               const seek = hud.locator('input[aria-label="Replay position"]');
@@ -796,7 +789,7 @@ async function renderAll(o: Options): Promise<Render[]> {
               urlFonts = address.fonts;
               if (address.problem) invalid.push(address.problem);
             }
-            const limits = { ...RULE_LIMITS, addressLabelOnly: surface.addressLabelOnly, panelOnly: surface.panelOnly, topBar: surface.topBar, resultDialog: surface.resultDialog, markList: !!surface.markList,
+            const limits = { ...RULE_LIMITS, addressLabelOnly: surface.addressLabelOnly, panelOnly: surface.panelOnly, topBar: surface.topBar, resultDialog: surface.resultDialog, markList: surface.markList,
               comparisonColonies: surface.comparisonColonies, comparisonOnly: surface.comparisonOnly, expectedKills: surface.expectedKills };
             judged = await page.evaluate(judgePage, limits);
             fonts = await drawnFonts(page);

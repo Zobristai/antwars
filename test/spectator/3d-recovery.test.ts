@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { clear3dRetryUrl, MANUAL_3D_PARAM, RETRY_3D_DELAY_MS, RETRY_3D_PARAM, retry3dUrl, returnTo3dUrl, start3dWithRecovery } from "../../web/src/3d-recovery.ts";
+import { clear3dMarkersUrl, NO_BOARD_PARAM, RETRY_3D_DELAY_MS, RETRY_3D_PARAM, retry3dUrl, start3dWithRecovery, withoutBoardUrl } from "../../web/src/3d-recovery.ts";
 import { install3dRecoveryMap } from "../../web/vite.config.ts";
-import { boardMode, fallbackUrl, runBoard } from "../../web/src/webgl2.ts";
 
 const base = "https://example.test/watch?match=7&replay=recorded&lobby=private&x=1&x=2#invite=fixture-secret";
 const module = { renderer: "fixture" };
@@ -14,7 +13,7 @@ function startup(href = base) {
     start: vi.fn(async (_loaded: typeof module) => {}),
     href: () => state.href,
     replace: vi.fn((next: string) => { state.href = next; state.navigations.push(next); }),
-    clean: vi.fn(() => { state.href = clear3dRetryUrl(state.href); }),
+    clean: vi.fn(() => { state.href = clear3dMarkersUrl(state.href); }),
     wait: vi.fn(async (_ms: number) => {}),
   };
   return { state, s };
@@ -22,9 +21,8 @@ function startup(href = base) {
 
 function identity(href: string) {
   const url = new URL(href);
-  url.searchParams.delete("board");
   url.searchParams.delete(RETRY_3D_PARAM);
-  url.searchParams.delete(MANUAL_3D_PARAM);
+  url.searchParams.delete(NO_BOARD_PARAM);
   return { path: url.pathname, query: [...url.searchParams], hash: url.hash };
 }
 
@@ -57,7 +55,7 @@ describe("fresh-document 3D loading recovery", () => {
     expect(state.href).toBe(base);
   });
 
-  it("exhaustion throws the original error for existing 2D fallback, without another retry", async () => {
+  it("exhaustion throws the original error, for a page without a board, without another retry", async () => {
     const { s, state } = startup();
     const failure = new TypeError("module load failed; status unknown");
     s.load.mockRejectedValue(failure);
@@ -66,7 +64,6 @@ describe("fresh-document 3D loading recovery", () => {
     expect(state.navigations).toHaveLength(1);
     expect(s.start).not.toHaveBeenCalled();
     expect(s.wait).toHaveBeenCalledTimes(1);
-    expect(new URL(fallbackUrl(state.href)).searchParams.has(RETRY_3D_PARAM)).toBe(false);
   });
 
   it("never retries initialization after a loaded renderer partially starts", async () => {
@@ -96,50 +93,25 @@ describe("fresh-document 3D loading recovery", () => {
     for (const suffix of ["", "=wrong", "=1&aw-3d-retry=1"]) {
       const href = `https://example.test/?aw-3d-retry${suffix}`;
       expect(retry3dUrl(href)).toBeNull();
-      expect(new URL(clear3dRetryUrl(href)).searchParams.has(RETRY_3D_PARAM)).toBe(false);
+      expect(new URL(clear3dMarkersUrl(href)).searchParams.has(RETRY_3D_PARAM)).toBe(false);
     }
   });
 });
 
-describe("fallback and manual return", () => {
+describe("the reload without a board", () => {
   it.each([
     base, "https://example.test/?replay#frame", "https://example.test/?board=2d&recording=fixture&capture=1",
     "https://example.test/?board=3d&board=3d&match=7&x=1&x=2#view",
-  ])("preserves match/replay/lobby/query/hash through retry, fallback and explicit return: %s", (href) => {
-    const retry = retry3dUrl(href)!;
-    const fallback = fallbackUrl(retry);
-    const manual = returnTo3dUrl(fallback);
-    for (const next of [retry, fallback, manual]) expect(identity(next)).toEqual(identity(href));
-    expect(new URL(fallback).searchParams.getAll("board")).toEqual(["2d"]);
-    expect(new URL(manual).searchParams.getAll("board")).toEqual(["3d"]);
-    expect(new URL(manual).searchParams.has(RETRY_3D_PARAM)).toBe(false);
-    expect(new URL(manual).searchParams.get(MANUAL_3D_PARAM)).toBe("1");
-    expect(new URL(retry3dUrl(manual)!).searchParams.has(MANUAL_3D_PARAM)).toBe(false);
-    expect(new URL(fallbackUrl(manual)).searchParams.has(MANUAL_3D_PARAM)).toBe(false);
-    expect(retry3dUrl(manual)).not.toBeNull(); // A manual choice permits a new bounded attempt.
-  });
-
-  it("a manual unsupported-capability attempt stays usable 2D without loading or navigating again", async () => {
-    const { s } = startup(returnTo3dUrl(fallbackUrl(base)));
-    const two = vi.fn(async () => {}), fallback = vi.fn();
-    await runBoard(boardMode(new URL(s.href()).searchParams), {
-      probe2: () => false, start3d: () => start3dWithRecovery(s), start2d: two,
-      webglSupported: () => true, show: vi.fn(), log: vi.fn(), reject: vi.fn(), fallback2d: fallback,
-    });
-    expect(two).toHaveBeenCalledTimes(1);
-    expect(s.load).not.toHaveBeenCalled();
-    expect(fallback).not.toHaveBeenCalled();
-  });
-
-  it("entrypoint records every 2D startup with no capability gate, leaving runtime fallback intact", () => {
-    const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
-    expect(main).toMatch(/start2d: async \(\) => \{[\s\S]*const href = fallbackUrl\(location.href\);[\s\S]*history.replaceState\(history.state, "", href\);\s*await start\(\);/);
-    expect(main).toContain('load: () => import("./board3d/main3d.ts")');
-    expect(main).toContain("start: (module) => module.start3d(");
-    expect(main).toContain("fallback: fallbackTo2d");
-    expect(main).toContain("location.replace(fallbackUrl(location.href))");
-    const helper = readFileSync(new URL("../../web/src/3d-recovery.ts", import.meta.url), "utf8");
-    expect(helper).not.toMatch(/sessionStorage|localStorage|console\./);
+  ])("preserves match/replay/lobby/query/hash, and its marker clears to the page's own address: %s", (href) => {
+    const without = withoutBoardUrl(retry3dUrl(href)!);
+    expect(identity(without)).toEqual(identity(href));
+    expect(new URL(without).searchParams.getAll(NO_BOARD_PARAM)).toEqual(["1"]);
+    expect(new URL(without).searchParams.has(RETRY_3D_PARAM)).toBe(false);
+    expect(withoutBoardUrl(without)).toBe(without);
+    // The viewer's own refresh is a plain 3D start again, with its automatic retry unspent.
+    const cleared = clear3dMarkersUrl(without);
+    expect(new URL(cleared).searchParams.has(NO_BOARD_PARAM)).toBe(false);
+    expect(retry3dUrl(cleared)).not.toBeNull();
   });
 });
 
@@ -153,15 +125,15 @@ describe("pre-entry graph refresh", () => {
     finally { vi.unstubAllGlobals(); }
     return { inserted, doc };
   }
-  it("does nothing for an ordinary 3D load or explicit 2D", () => {
-    for (const query of ["board=3d", "board=2d"]) {
+  it("does nothing for an ordinary load, an old board link or a page without a board", () => {
+    for (const query of ["replay=1", "board=2d", `${NO_BOARD_PARAM}=1`]) {
       const { inserted, doc } = install(`https://example.test/?${query}`);
       expect(inserted).toHaveLength(0);
       expect(doc.createElement).not.toHaveBeenCalled();
     }
   });
-  it.each([RETRY_3D_PARAM, MANUAL_3D_PARAM])("maps entry AND dependency to the same fresh identity for %s", flag => {
-    const href = `https://example.test/?board=3d&${flag}=1#invite=not-an-asset-token`;
+  it("maps entry AND dependency to the same fresh identity on the retry", () => {
+    const href = `https://example.test/?replay=1&${RETRY_3D_PARAM}=1#invite=not-an-asset-token`;
     const first = install(href).inserted[0]!;
     const second = install(href).inserted[0]!;
     expect(first).toMatchObject({ type: "importmap", id: "aw-3d-importmap" });

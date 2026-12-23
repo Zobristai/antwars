@@ -33,9 +33,9 @@ describe("scrolling HUD fit evidence", () => {
           try {
             await page.setContent("<span>Browser default</span>");
             expect(await page.locator("span").evaluate(e => getComputedStyle(e).fontSize)).toBe(`${defaultFontSize}px`);
-            await page.setContent(`<style>@font-face{font-family:Roboto;font-weight:600;src:url(data:font/ttf;base64,${roboto})}html,body{margin:0;overflow:hidden}:root{--aw-sans:'${font}',sans-serif}${hostCss}${css}</style><div class="aw-hud"><main class="d1 d1-hud score-band"><section class="d1-frame"><div class="sb-metadata"><span class="sb-meta-item">rated match</span></div><div class="d1-window"></div><div class="d1-lane"><div class="d1-caption" data-kind="none"></div><div class="d1-transport" hidden></div><div class="d1-controls" role="group" aria-label="Board controls"><select class="aw-team-view" aria-label="View"><option>Full view</option><option>Very Large Colony</option><option>Lake Hodges Colony</option></select><button class="d1-btn" aria-label="Whole board">□</button><button class="d1-btn" aria-label="Zoom out">−</button><button class="d1-btn" aria-label="Zoom in">+</button><a class="d1-btn d1-btn-board" href="#board">2D</a></div></div></section><div class="d1-below"><section class="d1-deck"><p>Colony details</p><div style="height:1500px;flex:none"></div><button id="panel-end">Last detail</button></section></div></main></div>`);
+            await page.setContent(`<style>@font-face{font-family:Roboto;font-weight:600;src:url(data:font/ttf;base64,${roboto})}html,body{margin:0;overflow:hidden}:root{--aw-sans:'${font}',sans-serif}${hostCss}${css}</style><div class="aw-hud"><main class="d1 d1-hud score-band"><section class="d1-frame"><div class="sb-metadata"><span class="sb-meta-item">rated match</span></div><div class="d1-window"></div><div class="d1-lane"><div class="d1-caption" data-kind="none"></div><div class="d1-transport" hidden></div><div class="d1-controls" role="group" aria-label="Board controls"><select class="aw-team-view" aria-label="View"><option>Full view</option><option>Very Large Colony</option><option>Lake Hodges Colony</option></select><button class="d1-btn" aria-label="Whole board">□</button><button class="d1-btn" aria-label="Zoom out">−</button><button class="d1-btn" aria-label="Zoom in">+</button></div></div></section><div class="d1-below"><section class="d1-deck"><p>Colony details</p><div style="height:1500px;flex:none"></div><button id="panel-end">Last detail</button></section></div></main></div>`);
             await page.evaluate(() => document.fonts.ready);
-            const host = page.locator(".aw-hud"), button = page.locator(".d1-btn-board");
+            const host = page.locator(".aw-hud"), button = page.locator('.d1-btn[aria-label="Zoom in"]');
             const initial = await button.boundingBox();
             expect(initial).not.toBeNull();
             if (initial!.x + initial!.width > width) {
@@ -690,7 +690,7 @@ describe("scrolling HUD fit evidence", () => {
               seek(ms) { document.body.dataset.sought = ms; requestAnimationFrame(() => paint(null)); } }, ['Lake Hodges Colony','Sample Colony']);
             const hud = mountDeckHud({doc:document, host:document.querySelector('.aw-hud'), replay:controls.el, tips:[], teamView:null, waiting:null, boardAspect:null, actions:{}});
             const frame = scoreFrame();
-            const paint = frame => hud.update({frame, board:document.body.dataset.board, mode:{label:'RECORDING · rated match', detail:'', link:null}, connection:'', stalled:false, selected:null, selectedAgent:-1});
+            const paint = frame => hud.update({frame, board:'3d', mode:{label:'RECORDING · rated match', detail:'', link:null}, connection:'', stalled:false, selected:null, selectedAgent:-1});
             addEventListener('show-frame', () => paint(frame));
             function update() { controls.update(); requestAnimationFrame(update); } update();
           ` });
@@ -717,14 +717,14 @@ describe("scrolling HUD fit evidence", () => {
             await page.setViewportSize({ width, height });
             const wide = width >= 75 * size;
             await page.locator(`${wide ? '.d1-frame' : '.d1-below'} .aw-mark.nest`).waitFor();
-            for (const board of ["2d", "3d"]) for (const scrolled of wide ? [false] : [false, true]) {
-              const cell = `${board}, ${width}×${height}, ${size}px, ${font}, ${scrolled ? 'scrolled' : 'rest'}`;
+            for (const scrolled of wide ? [false] : [false, true]) {
+              const cell = `${width}×${height}, ${size}px, ${font}, ${scrolled ? 'scrolled' : 'rest'}`;
               await page.mouse.move(0, 0);
               // Position the panel, not the label. Coordinate input below cannot implicitly scroll a target into view.
-              await page.evaluate(board => {
-                document.body.dataset.board = board; delete document.body.dataset.sought;
+              await page.evaluate(() => {
+                delete document.body.dataset.sought;
                 dispatchEvent(new Event('show-frame'));
-              }, board);
+              });
               const initial = await positionPanel(scrolled);
               if (scrolled) { expect(initial!.scroll, cell).toBeGreaterThan(0); expect(Math.abs(initial!.offset), cell).toBeLessThan(1); }
               const fit = { reachable: true, whole: true, words: true, text: 'Nest lost · Lake Hodges Colony · 7:30', ...(wide ? { above: true } : {}) };
@@ -1231,7 +1231,7 @@ describe("scrolling HUD fit evidence", () => {
           const page = await browser.newPage({ viewport: { width: c.width, height: c.height } });
           try {
             const metaHtml = `<div class="sb-metadata"><span class="sb-meta-item">not live</span><span class="sb-meta-item">unrated match</span><span class="sb-meta-item">4 agents</span><span class="sb-meta-item">17 Nov 2026</span><a class="d1-back" href="/">Back to live</a></div>`;
-            const laneHtml = `<div class="d1-lane"><div class="d1-caption" data-kind="event"><span class="d1-cap-bar"></span><span class="d1-cap-when">10:07</span><span class="d1-cap-text"><span class="d1-cap-what">Takes the territory lead</span> <span class="d1-cap-who">Lake Hodges Colony</span></span></div><div class="d1-transport"><div class="aw-replay-controls" role="group" aria-label="Replay playback"><label>Speed <select aria-label="Replay speed"><option>1×</option></select></label><input type="range" min="0" max="0" value="0" disabled aria-label="Replay position"><output class="aw-replay-time">0:00 / …</output><span class="aw-replay-state" role="status"></span></div></div><div class="d1-controls" role="group" aria-label="Board controls"><select class="aw-team-view" aria-label="View"><option>Full view</option></select><button class="d1-btn" aria-label="Whole board">□</button><button class="d1-btn" aria-label="Zoom out">−</button><button class="d1-btn" aria-label="Zoom in">+</button><a class="d1-btn d1-btn-board" href="#board">2D</a></div></div>`;
+            const laneHtml = `<div class="d1-lane"><div class="d1-caption" data-kind="event"><span class="d1-cap-bar"></span><span class="d1-cap-when">10:07</span><span class="d1-cap-text"><span class="d1-cap-what">Takes the territory lead</span> <span class="d1-cap-who">Lake Hodges Colony</span></span></div><div class="d1-transport"><div class="aw-replay-controls" role="group" aria-label="Replay playback"><label>Speed <select aria-label="Replay speed"><option>1×</option></select></label><input type="range" min="0" max="0" value="0" disabled aria-label="Replay position"><output class="aw-replay-time">0:00 / …</output><span class="aw-replay-state" role="status"></span></div></div><div class="d1-controls" role="group" aria-label="Board controls"><select class="aw-team-view" aria-label="View"><option>Full view</option></select><button class="d1-btn" aria-label="Whole board">□</button><button class="d1-btn" aria-label="Zoom out">−</button><button class="d1-btn" aria-label="Zoom in">+</button></div></div>`;
             const body = c.stacked
               ? `<section class="d1-frame"><p class="d1-legend"><span class="d1-dot" data-kind="recording"></span><span class="d1-mode">RECORDING</span><span class="d1-legend-rest"></span></p><div class="d1-window"></div></section><div class="d1-below">${metaHtml}${laneHtml}<section class="d1-deck"><div style="height:1500px;flex:none"></div></section></div>`
               : `<div class="d1-below"><section class="d1-deck"><div style="height:180px"></div></section></div><section class="d1-frame"><p class="d1-legend"><span class="d1-dot" data-kind="recording"></span><span class="d1-mode">RECORDING</span><span class="d1-legend-rest"></span></p>${metaHtml}<div class="d1-window"></div>${laneHtml}</section><footer class="d1-foot"></footer>`;

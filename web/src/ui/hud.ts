@@ -29,7 +29,7 @@ import { mountAgents } from "./agents.ts";
 import { mountResultModal } from "./deck/result-modal.ts";
 import { homeLink } from "./deck/brand.ts";
 import {
-  CLOSED, boardHref, drawers, holdProgress, isShown, keep, leadLine, liveQueens, shares, spawnFill, stepped, territoryShares, withUnits,
+  CLOSED, drawers, holdProgress, isShown, keep, leadLine, liveQueens, shares, spawnFill, stepped, territoryShares, withUnits,
   withoutCasteGlyph, type DrawerEvent, type Drawers,
 } from "./format.ts";
 import { navigation } from "./nav.ts";
@@ -62,7 +62,6 @@ export const D2_COPY = {
   nextAnt: "Next ant",
   /** The spawn chip at the colony's cap: the score's own word for it, SCORE_COPY.full. */
   full: "Full",
-  to2d: "Show the 2D board",
   noMatch: "No live match",
   closeCard: "Close ant details",
   /** Four colonies: the mark on a colony out of the match, and the territory heading while every tile is neutral. */
@@ -411,8 +410,7 @@ export function mountHud(context: HudHost): Mounted<HudView> {
   show(whole, overview !== undefined);
   show(zoomOut, actions.zoom !== undefined);
   show(zoomIn, actions.zoom !== undefined);
-  const boardToggle = el("a", "d2-btn d2-btn-board");
-  cluster.append(whole, zoomOut, zoomIn, boardToggle);
+  cluster.append(whole, zoomOut, zoomIn);
   const transport = el("div", "d2-transport");
   lane.append(cluster, transport);
   const toast = el("div", "d2-toast");
@@ -520,19 +518,6 @@ export function mountHud(context: HudHost): Mounted<HudView> {
   layout();
 
   // ---------------------------------------------------------------- frame-driven painting
-  let boardKey = "";
-  function paintBoardToggle(board: HudView["board"]) {
-    const keyNow = `${board}|${win.location.href}`;
-    if (boardKey === keyNow) return;
-    boardKey = keyNow;
-    const to = board === "3d" ? "2d" : "3d";
-    boardToggle.textContent = to === "2d" ? "2D" : "3D";
-    boardToggle.href = boardHref(to, win.location.href);
-    const label = to === "2d" ? D2_COPY.to2d : "Try the 3D view; 2D stays available if 3D cannot run";
-    attr(boardToggle, "aria-label", label);
-    boardToggle.title = label;
-  }
-
   function paintStatus(view: HudView) {
     const noMatch = view.frame === null;
     // The board's live/recorded line (replay.ts modeCopy): a recording's label opens with RECORDING, as the deck's legend reads it.
@@ -784,7 +769,6 @@ export function mountHud(context: HudHost): Mounted<HudView> {
     const frame = view.frame;
     const b = frame?.board ?? null;
     frameNow = frame;
-    paintBoardToggle(view.board);
     paintStatus(view);
     const wasEnded = ended;
     ended = !!(b && frame && b.result !== null && frame.targetMs >= resultShownAt(b.result, frame.endShown ?? undefined));

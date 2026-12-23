@@ -13,12 +13,10 @@
  *   tilt=1         tilt-shift on (off by default, so the board is sharp)
  *   trails=0       traffic trails off
  *   frametime=1    report the client's frame times (window.__antwar.frameTimes())
- *   board=2d       select 2D instead of the default 3D board; board=3d also works.
- *                  Without WebGL2, 2D starts instead (web/src/webgl2.ts).
  */
 import { loadIcons } from "./icons/textures.ts";
 import { mountIconDom } from "./icons/dom.ts";
-import { Application, Container, isWebGLSupported, type WebGLRenderer } from "pixi.js";
+import { Application, Container, type WebGLRenderer } from "pixi.js";
 import { streamQueens } from "../../src/live/format.ts";
 import { openingBounds, openingPhase } from "./start-framing.ts";
 import { ReplayFrames } from "./replay-frame.ts";
@@ -39,7 +37,7 @@ import { FONT_LICENCE, Words, loadFonts, nestRects, nestZoneRect, type MarkStats
 import { Camera, FALL_MOVE_MS, LOCATE_ZOOM, easeInOut, fightLane, foundingEnvelope, lerpView, queensBox, reducedMotion, type View } from "./camera.ts";
 import { Squads, agentHues } from "./squads.ts";
 import { Overlays } from "./overlays.ts";
-import { carryReplayPositionToFallback, openSource } from "./source.ts";
+import { openSource } from "./source.ts";
 import { TeamView, teamViewControl } from "./team-view.ts";
 import { Fog2D } from "./fog2d.ts";
 import { mountReplayControls } from "./replay-controls.ts";
@@ -48,8 +46,8 @@ import type { RecordingStats } from "./recording.ts";
 import { Waiting } from "./waiting.ts";
 import { TOUCH_RADIUS_PX, linkLine, tiltOn as tiltParam } from "./compose.ts";
 import { excerptEnded, modeCopy } from "./replay.ts";
-import { boardMode, fallbackUrl, hasWebGL2, linkNeedsWebGLHome, runBoard, showNeedsWebGL, unlinkNeedsWebGLHome } from "./webgl2.ts";
-import { clear3dRetryUrl, start3dWithRecovery } from "./3d-recovery.ts";
+import { boardFailedPanel, hasWebGL2, linkNeedsWebGLHome, reloadAfterContextLoss, runBoard, showNeedsWebGL, unlinkNeedsWebGLHome } from "./webgl2.ts";
+import { clear3dMarkersUrl, start3dWithRecovery, withoutBoardUrl } from "./3d-recovery.ts";
 import { setMatchColonies } from "./colony-palette.ts";
 
 /** Internal resolution is capped at a 2560 px long side. */
@@ -226,10 +224,10 @@ window.__antwar = {
 };
 
 /**
- * No WebGL at all (webgl2.ts runBoard: no board starts): the rest of the page still works
- * — the stream or recording is read as a board would read it, the overlays mount and follow playback (the
- * score, the timeline, the agents, the rules), and the needs-WebGL message (`message`, web/index.html's waiting
- * panel) stands in the stage, where the board would be, its join panel given up to the masthead's button.
+ * No board (webgl2.ts runBoard): the rest of the page still works — the stream or recording is read as a board would
+ * read it, the overlays mount and follow playback (the score, the timeline, the agents, the rules). Without WebGL2 the
+ * needs-WebGL message (`message`, web/index.html's waiting panel) stands where the board would be. With `message` null
+ * the 3D board failed: the waiting panel stands until the first frame, as with a board, and the board's area is empty.
  */
 async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
   // The HUD remains usable without a GPU; mask loading needs no renderer.
@@ -238,7 +236,7 @@ async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
   const params = new URLSearchParams(location.search);
   const clock = createClock();
   // Until the HUD mounts, and for good if the source never opens, the needs-WebGL panel is the page: it links home (webgl2.ts).
-  linkNeedsWebGLHome(document);
+  if (message) linkNeedsWebGLHome(document);
   const input = await openSource(params, clock, document, rejectReady);
   if (!input) return;
   const { replay, head, linkState } = input;
@@ -255,6 +253,7 @@ async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
   // The needs-WebGL message stands in the HUD's window, where the board would be; its join panel is the HUD's.
   message?.querySelector(".aw-byoa")?.remove();
   unlinkNeedsWebGLHome(document);
+  const waiting = message ? null : new Waiting(document.getElementById("aw-waiting"), document.querySelector(".aw-wait-state"));
   let playback = new Playback({ live: !input.recorded });
   const frames = new ReplayFrames();
   let frame = frames.frame;
@@ -267,9 +266,11 @@ async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
       else playback.push(arrival.m, arrival.at);
     }
     const now = input.now(realMs);
-    frames.sample(playback, now, input.recording?.seeking ?? false);
+    const drew = frames.sample(playback, now, input.recording?.seeking ?? false);
     frame = frames.frame;
     controls?.update();
+    if (input.feed) waiting?.state(linkState());
+    waiting?.frame(drew);
     const board = frame.board;
     if (board) {
       const ended = replay && excerptEnded(frame.tick, input.lastTick);
@@ -282,7 +283,7 @@ async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
     overlays.update(frame);
     overlays.setLink(linkLine(input.recorded ? "open" : linkState(), !!board?.result));
   };
-  overlays.mountHud({ deck: false, replay: controls?.el ?? null, teamView: null, waiting: message });
+  overlays.mountHud({ deck: false, replay: controls?.el ?? null, teamView: null, waiting: message ?? boardFailedPanel(document) });
   if (!params.has("capture")) {
     const loop = () => {
       step();
@@ -292,6 +293,7 @@ async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
   }
 }
 
+/** The 2D board. Nothing starts it: the 3D board is the page's only board. */
 async function start(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const capture = params.has("capture");
@@ -899,43 +901,52 @@ function blockedLike(r: Rect, blocked: readonly Rect[]): boolean {
   return blocked.some((b) => b.x0 === r.x0 && b.y0 === r.y0 && b.x1 === r.x1 && b.y1 === r.y1);
 }
 
-/** The 3D board gives up (failed start, lost context, a throw while running, too slow): reload as the 2D board. */
-const fallbackTo2d = (reason = "it failed to start") => {
-  console.warn(`3D board: ${reason}; reloading as the 2D board`);
-  carryReplayPositionToFallback(window, new URLSearchParams(location.search));
-  location.replace(fallbackUrl(location.href));
-};
-const clean3dRetry = () => {
-  const href = clear3dRetryUrl(location.href);
+/** This document is being replaced because its board failed: the next one keeps its match and position (source.ts). */
+let recovering = false;
+const clean3dMarkers = () => {
+  const href = clear3dMarkersUrl(location.href);
   if (href !== location.href) history.replaceState(history.state, "", href);
 };
-runBoard(boardMode(new URLSearchParams(location.search)), {
+/** The 3D board failed with its canvases and listeners in place: a fresh document runs the page without a board. */
+const reloadWithoutBoard = (why: string) => {
+  if (recovering) return;
+  recovering = true;
+  console.warn(`3D board: ${why}; reloading without a board`);
+  location.replace(withoutBoardUrl(location.href));
+};
+const contextLost = (why: string) => {
+  if (!reloadAfterContextLoss(window)) { reloadWithoutBoard(why); return; }
+  recovering = true;
+  console.warn(`3D board: ${why}; reloading`);
+  location.reload();
+};
+/** Whether the 3D board's code loaded and began to start; until then the document holds nothing of it. */
+let begun = false;
+runBoard(new URLSearchParams(location.search), {
   probe2: () => hasWebGL2(document),
-  // The 3D board's code (and Babylon) loads only here, so explicit or fallback 2D never downloads it.
+  // The 3D board's code (and Babylon) loads only here, so a page without a board never downloads it.
   start3d: () => start3dWithRecovery({
     load: () => import("./board3d/main3d.ts"),
-    start: (module) => module.start3d({ ready, resolveReady, rejectReady, fallback: fallbackTo2d }),
+    start: (module) => {
+      begun = true;
+      return module.start3d({ ready, resolveReady, rejectReady, contextLost, failed: reloadWithoutBoard, isRecoveryReload: () => recovering });
+    },
     href: () => location.href,
     replace: (href) => location.replace(href),
-    clean: clean3dRetry,
+    clean: clean3dMarkers,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }),
-  start2d: async () => {
-    // Record the effective board without reloading when WebGL2 is unavailable. The
-    // return link then changes the URL, so even a fragment-bearing link re-probes 3D.
-    carryReplayPositionToFallback(window, new URLSearchParams(location.search));
-    const href = fallbackUrl(location.href);
-    if (href !== location.href) history.replaceState(history.state, "", href);
-    await start();
-  },
-  webglSupported: () => isWebGLSupported(),
   show: () => {
+    clean3dMarkers();
     showNeedsWebGL(document);
-    // The overlays carry the agent invitation even when the board cannot start.
     // The rest of the page works without a board: the overlays follow the stream or recording.
     startWithoutBoard(document.getElementById("aw-waiting")).catch((e) => console.error(e));
   },
+  startWithoutBoard: () => {
+    if (begun) { reloadWithoutBoard("it failed to start"); return; }
+    clean3dMarkers();
+    startWithoutBoard(null).catch((e) => console.error(e));
+  },
   log: (e) => console.error(e),
   reject: (e) => rejectReady(e),
-  fallback2d: fallbackTo2d,
 });

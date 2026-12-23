@@ -1,19 +1,19 @@
 /**
- * Which board the page starts and what it shows when none can start
- * (web/src/webgl2.ts), that the 3D board's code stays out of the 2D page
+ * Whether the page starts the 3D board and what stands in its place when it cannot
+ * (web/src/webgl2.ts), that the 3D board's code stays out of a page without one
  * (web/src/main.ts), and where the queens stand (web/src/board3d/nests.ts).
  *
- * The regressions these catch: the 2D page asking for WebGL2 or showing the message on a good
- * start; ?board=3d without WebGL2 starting the 3D board or showing a message instead of the 2D
- * board; the message replacing a board that failed for another reason; a board started, or an
- * error logged, with WebGL off; the WebGL2 probe leaking its context; a
- * static import pulling Babylon into the 2D page; queens drawn off their tiles.
+ * The regressions these catch: the 3D board started without WebGL2; the needs-WebGL message
+ * replacing a board that failed for another reason; an error logged with WebGL off; a second
+ * lost context reloading for ever; the WebGL2 probe leaking its context; a
+ * static import pulling Babylon into the first page load; queens drawn off their tiles.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { NEEDS_WEBGL_HEADING, boardMode, fallbackUrl, hasWebGL2, runBoard, type Starters } from "../webgl2.ts";
+import { describe, expect, it, vi } from "vitest";
+import { NO_BOARD_PARAM } from "../3d-recovery.ts";
+import { CONTEXT_LOST_KEY, LOST_AGAIN_MS, NEEDS_WEBGL_HEADING, hasWebGL2, reloadAfterContextLoss, runBoard, type Starters } from "../webgl2.ts";
 import { queenTiles } from "./nests.ts";
-import { FALLBACK_MS, GIVE_UP_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
+import { FAR_TOO_SLOW_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
 import { antLengthPx } from "../ants.ts";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { CLEAR_RGB } from "./ground.ts";
@@ -21,8 +21,8 @@ import { ANT_BODY, COVER_MARGIN, FILL_HEIGHT, FILL_WIDTH, HERO_ALPHA, HERO_BETA,
 import { FALL_FILL, FALL_ZOOM, HOME_TILE_PX, fightLane, queensBox } from "../camera.ts";
 import { QUEEN_FRAME_TILES } from "../buffer.ts";
 
-/** Every starter recorded; start2d and start3d resolve unless told to fail. */
-function starters(o: { webgl2?: boolean; webgl?: boolean; fail2d?: Error; fail3d?: Error } = {}) {
+/** Every starter recorded; start3d resolves unless told to fail. */
+function starters(o: { webgl2?: boolean; fail3d?: Error } = {}) {
   const calls: string[] = [];
   const errors: { logged: unknown[]; rejected: unknown[] } = { logged: [], rejected: [] };
   const s: Starters = {
@@ -31,94 +31,83 @@ function starters(o: { webgl2?: boolean; webgl?: boolean; fail2d?: Error; fail3d
       calls.push("start3d");
       if (o.fail3d) throw o.fail3d;
     },
-    start2d: async () => {
-      calls.push("start2d");
-      if (o.fail2d) throw o.fail2d;
-    },
-    webglSupported: () => (calls.push("webglSupported"), o.webgl ?? true),
     show: () => calls.push("show"),
-    fallback2d: () => calls.push("fallback2d"),
+    startWithoutBoard: () => calls.push("startWithoutBoard"),
     log: (e) => errors.logged.push(e),
     reject: (e) => errors.rejected.push(e),
   };
   return { s, calls, errors };
 }
 
-describe("board mode", () => {
-  it("defaults to 3D; only board=2d explicitly selects 2D", () => {
-    expect(boardMode(new URLSearchParams(""))).toBe("3d");
-    expect(boardMode(new URLSearchParams("match=4&tilt=0"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("board=2d"))).toBe("2d");
-    expect(boardMode(new URLSearchParams("board=3D"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("board=3d"))).toBe("3d");
-  });
-});
-
-describe("starting a board", () => {
-  it("2D: a good start asks whether WebGL is there, never for WebGL2, and shows no message", async () => {
+describe("starting the board", () => {
+  it.each(["", "match=4&tilt=0", "replay", "board=3d", "board=2d", "board=2d&replay&capture=1", "board=unknown"])("?%s starts 3D, whatever board an old link asks for", async query => {
     const { s, calls, errors } = starters();
-    await runBoard("2d", s);
-    expect(calls).toEqual(["webglSupported", "start2d"]);
+    await runBoard(new URLSearchParams(query), s);
+    expect(calls).toEqual(["probe2", "start3d"]);
     expect(errors).toEqual({ logged: [], rejected: [] });
   });
 
-  // Regression caught in the stills' WebGL-off pass (baseline to db23bd5): the 2D board started on Pixi's canvas
-  // renderer and threw reading renderer.gl, logged as a console error, before the message showed.
-  it("2D without WebGL: no board starts, nothing is logged, ready rejects with the needs-WebGL reason and the message shows", async () => {
-    const { s, calls, errors } = starters({ webgl: false });
-    await runBoard("2d", s);
-    expect(calls).toEqual(["webglSupported", "show"]);
+  it.each(["", "board=2d", `${NO_BOARD_PARAM}=1`])("without WebGL2 (?%s): no board starts and the message shows, nothing is logged, and ready rejects with that reason", async query => {
+    const { s, calls, errors } = starters({ webgl2: false });
+    await runBoard(new URLSearchParams(query), s);
+    expect(calls).toEqual(["probe2", "show"]);
     expect(errors.logged).toEqual([]);
     expect(errors.rejected).toEqual([expect.objectContaining({ message: NEEDS_WEBGL_HEADING })]);
   });
 
-  it("2D: a failed start while WebGL works shows no message, and the failure still propagates", async () => {
-    const fail = new Error("stream closed");
-    const { s, calls, errors } = starters({ webgl: true, fail2d: fail });
-    await runBoard("2d", s);
-    expect(calls).toEqual(["webglSupported", "start2d"]);
+  it("a failed start (its code fails to load, or it throws) leaves the page without a board and without the needs-WebGL message, and the failure propagates", async () => {
+    const fail = new TypeError("Failed to fetch dynamically imported module");
+    const { s, calls, errors } = starters({ fail3d: fail });
+    await runBoard(new URLSearchParams(), s);
+    expect(calls).toEqual(["probe2", "start3d", "startWithoutBoard"]);
     expect(errors).toEqual({ logged: [fail], rejected: [fail] });
   });
 
-  it("3D without WebGL2: the 3D start is not called, the 2D start is, and no message shows", async () => {
-    const { s, calls, errors } = starters({ webgl2: false });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "webglSupported", "start2d"]);
-    expect(errors).toEqual({ logged: [], rejected: [] });
-  });
-
-  it("3D with WebGL2: the 3D start is called and the 2D start is not", async () => {
-    const { s, calls } = starters({ webgl2: true });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "start3d"]);
-  });
-
-  it("3D without WebGL2 or WebGL: no board starts and the message shows, with nothing logged", async () => {
-    const { s, calls, errors } = starters({ webgl2: false, webgl: false });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "webglSupported", "show"]);
-    expect(errors.logged).toEqual([]);
-    expect(errors.rejected).toEqual([expect.objectContaining({ message: NEEDS_WEBGL_HEADING })]);
-  });
-
-  it("3D start failure (its code fails to load, or it throws): the page reloads as 2D, with no message and no rejection", async () => {
-    const fail = new TypeError("Failed to fetch dynamically imported module");
-    const { s, calls, errors } = starters({ webgl2: true, fail3d: fail });
-    await runBoard("3d", s);
-    expect(calls).toEqual(["probe2", "start3d", "fallback2d"]);
-    expect(errors).toEqual({ logged: [fail], rejected: [] });
+  it("a page reloaded because its board failed starts none, and says why to ready", async () => {
+    const { s, calls, errors } = starters();
+    await runBoard(new URLSearchParams(`replay&${NO_BOARD_PARAM}=1`), s);
+    expect(calls).toEqual(["probe2", "startWithoutBoard"]);
+    expect(errors).toEqual({ logged: [], rejected: [expect.objectContaining({ message: "The 3D board failed" })] });
   });
 });
 
-describe("the reload to 2D", () => {
-  it("sets board=2d and keeps every other parameter", () => {
-    expect(fallbackUrl("http://localhost:4718/index.html?recording=sample&capture=1&board=3d&tilt=1")).toBe("http://localhost:4718/index.html?recording=sample&capture=1&board=2d&tilt=1");
-    expect(fallbackUrl("https://example.test/?board=3d&frametime=1&match=7")).toBe("https://example.test/?board=2d&frametime=1&match=7");
-    expect(fallbackUrl("https://example.test/?board=3d")).toBe("https://example.test/?board=2d");
+describe("a lost graphics context", () => {
+  function tab(o: { broken?: "read" | "write" } = {}) {
+    const saved = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => { if (o.broken === "read") throw new Error("denied"); return saved.get(key) ?? null; },
+      setItem: (key: string, value: string) => { if (o.broken) throw new Error("denied"); saved.set(key, value); },
+    };
+    return { saved, view: { sessionStorage: storage as unknown as Storage } };
+  }
+
+  it("reloads the board once, not again within a minute of the last loss, and again after that", () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const { view } = tab();
+      expect(reloadAfterContextLoss(view)).toBe(true);
+      vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
+      expect(reloadAfterContextLoss(view)).toBe(false);
+      // Measured from the last loss, not from the last reload.
+      vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
+      expect(reloadAfterContextLoss(view)).toBe(false);
+      vi.advanceTimersByTime(LOST_AGAIN_MS);
+      expect(reloadAfterContextLoss(view)).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["read", "write"] as const)("never reloads when storage cannot be %s: a second loss could not be told from the first", broken => {
+    expect(reloadAfterContextLoss(tab({ broken }).view)).toBe(false);
+  });
+
+  it("reloads over a malformed record", () => {
+    const { view, saved } = tab();
+    saved.set(CONTEXT_LOST_KEY, "not a time");
+    expect(reloadAfterContextLoss(view)).toBe(true);
   });
 });
 
-describe("quality step-down and slow fallback", () => {
+describe("quality step-down", () => {
   /** Feed n frames each `ms` apart, starting where the last left off; returns every non-hold decision with its tier after. */
   const feed = (q: QualityController, at: { t: number }, n: number, ms: number) => {
     const out: { d: Decision; tier: number }[] = [];
@@ -130,17 +119,19 @@ describe("quality step-down and slow fallback", () => {
     return out;
   };
 
-  it("falls back after three consecutive multi-second intervals, not a lone pause", () => {
+  it("goes straight to the lowest quality after three consecutive multi-second intervals, not a lone pause", () => {
     const q = new QualityController(0);
     expect([0, 2500, 5000].map(t => q.frame(t))).toEqual(["hold", "hold", "hold"]);
-    expect(q.frame(7500)).toBe("fallback");
+    expect(q.frame(7500)).toBe("step");
+    expect(q.tier).toBe(TIERS.length - 1);
+    expect(q.filling).toBe(0);
     expect(q.lastMedian).toBe(2500);
     expect(q.lastSampleCount).toBe(3);
     const paused = new QualityController(0);
     expect([0, 8000, 8016, 10516, 13016, 13032].map(t => paused.frame(t))).toEqual(Array(6).fill("hold"));
   });
 
-  it("does not accelerate fallback for ordinary slowness below two seconds", () => {
+  it("does not hurry the step for ordinary slowness below two seconds", () => {
     for (const ms of [16, 34, 46, 100, 385, 1999]) {
       const q = new QualityController(0);
       expect(feed(q, { t: 0 }, WINDOW, ms)).toEqual([]);
@@ -185,72 +176,32 @@ describe("quality step-down and slow fallback", () => {
     expect(feed(q, at, WINDOW + 1, 40)).toEqual([{ d: "step", tier: 2 }]);
   });
 
-  it("at the last tier, one full window above about 55 ms falls back at once", () => {
+  it("at any other tier, one full window above FAR_TOO_SLOW_MS goes straight to the lowest quality; a window at it does not", () => {
     const last = TIERS.length - 1;
-    const slow = new QualityController(last);
-    expect(feed(slow, { t: 0 }, WINDOW + 1, FALLBACK_MS + 1)).toEqual([{ d: "fallback", tier: last }]);
-  });
-
-  it("at any tier, one full window above GIVE_UP_MS falls back at once; a window at it does not", () => {
-    // The boundary pair pins the threshold: at GIVE_UP_MS tier 0 holds (one slow window), one ms over falls back.
-    expect(feed(new QualityController(0), { t: 0 }, WINDOW + 1, GIVE_UP_MS)).toEqual([]);
-    expect(feed(new QualityController(0), { t: 0 }, WINDOW + 1, GIVE_UP_MS + 1)).toEqual([{ d: "fallback", tier: 0 }]);
-    // The preview's slow desktop: 385 ms a frame from tier 0 falls back on frame 61, about 23 s in, not after 7 windows.
+    for (let tier = 0; tier < last; tier++) {
+      // The boundary pair pins the threshold: at FAR_TOO_SLOW_MS the tier holds (one slow window), one ms over steps.
+      expect(feed(new QualityController(tier), { t: 0 }, WINDOW + 1, FAR_TOO_SLOW_MS)).toEqual([]);
+      expect(feed(new QualityController(tier), { t: 0 }, WINDOW + 1, FAR_TOO_SLOW_MS + 1)).toEqual([{ d: "step", tier: last }]);
+    }
+    // A slow desktop: 385 ms a frame from tier 0 steps on frame 61, about 23 s in, not after 7 windows.
     const q = new QualityController(0);
     const at = { t: 0 };
     expect(feed(q, at, WINDOW, 385)).toEqual([]);
-    expect(feed(q, at, 1, 385)).toEqual([{ d: "fallback", tier: 0 }]);
+    expect(feed(q, at, 1, 385)).toEqual([{ d: "step", tier: last }]);
     expect(at.t).toBe((WINDOW + 1) * 385);
   });
 
-  it("below GIVE_UP_MS, 70 ms windows still step 0 to 1 to 2 to 3 before falling back", () => {
+  it.each([46, 60, 70])("a steadily slow board (%i ms) walks down every tier and then stays on the last", ms => {
     const q = new QualityController(0);
-    expect(feed(q, { t: 0 }, 10 * (WINDOW + 1), 70).slice(0, 4)).toEqual([
-      { d: "step", tier: 1 },
-      { d: "step", tier: 2 },
-      { d: "step", tier: 3 },
-      { d: "fallback", tier: 3 },
-    ]);
+    expect(feed(q, { t: 0 }, 20 * (WINDOW + 1), ms)).toEqual([{ d: "step", tier: 1 }, { d: "step", tier: 2 }, { d: "step", tier: 3 }]);
   });
 
-  it("at the last tier, the first window above 34.3 ms holds; a second in a row falls back", () => {
+  it.each([34, 46, 101, 385, 1400, 2500, 10_000])("the lowest quality stays, however slow: %i ms a frame, still measured", ms => {
     const last = TIERS.length - 1;
     const q = new QualityController(last);
-    const at = { t: 0 };
-    expect(feed(q, at, WINDOW + 1, 46)).toEqual([]);
-    expect(q.lastMedian).toBe(46);
-    expect(feed(q, at, WINDOW, 46)).toEqual([{ d: "fallback", tier: last }]);
-  });
-
-  it("at the last tier, a smooth board holds, and a slow window then a smooth one holds", () => {
-    const last = TIERS.length - 1;
-    const smooth = new QualityController(last);
-    expect(feed(smooth, { t: 0 }, (WINDOW + 1) * 5, 34)).toEqual([]);
-    const q = new QualityController(last);
-    const at = { t: 0 };
-    expect(feed(q, at, WINDOW + 1, 50)).toEqual([]);
-    expect(feed(q, at, WINDOW, 30)).toEqual([]);
-    expect(feed(q, at, WINDOW, 50)).toEqual([]);
-  });
-
-  it("the emulated phone at 46 ms (start tier 1) steps 1 to 2 to 3, then falls back on the second tier-3 window", () => {
-    const q = new QualityController(1);
-    // The page reloads on the first fallback (main3d.ts giveUp); later decisions are never acted on.
-    expect(feed(q, { t: 0 }, 20 * (WINDOW + 1), 46).slice(0, 3)).toEqual([
-      { d: "step", tier: 2 },
-      { d: "step", tier: 3 },
-      { d: "fallback", tier: 3 },
-    ]);
-  });
-
-  it("a steadily slow board walks down every tier and then falls back", () => {
-    const q = new QualityController(1);
-    const decisions = feed(q, { t: 0 }, 20 * (WINDOW + 1), 60).slice(0, 3);
-    expect(decisions).toEqual([
-      { d: "step", tier: 2 },
-      { d: "step", tier: 3 },
-      { d: "fallback", tier: 3 },
-    ]);
+    expect(feed(q, { t: 0 }, 5 * (WINDOW + 1), ms)).toEqual([]);
+    expect(q.tier).toBe(last);
+    expect(q.lastMedian).toBe(ms);
   });
 });
 

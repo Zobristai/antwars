@@ -54,14 +54,18 @@ describe("never blank: a waiting state until the first frames draw", () => {
     expect(body).not.toMatch(/MCP|CLI|60 s behind|next match/i);
   });
 
-  it("a replay's waiting words leave the wordmark's link home in place, and still restore other heading words", async () => {
+  it("a replay's waiting words leave the wordmark's link home in place, restore other heading words, and never replace the needs-WebGL message", async () => {
     const { replayWaiting } = await import("../../web/src/replay.ts");
     const line = (text: string) => { const p = { written: 0, text, get textContent() { return p.text; }, set textContent(v: string) { p.written++; p.text = v; } }; return p; };
-    for (const [first, writes] of [["Antwars", 0], ["The game view needs WebGL", 1]] as const) {
+    for (const [first, dataset, shown] of [
+      ["Antwars", {}, ["Antwars", 0, "Connecting…"]], ["Live match starting", {}, ["Antwars", 1, "Connecting…"]],
+      ["The game view needs WebGL", { needsWebgl: "1" }, ["The game view needs WebGL", 0, "…"]],
+    ] as const) {
       const heading = line(first), state = line("…");
-      const doc = { title: "", getElementById: () => ({ querySelectorAll: () => [heading, state] }) } as unknown as Document;
+      const doc = { title: "", getElementById: () => ({ dataset, querySelectorAll: () => [heading, state] }) } as unknown as Document;
       replayWaiting(doc);
-      expect([heading.text, heading.written, state.text]).toEqual(["Antwars", writes, "Connecting…"]);
+      expect([heading.text, heading.written, state.text]).toEqual(shown);
+      expect(doc.title).toBe("Antwars — recording");
     }
   });
 
@@ -81,14 +85,14 @@ describe("never blank: a waiting state until the first frames draw", () => {
     const links = panel.querySelectorAll(".aw-board-home");
     expect(links.length).toBe(1);
     expect([(links[0] as unknown as { tag: string }).tag, links[0]!.getAttribute("href"), links[0]!.textContent, panel.hidden]).toEqual(["a", "/", "Antwars home", false]);
-    // A replay's loading words rewrite the panel's paragraphs and drop a third one; the link's line is not a paragraph.
+    // A replay's loading words leave the panel, its link included.
     replayWaiting(doc);
     expect(panel.querySelectorAll(".aw-board-home").length).toBe(1);
     unlinkNeedsWebGLHome(doc);
     expect(panel.querySelectorAll(".aw-board-home").length).toBe(0);
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
     // Linked before the source is awaited (a lobby's whole wait), unlinked only where the HUD mounts.
-    expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[^]*?linkNeedsWebGLHome\(document\);\s*const input = await openSource\(/);
+    expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[^]*?if \(message\) linkNeedsWebGLHome\(document\);\s*const input = await openSource\(/);
     expect(main).toMatch(/unlinkNeedsWebGLHome\(document\);[^]*overlays\.mountHud\(\{ deck: false/);
     // The link reads in the bright ink on the dark panel, visited or not, never the browser's link blue.
     const page = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");

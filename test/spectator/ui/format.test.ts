@@ -1,7 +1,7 @@
 // The spectator HUD's and pages' pure rules (web/src/ui/format.ts). Unit evidence only, never visual evidence.
 import { describe, expect, it } from "vitest";
 import {
-  CLOSED, boardHref, drawers, holdProgress, isShown, keep, leadLine, liveQueens, liveRow, liveState,
+  CLOSED, drawers, holdProgress, isShown, keep, leadLine, liveQueens, liveRow, liveState,
   listedNames, neverJoined, recordedColonies, recordingModels, recordingResult, recordingRow, recordingRows, recordingsState, recordingType, resultHeadline, shares, spawnFill, stepped, territoryShares, utcStamp, withUnits, withoutCasteGlyph, type Drawers,
 } from "../../../web/src/ui/format.ts";
 import { COLONY_NAMES, EARLY_WIN_RULES } from "../../../src/sim/config.ts";
@@ -99,16 +99,10 @@ describe("score plate: progress toward each way to win", () => {
 });
 
 describe("links", () => {
-  it("carries the chosen board between pages without overriding a link's own, and nothing else", () => {
-    expect(keep("/?page=matches", "?invite=x&board=2d&state=lead")).toBe("/?page=matches&board=2d");
-    expect(keep("/?replay=a&board=3d", "?board=2d")).toBe("/?replay=a&board=3d");
+  it("carries nothing between pages: an old link's board choice stops where it was opened", () => {
+    expect(keep("/?page=matches", "?invite=x&board=2d&state=lead")).toBe("/?page=matches");
+    expect(keep("/?replay=a#mark", "?board=3d")).toBe("/?replay=a#mark");
     expect(keep("/", "")).toBe("/");
-  });
-  it("switches the board both ways and keeps every other parameter", () => {
-    const three = new URL(boardHref("3d", "http://h/?board=2d&lobby=L1&replay=x"));
-    expect([three.searchParams.get("board"), three.searchParams.get("lobby"), three.searchParams.get("replay"), three.searchParams.get("aw-3d-manual")]).toEqual(["3d", "L1", "x", "1"]);
-    const two = new URL(boardHref("2d", "http://h/?lobby=L1&aw-3d-manual=1&aw-3d-retry=1"));
-    expect([two.searchParams.get("board"), two.searchParams.get("lobby"), two.searchParams.has("aw-3d-manual"), two.searchParams.has("aw-3d-retry")]).toEqual(["2d", "L1", false, false]);
   });
 });
 
@@ -160,7 +154,7 @@ describe("matches rows", () => {
     const rows = recordingRows(view, "?board=2d");
     expect(rows.map(r => r.id)).toEqual(["2026-10-23T03-36-00-000Z-6", "2026-10-20T22-00-00-000Z-1"]);
     expect(rows[0]).toMatchObject({ result: "Lake Hodges Colony won", models: "Very Large Colony: saved model · Lake Hodges Colony: other model", record: "Record complete" });
-    expect(rows[0]!.href).toBe("/?replay=2026-10-23T03-36-00-000Z-6&board=2d");
+    expect(rows[0]!.href).toBe("/?replay=2026-10-23T03-36-00-000Z-6");
 
   });
   it("lists no match known never joined, a played match nobody joined included, and keeps a record whose seats are partial or unknown", () => {
@@ -238,7 +232,7 @@ describe("matches rows", () => {
     expect(withUnits("Rated match · 300 s behind · 2 HP · 12 seconds")).toBe("Rated match · 300 s behind · 2 HP · 12 seconds");
   });
   it("links a live row to the existing watch address and dates only real instants", () => {
-    expect(liveRow({ lobbyId: "L1", startedAt: Date.UTC(2026, 9, 23, 3, 36), rated: true, delaySeconds: 300, colonies: [[], []] }, "?board=2d&invite=x").href).toBe("/?lobby=L1&watch=1&board=2d");
+    expect(liveRow({ lobbyId: "L1", startedAt: Date.UTC(2026, 9, 23, 3, 36), rated: true, delaySeconds: 300, colonies: [[], []] }, "?board=2d&invite=x").href).toBe("/?lobby=L1&watch=1");
     expect(utcStamp("2026-10-23T03:36:00.000Z")).toBe("23 Oct 2026 · 03:36 UTC");
     expect(utcStamp("soon")).toBeNull();
   });

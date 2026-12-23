@@ -12,12 +12,12 @@ import type { Rect } from "../../words.ts";
 import { setBoardLook } from "../../board-look.ts";
 import { STEPPE_LOOK } from "../steppe-look.ts";
 import { navigation } from "../nav.ts";
-import { boardHref, keep } from "../format.ts";
+import { keep } from "../format.ts";
 import { COLONY_INK, h, setAttr, setColonyText, setHidden, setText } from "../dom.ts";
 import { OFFER_TEXT } from "../../replay.ts";
 import { INSPIRED_BY_URL, PAGE_COPY } from "../../story.ts";
 import { ZOOM_STEP } from "../../camera.ts";
-import { D2_COPY, OVERVIEW_LABEL } from "../hud.ts";
+import { OVERVIEW_LABEL } from "../hud.ts";
 import { D1_ICON } from "./icons.ts";
 import { ICON } from "../icons.ts";
 import { LOG_EXPLAINER, VISUAL_KEY, keyText } from "../../overlays.ts";
@@ -69,7 +69,7 @@ export function fitLegendLine({ legend, mode, rest, metadata, back, wait, full, 
 }
 
 export function mountDeckHud(context: HudHost): Mounted<HudView> {
-  const { doc, host, tips, replay, teamView, actions } = context;
+  const { doc, host, tips, replay, teamView, waiting, actions } = context;
   const win = doc.defaultView!;
   const search = () => win.location.search;
   const listeners: (() => void)[] = [];
@@ -145,7 +145,7 @@ export function mountDeckHud(context: HudHost): Mounted<HudView> {
     if (markup) b.innerHTML = content; else b.textContent = content;
     return b;
   };
-  // The whole board from above where the board can look down on it (3D), else the whole board; −, +; then the 2D link.
+  // The whole board from above where the board can look down on it (3D), else the whole board; −, +.
   const overview = actions.overview ?? actions.wholeBoard;
   const whole = control(actions.overview ? OVERVIEW_LABEL : PAGE_COPY.wholeBoard, D1_ICON.whole, true);
   const zoomOut = textIcon("zoom-out", control(PAGE_COPY.zoomOut, "−")), zoomIn = textIcon("zoom-in", control(PAGE_COPY.zoomIn, "+"));
@@ -155,13 +155,16 @@ export function mountDeckHud(context: HudHost): Mounted<HudView> {
   setHidden(whole, overview === undefined);
   setHidden(zoomOut, actions.zoom === undefined);
   setHidden(zoomIn, actions.zoom === undefined);
-  const boardToggle = h(doc, "a", "d1-btn d1-btn-board");
   // An explicit replay's own speed and position controls, with their listeners, stand just before the board
   // controls; on a phone they take their own row above them (deck.css).
   const transport = h(doc, "div", "d1-transport");
-  controls.append(whole, zoomOut, zoomIn, boardToggle);
+  controls.append(whole, zoomOut, zoomIn);
+  // Without a board there is nothing to control.
+  setHidden(controls, overview === undefined && actions.zoom === undefined && teamView === null);
   lane.append(cap, transport, controls);
   frameEl.append(legendEl, metadata, hole, lane);
+  // What the page says in place of a board stands over the window, which is hidden from assistive technology, not in it.
+  if (waiting) hole.after(waiting);
 
   // ---------------------------------------------------------------- the deck, its end and the footer
   // One band followed by aligned colony rows; on phones comparison moves after the cards.
@@ -481,25 +484,11 @@ export function mountDeckHud(context: HudHost): Mounted<HudView> {
     setColonyText(doc, capWho, c.who, drawn);
   };
 
-  let boardKey = "";
-  const paintBoardToggle = (board: HudView["board"]) => {
-    const keyNow = `${board}|${win.location.href}`;
-    if (keyNow === boardKey) return;
-    boardKey = keyNow;
-    const to = board === "3d" ? "2d" : "3d";
-    setText(boardToggle, to === "2d" ? "2D" : "3D");
-    boardToggle.href = boardHref(to, win.location.href);
-    const label = to === "2d" ? D2_COPY.to2d : "Try the 3D view; 2D stays available if 3D cannot run";
-    setAttr(boardToggle, "aria-label", label);
-    boardToggle.title = label;
-  };
-
   function update(view: HudView) {
     const frame = view.frame;
     const b = frame?.board ?? null;
     const config = b ? boardRules(b) : null;
     setText(explainer, config ? logExplainer(config) : LOG_EXPLAINER);
-    paintBoardToggle(view.board);
     paintLegend(legend(b !== null, b ? b.agents.length : null, view.connection, view.mode, view.stalled), b !== null && colonyCount(b.setup) > 2);
     paintCaption(caption(frame), frame?.board?.setup.colonyNames);
     deck.update(frame);
