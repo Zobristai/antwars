@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../lib/cli.mjs";
+import { QUEUE_STATUS_RETRIES } from "../lib/seat.mjs";
 import { fakeClock, freshShell, startFake } from "./fake-server.mjs";
 
 const KEY = "sk-antwars-test-5b21c7d09e44";
@@ -584,5 +585,72 @@ describe("the entry client keeps today's behaviour", () => {
     expect(r.output).toBe(`antwars-seat leave: tools/call failed: HTTP ${status}\n`);
     expect(httpFailures(s)).toEqual([]);
     expect(s.fake.outageHits).toHaveLength(1);
+  });
+});
+
+// go's wait for a pairing polls queue_status at the entry point. A transient failure there (the OUTAGES above) is read
+// again on the next poll, up to QUEUE_STATUS_RETRIES failures in a row; nothing is rejoined or renewed meanwhile. A
+// refusal, or any other answer, still ends the wait at once.
+describe("go's wait rides out a transient queue_status failure, within a bound", () => {
+  /** The outage takes the polls after the baseline queue_status; a held poll costs one 30 s attempt timeout. */
+  const pollOutage = (outage, ms) => ({ ...outage, ms, on: "queue_status", after: 1 });
+  const failedPolls = (s) => progressEntries(s).filter((event) => event.step === "queue_status_failed");
+  /** Past its one join_queue, go only read at the entry point: no rejoin, renewal or leave. */
+  const expectOnlyPolled = (s) => {
+    const reads = new Set(["queue_status", "join_queue", "read_lobby", "locate_match"]);
+    expect(s.fake.calls.filter((c) => c.server === "entry" && c.tool && !reads.has(c.tool))).toEqual([]);
+    expect(s.fake.toolCalls("join_queue")).toHaveLength(1);
+  };
+  /** The command's last printed line: its error, after any step lines such as wait_link. */
+  const lastLine = (r) => r.output.trimEnd().split("\n").at(-1);
+
+  it.each(OUTAGES)("a poll that %s is read again on the next poll and go joins", async (_label, outage) => {
+    const s = await preparedSeat({ pairAfterMs: 300_000 });
+    s.fake.outage(pollOutage(outage, outage.hold ? 100_000 : 15_000));
+    const r = await run(s, "go");
+    expect(r.exit).toBe(0);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(failedPolls(s).length).toBeGreaterThanOrEqual(1);
+    expect(failedPolls(s).length).toBeLessThanOrEqual(QUEUE_STATUS_RETRIES);
+    expect(s.fake.outageHits[0].tool).toBe("queue_status");
+    expectOnlyPolled(s);
+  });
+
+  it.each(OUTAGES)("a poll that %s past the bound ends go after QUEUE_STATUS_RETRIES retries", async (_label, outage, todayError) => {
+    const s = await preparedSeat({ pairAfterMs: null });
+    s.fake.outage(pollOutage(outage, 3_600_000));
+    const r = await run(s, "go");
+    expect(r.exit).toBe(1);
+    expect(lastLine(r)).toBe(`antwars-seat go: queue_status failed ${QUEUE_STATUS_RETRIES + 1} times in a row (last: ${todayError}); go did not leave the queue: run go again to keep waiting`);
+    expect(failedPolls(s)).toHaveLength(QUEUE_STATUS_RETRIES);
+    expect(failedPolls(s).map((event) => event.queueStatusFailed.failedPolls)).toEqual(Array.from({ length: QUEUE_STATUS_RETRIES }, (_, i) => i + 1));
+    expectOnlyPolled(s);
+  });
+
+  it("a successful poll starts the count again", async () => {
+    const s = await preparedSeat({ pairAfterMs: 300_000 });
+    // Two spans of failed polls, each shorter than the bound but longer than it together, with good polls between.
+    s.fake.outage(pollOutage({ status: 503 }, 24_000));
+    s.fake.outage({ status: 503, ms: 24_000, on: "queue_status", after: 3 });
+    const r = await run(s, "go");
+    expect(r.exit).toBe(0);
+    expect(failedPolls(s).length).toBeGreaterThan(QUEUE_STATUS_RETRIES);
+    expect(Math.max(...failedPolls(s).map((event) => event.queueStatusFailed.failedPolls))).toBeLessThanOrEqual(QUEUE_STATUS_RETRIES);
+    expectOnlyPolled(s);
+  });
+
+  it.each([
+    ["is refused (invalid_key)", { refuseQueueStatus: { after: 1, error: "invalid_key" } }, null, "queue_status refused: invalid_key (Refused.)"],
+    ["answers HTTP 403", {}, { status: 403 }, "tools/call failed: HTTP 403"],
+  ])("a poll that %s ends go at once", async (_label, fakeOptions, outage, error) => {
+    const s = await preparedSeat({ pairAfterMs: null, ...fakeOptions });
+    if (outage) s.fake.outage(pollOutage(outage, 3_600_000));
+    const r = await run(s, "go");
+    expect(r.exit).toBe(1);
+    expect(lastLine(r)).toBe(`antwars-seat go: ${error}`);
+    expect(failedPolls(s)).toEqual([]);
+    // The baseline and the one failed poll: nothing is sent after it.
+    expect(s.fake.toolCalls("queue_status").length + s.fake.outageHits.length).toBe(2);
+    expectOnlyPolled(s);
   });
 });

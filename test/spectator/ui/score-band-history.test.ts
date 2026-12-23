@@ -74,7 +74,7 @@ function desktopPageHtml(
 
   const stripCols = COLONIES.map((col, i) => {
     const filler = Array.from({ length: extraRows }, (_, k) =>
-      `<li class="d1-tl-entry d1-log"><span class="d1-when">${9 - Math.floor(k / 10)}:${String(59 - (k % 60)).padStart(2, "0")}</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><span class="d1-tl-what"><span class="d1-log-text">Queen 2 founded</span></span></li>`
+      `<li class="d1-tl-entry d1-log"><span class="d1-when">${9 - Math.floor(k / 10)}:${String(59 - (k % 60)).padStart(2, "0")}</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><p class="d1-tl-what"><span class="d1-log-text">Queen 2 founded</span></p></li>`
     ).join("");
     return `
       <section class="d1-timeline c${i}" id="colony-history-${i}" tabindex="0" style="--sb-ink:${col.ink}" ${i < openCount ? "" : "hidden"}>
@@ -84,10 +84,10 @@ function desktopPageHtml(
           <dl class="sb-detail-stat"><dt class="d1-ml">Hatched</dt><dd class="d1-mv">${col.hatched}</dd></dl>
         </header>
         <ol class="d1-tl">
-          <li class="d1-tl-entry d1-log"><span class="d1-when">10:05</span><span class="d1-log-who" style="color:${col.ink}">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-tl-what"><span class="d1-log-text">DEFEND · soldier · 30 requested · 30 answered</span></span></li>
-          <li class="d1-tl-entry d1-log is-refused"><span class="d1-when">10:04</span><span class="d1-log-who" style="color:${col.ink}">${BADGE_SVG}</span><span class="d1-log-icon"></span><span class="d1-tl-what"><span class="d1-log-text">count mark</span></span><span class="d1-log-refused">refused</span></li>
-          <li class="d1-tl-entry d1-log"><span class="d1-when">10:00</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><span class="d1-tl-what"><span class="d1-log-text">First contact</span></span></li>
-          <li class="d1-tl-entry d1-log"><span class="d1-when">5:28</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><span class="d1-tl-what"><span class="d1-log-text">Queen 2 founded</span></span></li>
+          <li class="d1-tl-entry d1-log"><span class="d1-when">10:05</span><span class="d1-log-who" style="color:${col.ink}">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><p class="d1-tl-what"><span class="d1-log-text">DEFEND · soldier · 30 requested · 30 answered</span></p></li>
+          <li class="d1-tl-entry d1-log is-refused"><span class="d1-when">10:04</span><span class="d1-log-who" style="color:${col.ink}">${BADGE_SVG}</span><span class="d1-log-icon"></span><p class="d1-tl-what"><span class="d1-log-text">count mark</span></p><span class="d1-log-refused">refused</span></li>
+          <li class="d1-tl-entry d1-log"><span class="d1-when">10:00</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><p class="d1-tl-what"><span class="d1-log-text">First contact</span></p></li>
+          <li class="d1-tl-entry d1-log"><span class="d1-when">5:28</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><p class="d1-tl-what"><span class="d1-log-text">Queen 2 founded</span></p></li>
           ${filler}
         </ol>
       </section>
@@ -129,7 +129,7 @@ function narrowHistoryHtml(font: string, repeatRows = 0, arrivalMark = "GATHER �
   const longIntent = "“clean up nearby enemy clusters at 24,25 and 26,26 instead of overextending west”";
   const unspaced = `“${"@".repeat(80)}”`;
   const filler = Array.from({ length: repeatRows }, (_, k) =>
-    `<li class="d1-tl-entry d1-log"><span class="d1-when">${Math.floor(k / 60)}:${String(k % 60).padStart(2, "0")}</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><span class="d1-tl-what"><span class="d1-log-text">Queen 2 founded</span></span></li>`
+    `<li class="d1-tl-entry d1-log"><span class="d1-when">${Math.floor(k / 60)}:${String(k % 60).padStart(2, "0")}</span><span class="d1-log-who"></span><span class="d1-log-icon"></span><p class="d1-tl-what"><span class="d1-log-text">Queen 2 founded</span></p></li>`
   ).join("");
   return `
     <style>${ROBOTO_FACES}${ROOT_TOKENS}${TOKENS}html,body{margin:0;height:100%;overflow:hidden;background:var(--aw-bg);color:var(--aw-ink)}.d1,.d1-top{--aw-sans:'${font}',sans-serif}:root{--aw-k0:#ffb000;--aw-k1:#00c2ff;--aw-k2:#ff1e1e;--aw-k3:#009078}${CSS}</style>
@@ -152,11 +152,11 @@ function narrowHistoryHtml(font: string, repeatRows = 0, arrivalMark = "GATHER �
                 <dl class="sb-detail-stat"><dt class="d1-ml">Hatched</dt><dd class="d1-mv">1,378</dd></dl>
               </header>
               <ol class="d1-tl">
-                <li class="d1-tl-entry d1-log" data-kind="defend"><span class="d1-when">10:05</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-tl-what"><span class="d1-log-text">DEFEND · soldier · 30 requested · 30 answered</span></span></li>
-                <li class="d1-tl-entry d1-log" data-kind="intent"><span class="d1-when">10:04</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-tl-what"><span class="d1-log-text">attack Lake Hodges Colony's Queen 10</span> <span class="d1-log-intent">${longIntent}</span></span></li>
-                <li class="d1-tl-entry d1-log is-refused" data-kind="refused"><span class="d1-when">10:03</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon"></span><span class="d1-tl-what"><span class="d1-log-text">count mark</span></span><span class="d1-log-refused">refused</span></li>
-                <li class="d1-tl-entry d1-log is-arrival" data-kind="arrival"><span class="d1-when"></span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-tl-what"><span class="d1-log-lead">On arrival</span><span class="d1-log-text">attack</span> <span class="d1-log-intent">“rally at the nest without overextending”</span> <span class="d1-log-mark"><span class="d1-log-mark-word">mark</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-log-text">${arrivalMark}</span></span></span></li>
-                <li class="d1-tl-entry d1-log" data-kind="unspaced"><span class="d1-when">9:58</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-tl-what"><span class="d1-log-text">attack</span> <span class="d1-log-intent">${unspaced}</span></span></li>
+                <li class="d1-tl-entry d1-log" data-kind="defend"><span class="d1-when">10:05</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><p class="d1-tl-what"><span class="d1-log-text">DEFEND · soldier · 30 requested · 30 answered</span></p></li>
+                <li class="d1-tl-entry d1-log" data-kind="intent"><span class="d1-when">10:04</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><p class="d1-tl-what"><span class="d1-log-text">attack Lake Hodges Colony's Queen 10</span> <span class="d1-log-intent">${longIntent}</span></p></li>
+                <li class="d1-tl-entry d1-log is-refused" data-kind="refused"><span class="d1-when">10:03</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon"></span><p class="d1-tl-what"><span class="d1-log-text">count mark</span></p><span class="d1-log-refused">refused</span></li>
+                <li class="d1-tl-entry d1-log is-arrival" data-kind="arrival"><span class="d1-when"></span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><p class="d1-tl-what"><span class="d1-log-lead">On arrival</span><span class="d1-log-text">attack</span> <span class="d1-log-intent">“rally at the nest without overextending”</span> <span class="d1-log-mark"><span class="d1-log-mark-word">mark</span><span class="d1-log-icon">${ORDER_SVG}</span><span class="d1-log-text">${arrivalMark}</span></span></p></li>
+                <li class="d1-tl-entry d1-log" data-kind="unspaced"><span class="d1-when">9:58</span><span class="d1-log-who" style="color:#ffb000">${BADGE_SVG}</span><span class="d1-log-icon">${ORDER_SVG}</span><p class="d1-tl-what"><span class="d1-log-text">attack</span> <span class="d1-log-intent">${unspaced}</span></p></li>
                 ${filler}
               </ol>
             </section>

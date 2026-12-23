@@ -365,6 +365,7 @@ export class Ants3D {
   /** Flyers by wing pose and colony: landed (grounded or locked out), flying, hovering, each one herd per colony. */
   private readonly flyers: Herd[];
   private readonly flight = new FlightPoses();
+  /** Each ant's drawn height above the relief (ground.heightAt) where it is above it: a nest mound's rise plus any flight lift. */
   private readonly drawnLifts = new Map<number, number>();
   /** herds then flyers, indexed by each ant's group. */
   private readonly bodies: Herd[];
@@ -546,7 +547,9 @@ export class Ants3D {
       const flyer = group >= 2 * colonies ? flyerOf(frame, i) : null;
       const f = flyer && this.flight.forFlyer(id, flyer.state);
       const by = gy + 0.02 + (f ? f.height * (AIR_LIFT_3D_TILES - 0.02) + size * f.bob : 0);
-      if (f && f.height > 0) this.drawnLifts.set(id, by - gy);
+      // Published for the fight effects, which sit on the relief at the contact: the mound's rise and the flight lift.
+      const lift = gy - this.ground.heightAt(drawX, drawY) + (f && f.height > 0 ? by - gy : 0);
+      if (lift > 0) this.drawnLifts.set(id, lift);
       herd.wing[k] = !aloft || !f ? 0 : f.look === 2 ? (f.frame === 0 ? 0 : 0.65) : [0.95, 0, -0.48][f.frame]!;
       writeMatrix(herd.matrices, k * 16, size * grow, rotation, drawX, by, this.ground.mapH - drawY, false);
       herd.walk[k] = aloft ? 0 : g.ph;
@@ -607,15 +610,16 @@ export class Ants3D {
       const herd = this.dead[k.colony]!;
       const j = ca[k.colony]!++;
       const t = k.ageMs / CORPSE_FADE_MS;
+      const size = L * (k.caste === 1 ? SOLDIER_SCALE : 1);
       // Stay entirely above the relief for the shared 3000 ms lifetime; fade, never sink.
       const pose = this.bites.corpsePose(k.antId, L);
       const position = this.bites.corpsePosition(k.antId, L);
       const x = position?.x ?? k.x, z = position?.y ?? k.y;
-      const y = this.ground.standAt(x, z, L * BODY_REACH) + (pose ? 0.02 : L * 0.36 + 0.05);
-      writeMatrix(herd.matrices, j * 16, L, pose?.rotation ?? k.heading, x, y, this.ground.mapH - z, !pose);
+      const y = this.ground.standAt(x, z, size * BODY_REACH) + (pose ? 0.02 : size * 0.36 + 0.05);
+      writeMatrix(herd.matrices, j * 16, size, pose?.rotation ?? k.heading, x, y, this.ground.mapH - z, !pose);
       herd.walk[j] = 0; herd.bite[j] = pose?.jawOpen ?? 0;
-      herd.head[j * 2] = (pose?.headOffset ?? 0) / L;
-      herd.head[j * 2 + 1] = -(pose?.headSideOffset ?? 0) / L;
+      herd.head[j * 2] = (pose?.headOffset ?? 0) / size;
+      herd.head[j * 2 + 1] = -(pose?.headSideOffset ?? 0) / size;
       const color = herd.color!, ci = j * 4;
       color[ci] = color[ci + 1] = color[ci + 2] = 1;
       color[ci + 3] = 0.9 * (1 - t);

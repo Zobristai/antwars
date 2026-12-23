@@ -447,6 +447,19 @@ export function mountReplayControls(doc: Document, recording: Recording, names: 
     const shown = chipEvent;
     if (shown && !chip.hidden) place(chip, items.find(item => item.events.includes(shown))?.x ?? markX(shown.ms, duration, width));
   };
+  /** The marks stop being valid while a corrected-length read is pending (Recording.events and duration go null): the
+   * old buttons, an open list and a shown label go with them, and the next marks are laid out afresh on the new length. */
+  const clearMarks = () => {
+    if (!items.length && laidOut === null) return;
+    closeList();
+    hideChip();
+    // The marks going say nothing as they go: losing focus by removal is not a person moving it.
+    for (const item of items) item.button.onfocus = item.button.onblur = null;
+    layer.replaceChildren();
+    items = [];
+    laidOut = null;
+    laidThumb = NaN;
+  };
   /** As drawn, the marks lie on the track under the thumb: the layer is cut away in the thumb's shape, and a mark the
    * thumb covers takes no pointer, so the thumb stays the target there. Keyboard focus still reaches it. */
   const underThumb = () => {
@@ -471,7 +484,9 @@ export function mountReplayControls(doc: Document, recording: Recording, names: 
     if (state.textContent !== text) state.textContent = text;
     el.setAttribute("aria-busy", String(recording.seeking));
     events = recording.events;
-    if (events && events.length && !recording.error) { layout(); underThumb(); }
+    if (recording.error) return;
+    if (events && events.length && duration) { layout(); underThumb(); }
+    else clearMarks();
   };
   update();
   return { el, update, close: () => {

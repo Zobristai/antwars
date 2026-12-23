@@ -110,7 +110,7 @@ export function markdown(v: Verdict, renders: readonly Render[], context: { buil
   const out: string[] = [];
   out.push(`# Render check: ${v.passed ? "passed" : "FAILED"}`, "");
   out.push(`Build: ${context.build}. Data: ${context.snapshot}.`, "");
-  out.push(`${renders.length} renders. ${v.newFailures.length} new failures, ${v.invalid.length} invalid renders, ${v.heldFailures.length} held failures (already on main, reviewed in held.json), ${v.tight.length} tight fits (listed, not failed).`, "");
+  out.push(`${renders.length} renders. ${v.newFailures.length} new failures, ${v.invalid.length} invalid renders, ${v.heldFailures.length} held failures (on main or ruled allowances, reviewed in held.json), ${v.tight.length} tight fits (listed, not failed).`, "");
   if (v.invalid.length) {
     out.push("## Invalid renders", "", ...v.invalid.map(i => `- ${where(i)}: ${i.problem}${i.evidence ? ` ([evidence](${i.evidence}))` : ""}`), "");
   }

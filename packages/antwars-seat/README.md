@@ -178,9 +178,17 @@ default; see Background observer).
    number, must not precede its own join, and `read_lobby` must not be ended or
    expired. A refused or failed `read_lobby` is transient: the lobby is checked
    again on the next poll and counts as gone only when `read_lobby` returns
-   `ended` or `expired`. There is no short fixed exit and no rejoin: only the
-   server's queue expiry (12 hours, 15 minutes in a `house-*` mode; renewed by
-   nothing) or a ceiling a little past 12 hours (12 h 10 min;
+   `ended` or `expired`. A `queue_status` poll that fails transiently (HTTP
+   429, 500, 502, 503 or 504, a timeout, or a refused or cut connection) is
+   read again on the next poll and shows as `queueStatusFailed`. After 10
+   retries that fail in a row (about 30 s at the default 3 s poll; about 6
+   minutes when every attempt times out after 30 s), `go` stops and says to run
+   `go` again, which picks up the same entry while it is still waiting or
+   paired. A successful read starts the count again. A refusal, or any other
+   failure, ends `go` at once. Retrying only reads `queue_status`: it never
+   rejoins or renews the entry. There is no short fixed exit and no rejoin:
+   only the server's queue expiry (12 hours, 15 minutes in a `house-*` mode;
+   renewed by nothing) or a ceiling a little past 12 hours (12 h 10 min;
    `ANTWARS_MAX_WAIT_MS` overrides) ends the wait.
 
    Trade-off: when the starting entry is matched and its lobby cannot be read,

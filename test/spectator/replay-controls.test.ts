@@ -240,6 +240,57 @@ describe("marks on the scrubber", () => {
     expect(m.el.children.map(c => c.tagName)).toEqual(["label", "input", "output", "span"]);
   });
 
+  it("clears the old marks while a corrected length is read, then lays the new marks out on that length", () => {
+    // The first read ended short, at 9:20: its marks stand on that length.
+    const shortMs = 560_000;
+    const m = marked(DRAWN.slice(0, 4));
+    const stub = m.recording as { duration: number | null; events: readonly ReplayEvent[] | null; error: Error | null };
+    stub.duration = shortMs;
+    m.controls.update();
+    const lefts = () => m.layer!.children.map(b => b.style.left);
+    const oldLefts = lefts();
+    expect(m.layer!.children.map(b => b.attrs["aria-label"])).toEqual(["Fight, 2:13", "Food lead, Very Large Colony, 3:25", "2 marks, 8:39 to 9:13"]);
+    expect(oldLefts.at(-1)).toBe(`${groupMarks(DRAWN.slice(2, 4), shortMs, 230.4, 18)[0]!.x}px`);
+    // Playback reads past that end: the length and the marks are unknown until the next read lands. A shown label goes
+    // with its marks.
+    const pending = () => { stub.duration = null; stub.events = null; m.controls.update(); };
+    const short = () => { stub.duration = shortMs; stub.events = DRAWN.slice(0, 4); m.controls.update(); };
+    m.layer!.children[0]!.onfocus!();
+    expect(m.chip!.hidden).toBe(false);
+    expect(m.chip!.text).toBe("Fight · 2:13");
+    pending();
+    expect(m.layer!.children).toEqual([]);
+    expect(m.chip!.hidden).toBe(true);
+    m.controls.update();
+    expect(m.layer!.children).toEqual([]);
+    // So does an open group list.
+    short();
+    expect(lefts()).toEqual(oldLefts);
+    m.layer!.children[2]!.onclick!({ detail: 1 });
+    expect(m.list!.hidden).toBe(false);
+    pending();
+    expect(m.layer!.children).toEqual([]);
+    expect(m.list!.hidden).toBe(true);
+    expect(m.list!.children).toEqual([]);
+    // The corrected read lands: every mark is laid out on the new length, as a fresh mount draws it.
+    stub.duration = DRAWN_MS;
+    stub.events = DRAWN;
+    m.controls.update();
+    const fresh = marked();
+    expect(m.layer!.children.map(b => b.attrs["aria-label"])).toEqual(fresh.marks.map(b => b.attrs["aria-label"]));
+    expect(lefts()).toEqual(fresh.marks.map(b => b.style.left));
+    expect(lefts().slice(0, 2)).not.toEqual(oldLefts.slice(0, 2));
+    m.layer!.children[1]!.onclick!({ detail: 1 });
+    expect(m.seeks).toEqual([205_000]);
+    // A failed recording leaves its marks as they stand, as before.
+    stub.error = new Error("Recording unavailable");
+    stub.events = null;
+    m.controls.update();
+    expect(lefts()).toEqual(fresh.marks.map(b => b.style.left));
+    m.controls.close();
+    fresh.controls.close();
+  });
+
   it("names each mark by kind, colony and time, and a group by its count and span", () => {
     const m = marked();
     expect(m.marks.map(b => b.attrs["aria-label"])).toEqual([

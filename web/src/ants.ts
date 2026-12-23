@@ -28,7 +28,7 @@ import { colonyTint } from "./colony-palette.ts";
 import { Container, Graphics, Particle, ParticleContainer, Rectangle, Texture, type Renderer } from "pixi.js";
 import { CORPSE_FADE_MS, type Frame } from "./buffer.ts";
 import { FOOD, FOOD_SHADE } from "./food.ts";
-import { Bites } from "./bite.ts";
+import { Bites, SOLDIER_SCALE } from "./bite.ts";
 import { AIR_LIFT_2D_LENGTHS, FlightPoses } from "./flyer-lift.ts";
 import { flyerOf } from "./flyer-state.ts";
 
@@ -236,8 +236,7 @@ function drawSoldier(g: Graphics, ox: number, oy: number, frame: number, accent:
   g.ellipse(ox + H.x - 1, cy - 4, 2.6, 1.2).fill({ color: 0xffffff, alpha: 0.45 });
 }
 
-/** A soldier's frames are baked this many times a worker's size. */
-export const SOLDIER_SCALE = 2;
+export { SOLDIER_SCALE };
 const SOLDIER_W = CELL_W * SOLDIER_SCALE;
 const SOLDIER_H = CELL_H * SOLDIER_SCALE;
 /**
@@ -420,8 +419,11 @@ export class Ants {
 
   /** The whole-board scale changed (a resize): antPx on-screen length in CSS pixels at tilePx CSS pixels per tile. */
   setFit(antPx: number, tilePx: number) {
+    const previousScale = this.scale;
     this.scale = antPx / tilePx / CELL_W;
-    for (const p of [...this.ants, ...this.corpses, ...this.shadows]) p.scaleX = p.scaleY = this.scale;
+    for (const p of [...this.ants, ...this.shadows]) p.scaleX = p.scaleY = this.scale;
+    // Keep the multiplier set by update: only curled soldiers need one, not their bite textures.
+    for (const p of this.corpses) p.scaleX = p.scaleY = this.scale * (p.scaleX / previousScale);
     // Scale is static (vertex) data in these containers: re-upload it.
     this.antLayer.update();
     this.corpseLayer.update();
@@ -515,10 +517,13 @@ export class Ants {
       const k = c[i]!;
       const p = this.corpses[i]!;
       const pose = this.bites.corpsePose(k.antId, this.scale * CELL_W, "2d");
-      const caste = frame.engagements.find((e) => e.a === k.antId)?.caste === 1 ? 1 : 0;
+      const caste = k.caste === 1 ? 1 : 0;
       const jaw = pose && pose.jawOpen > 0.5 ? 1 : 0;
       const texture = pose ? this.biteBodies[caste]![k.colony]![0]![jaw]! : this.corpseFrame[k.colony]!;
-      if (p.texture !== texture) resized = true;
+      // The soldier bite frames are already large; only the shared curled cell needs scaling.
+      const scale = this.scale * (caste && !pose ? SOLDIER_SCALE : 1);
+      if (p.texture !== texture || p.scaleX !== scale) resized = true;
+      p.scaleX = p.scaleY = scale;
       p.texture = texture; p.anchorX = 0.5;
       const position = this.bites.corpsePosition(k.antId, this.scale * CELL_W, "2d");
       p.x = position?.x ?? k.x; p.y = position?.y ?? k.y; p.rotation = pose?.rotation ?? k.heading;

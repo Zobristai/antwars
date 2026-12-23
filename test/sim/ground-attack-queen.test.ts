@@ -67,9 +67,10 @@ describe("a ground ant on an ATTACK mark at an enemy queen", () => {
     expect(currentLocalGoals(state).get(ant.id)).toMatchObject({ kind: "combat", targetId: enemy.id, nativeReached: true });
   });
 
-  it.each(["shield", "no-point-arrival", "gather", "distant-mark"] as const)("keeps its earlier movement for %s", condition => {
+  it.each(["grace", "shield", "no-point-arrival", "gather", "distant-mark"] as const)("keeps its earlier movement for %s", condition => {
     const setupResult = setup("worker", 5), { attack, ant } = setupResult;
     let state = setupResult.state;
+    if (condition === "grace") state = { ...state, config: { ...state.config, combatGraceTicks: state.tick + 1 } };
     if (condition === "shield") state.tick = state.config.queenHp!.shieldTicks - 1;
     if (condition === "no-point-arrival") state = { ...state, config: { ...state.config, pointArrival: undefined } };
     if (condition === "gather") attack.verb = "GATHER";
@@ -77,6 +78,7 @@ describe("a ground ant on an ATTACK mark at an enemy queen", () => {
     beginLocalGoals(state);
     countMarkDirection(state, buildGrid(state), [], ant, attack);
     expect(currentLocalGoals(state).get(ant.id)?.kind).not.toBe("combat");
+    if (condition === "grace") expect(currentLocalGoals(state).get(ant.id)).toMatchObject({ kind: "mark", targetId: attack.id });
   });
 });
 

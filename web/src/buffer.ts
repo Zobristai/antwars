@@ -188,6 +188,7 @@ export interface Corpse {
   x: number;
   y: number;
   colony: Colony;
+  caste?: number;
   heading: number;
   ageMs: number;
 }
@@ -1096,7 +1097,7 @@ export class Playback {
   private drawnFrame: Frame | null = null;
   private bufferingFrame: Frame | null = null;
   private births = new Map<number, number>();
-  private deaths: { antId: number; tick: number; x: number; y: number; colony: Colony }[] = [];
+  private deaths: { antId: number; tick: number; x: number; y: number; colony: Colony; caste: number }[] = [];
   private dead = new Set<number>();
   private fights: Omit<Fight, "ageMs">[] = [];
   /** Take-offs and landings at the tick of their message, in sub-tile units. */
@@ -1114,8 +1115,9 @@ export class Playback {
   private endShown: number | null = null;
   /** Tick from which each mark is shown: the message that carried it. */
   private markShown = new Map<number, number>();
-  /** Heading of each ant at its last sighting, for its corpse. */
+  /** The death event carries neither heading nor caste. Keep each ant's last sighting. */
   private lastHeading = new Map<number, number>();
+  private lastCaste = new Map<number, number>();
   private story = new Story();
   /** Full snapshots received, the first included. */
   resets = 0;
@@ -1146,7 +1148,11 @@ export class Playback {
     if (board.result !== null && this.endShown === null) this.endShown = prev === null ? board.result.tick + 1 : m.tick;
 
     const ants = m.ants;
-    for (let i = 0; i < ants.count; i++) this.lastHeading.set(ants.id[i]!, (ants.heading[i]! / 256) * TAU);
+    for (let i = 0; i < ants.count; i++) {
+      const id = ants.id[i]!;
+      this.lastHeading.set(id, (ants.heading[i]! / 256) * TAU);
+      this.lastCaste.set(id, ants.caste?.[i] ?? 0);
+    }
     for (const e of m.events) {
       if (e.kind === "birth") this.births.set(e.antId, m.tick);
       else if (e.kind === "death") this.addDeath(e.antId, m.tick, e.x, e.y, e.colony);
@@ -1352,6 +1358,7 @@ export class Playback {
     this.births = new Map();
     if (!sameMatch) {
       this.matches++;
+      this.lastCaste.clear();
       this.story = new Story();
       this.markShown = new Map();
       this.lossShown = new Map();
@@ -1364,7 +1371,8 @@ export class Playback {
   private addDeath(antId: number, tick: number, x: number, y: number, colony: Colony) {
     if (this.dead.has(antId)) return;
     this.dead.add(antId);
-    this.deaths.push({ antId, tick, x, y, colony });
+    this.deaths.push({ antId, tick, x, y, colony, caste: this.lastCaste.get(antId) ?? 0 });
+    this.lastCaste.delete(antId);
   }
 
   get newestTick(): number {
@@ -1489,7 +1497,7 @@ export class Playback {
     for (const d of this.deaths) {
       const age = rt - d.tick * TICK_MS;
       if (age >= 0 && age < CORPSE_FADE_MS) {
-        frame.corpses.push({ antId: d.antId, x: d.x / SUB_TILE, y: d.y / SUB_TILE, colony: d.colony, heading: this.lastHeading.get(d.antId) ?? 0, ageMs: age });
+        frame.corpses.push({ antId: d.antId, x: d.x / SUB_TILE, y: d.y / SUB_TILE, colony: d.colony, caste: d.caste, heading: this.lastHeading.get(d.antId) ?? 0, ageMs: age });
       }
     }
     frame.fights.length = 0;
