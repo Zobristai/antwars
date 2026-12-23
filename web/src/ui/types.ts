@@ -37,7 +37,7 @@ export interface HudHost {
   readonly replay: HTMLElement | null;
   /** The board's point-of-view choice (team-view.ts); null with no board. */
   readonly teamView: HTMLElement | null;
-  /** The needs-WebGL message the page shows in the board's window when no board runs (main.ts startWithoutBoard); null with a board. */
+  /** What the page shows in the board's window when no board runs (main.ts startWithoutBoard); null with a board. */
   readonly waiting: HTMLElement | null;
   /** The board's stable frame ratio (Overlays.setBoardAspect), which sizes the 2D window; null for the setup's. */
   readonly boardAspect: number | null;

@@ -89,6 +89,8 @@ export function excerptEnded(playbackTick: number, lastTick: number): boolean {
 export function replayWaiting(doc: Document): void {
   doc.title = "Antwars — recording";
   const panel = doc.getElementById("aw-waiting");
+  // The needs-WebGL message (webgl2.ts) stands for good: no board is loading behind it.
+  if (panel?.dataset.needsWebgl) return;
   const [heading, state, delay] = panel ? [...panel.querySelectorAll("p")] : [];
   // Already the wordmark, it keeps its link home (web/index.html); only other words are replaced.
   if (heading && heading.textContent !== "Antwars") heading.textContent = "Antwars";
