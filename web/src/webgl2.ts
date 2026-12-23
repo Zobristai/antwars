@@ -1,26 +1,18 @@
 /**
- * Which board the page starts, and what it shows when no board can start.
+ * Whether the page starts the 3D board, its only board, and what stands in the board's place when it cannot run.
  *
- * - The public page defaults to 3D; ?board=3d also selects it. It needs WebGL2: without it
- *   the page starts the 2D board instead and says nothing (2D runs on WebGL1 too).
- * - ?board=2d explicitly selects 2D. If 3D fails to start, later fails, or runs too slowly
- *   (web/src/board3d/quality.ts), the page reloads with board=2d, keeping the match and other
- *   parameters. A 2D view never retries 3D automatically; its Try 3D link is an explicit choice.
- *   Failed module loading gets one fresh-document retry before fallback (3d-recovery.ts).
- * - When the browser has no usable WebGL at all (Pixi's own check, the one it selects a renderer
- *   with), no board starts: the page says the game view needs WebGL in place of the blank board,
- *   logs nothing, and the client's ready promise rejects with that reason (no error with WebGL off). If a board fails to start for another reason, the error is logged
- *   and ready rejects, as before. A board that started is never replaced.
+ * - The board needs WebGL2. Without it no board starts: the page says the game view needs WebGL where the board would
+ *   be, logs nothing, and the client's ready promise rejects with that reason (no error with WebGL off).
+ * - A board that fails to load twice (3d-recovery.ts), fails to start, throws while running, or loses its graphics
+ *   context again within LOST_AGAIN_MS leaves BOARD_FAILED_TEXT in its area. The error is logged and ready rejects.
+ *   So does a page with no WebGL2 context left after such a failure: WebGL worked, so it does not say WebGL is off.
+ * - A first lost context reloads the page on 3D at the same match and position (source.ts). A board that is only too
+ *   slow stays, at the lowest quality (web/src/board3d/quality.ts).
+ * - In every case the rest of the page works. An old link's board parameter is ignored.
  */
-import { clear3dRetryUrl } from "./3d-recovery.ts";
+import { wallClockNow } from "./clock.ts";
+import { NO_BOARD_PARAM } from "./3d-recovery.ts";
 import { PAGE_COPY } from "./story.ts";
-
-export type BoardMode = "2d" | "3d";
-
-/** Both live and labelled replay default to 3D; only an explicit board=2d selects 2D. */
-export function boardMode(params: URLSearchParams): BoardMode {
-  return params.get("board") === "2d" ? "2d" : "3d";
-}
 
 /** Whether a WebGL2 context can be made here. The test context is released at once. */
 export function hasWebGL2(doc: Pick<Document, "createElement">): boolean {
@@ -35,62 +27,88 @@ export function hasWebGL2(doc: Pick<Document, "createElement">): boolean {
 }
 
 export interface Starters {
-  /** WebGL2 available (hasWebGL2); asked only for the 3D board. */
+  /** WebGL2 available (hasWebGL2). */
   probe2(): boolean;
   start3d(): Promise<void>;
-  start2d(): Promise<void>;
-  /** Any WebGL available (Pixi's isWebGLSupported); asked before the 2D board starts. */
-  webglSupported(): boolean;
-  /** Put the needs-WebGL message on the page. */
+  /** Whether this tab's board lost its graphics context just now (lostContextLately). */
+  lostContext(): boolean;
+  /** Put the needs-WebGL message on the page, and run the rest of it. */
   show(): void;
+  /** Run the page with BOARD_FAILED_TEXT in the board's area: the 3D board failed, in this document or the one before it. */
+  startWithoutBoard(): void;
   log(e: unknown): void;
   /** Reject the client's ready promise. */
   reject(e: unknown): void;
-  /** Reload the page as the 2D board (fallbackUrl). */
-  fallback2d(): void;
 }
 
-/**
- * Start the board the mode asks for, falling back to 2D without WebGL2. If the 3D board fails
- * to start, the page reloads as the 2D board, with no message. With no WebGL at all, no board
- * starts: say so and reject, logging nothing. If the 2D board fails otherwise, log and reject.
- */
-export async function runBoard(mode: BoardMode, s: Starters): Promise<void> {
-  if (mode === "3d" && s.probe2()) {
-    try {
-      await s.start3d();
-    } catch (e) {
-      s.log(e);
-      s.fallback2d();
+/** Start the 3D board, or the page without one: no WebGL2, a board that already failed (NO_BOARD_PARAM), or a failed start. */
+export async function runBoard(params: URLSearchParams, s: Starters): Promise<void> {
+  let failed = params.has(NO_BOARD_PARAM);
+  // A browser that has just lost a context may refuse the next one: that is the board's failure, not WebGL turned off.
+  if (!failed && !s.probe2()) {
+    if (!s.lostContext()) {
+      s.show();
+      s.reject(new Error(NEEDS_WEBGL_HEADING));
+      return;
     }
-    return;
+    failed = true;
   }
-  if (!s.webglSupported()) {
-    s.show();
-    s.reject(new Error(NEEDS_WEBGL_HEADING));
+  if (failed) {
+    s.startWithoutBoard();
+    s.reject(new Error("The 3D board failed"));
     return;
   }
   try {
-    await s.start2d();
+    await s.start3d();
   } catch (e) {
     s.log(e);
+    s.startWithoutBoard();
     s.reject(e);
   }
 }
 
-/** Explicitly select 2D, preserving all other parameters and the fragment; applying twice changes nothing. */
-export function fallbackUrl(href: string): string {
-  const url = new URL(clear3dRetryUrl(href));
-  url.searchParams.set("board", "2d");
-  return url.toString();
+/** When this tab's board last lost its graphics context, on the wall clock. */
+export const CONTEXT_LOST_KEY = "antwar-context-lost";
+/** A context lost again this soon is not worth another reload. */
+export const LOST_AGAIN_MS = 60_000;
+
+/** Whether the last recorded loss was within LOST_AGAIN_MS; throws without storage. */
+const lostWithin = (storage: Storage, now: number): boolean => {
+  const last = storage.getItem(CONTEXT_LOST_KEY);
+  return last !== null && Math.abs(now - Number(last)) < LOST_AGAIN_MS;
+};
+
+/** Whether this tab's board lost its graphics context within LOST_AGAIN_MS; false when storage cannot say. */
+export function lostContextLately(view: Pick<Window, "sessionStorage">): boolean {
+  try { return lostWithin(view.sessionStorage, wallClockNow()); } catch { return false; }
 }
+
+/**
+ * Note a lost graphics context; whether to reload the board for it: not when one was lost within LOST_AGAIN_MS. Without
+ * storage nothing can tell a second loss from the first, so it never reloads, rather than reload for ever.
+ */
+export function reloadAfterContextLoss(view: Pick<Window, "sessionStorage">): boolean {
+  try {
+    const now = wallClockNow();
+    const again = lostWithin(view.sessionStorage, now);
+    view.sessionStorage.setItem(CONTEXT_LOST_KEY, String(now));
+    return !again;
+  } catch { return false; }
+}
+
+/** What the board's area says when the 3D board failed though WebGL works. */
+export const BOARD_FAILED_TEXT = "The 3D board couldn't start in this browser. Try reloading.";
 
 export const NEEDS_WEBGL_HEADING = "The game view needs WebGL";
 /** A fact, not instructions. */
 export const NEEDS_WEBGL_TEXT = "WebGL is off or not supported in this browser.";
 
-/** Replace the blank board and the waiting panel with the needs-WebGL message. */
-export function showNeedsWebGL(doc: Document): void {
+/**
+ * Replace the blank board and the waiting panel's words with the message for the board's place. data-needs-webgl marks
+ * the panel as standing for good, whichever message it carries: its style (index.html, the HUDs' CSS) and the loading
+ * words (replay.ts) leave it so.
+ */
+function standInForBoard(doc: Document, mark: "1" | "failed", heading: string | null, text: string): HTMLElement {
   for (const c of doc.querySelectorAll("canvas")) c.remove();
   let panel = doc.getElementById("aw-waiting");
   if (!panel) {
@@ -99,22 +117,28 @@ export function showNeedsWebGL(doc: Document): void {
     panel.className = "aw-waiting";
     doc.body.append(panel);
   }
-  const heading = doc.createElement("p");
-  heading.className = "aw-heading";
-  heading.textContent = NEEDS_WEBGL_HEADING;
-  const text = doc.createElement("p");
-  text.textContent = NEEDS_WEBGL_TEXT;
-  panel.replaceChildren(heading, text);
+  const lines = [heading, text].filter(line => line !== null).map(line => {
+    const p = doc.createElement("p");
+    p.textContent = line;
+    return p;
+  });
+  if (heading !== null) lines[0]!.className = "aw-heading";
+  panel.replaceChildren(...lines);
   panel.setAttribute("role", "alert");
-  panel.dataset.needsWebgl = "1";
+  panel.dataset.needsWebgl = mark;
   panel.hidden = false;
+  return panel;
 }
 
+export const showNeedsWebGL = (doc: Document): HTMLElement => standInForBoard(doc, "1", NEEDS_WEBGL_HEADING, NEEDS_WEBGL_TEXT);
+/** The 3D board failed: said at once, not after the match or recording has loaded. */
+export const showBoardFailed = (doc: Document): HTMLElement => standInForBoard(doc, "failed", null, BOARD_FAILED_TEXT);
+
 /**
- * With no board, the needs-WebGL panel is the whole page until the HUD mounts: while the match or recording loads,
+ * With no board, the message's panel is the whole page until the HUD mounts: while the match or recording loads,
  * while a lobby waits for its first frame, and for good when it cannot be opened (an error, or no stored matches).
  * Throughout, it carries the way home: a link to the landing at / with no query, in the bright ink visited or not
- * (index.html .aw-board-home). Its line is a div, not a paragraph, so replayWaiting's paragraph rewrite leaves it.
+ * (index.html .aw-board-home).
  */
 export function linkNeedsWebGLHome(doc: Document): void {
   const panel = doc.getElementById("aw-waiting");

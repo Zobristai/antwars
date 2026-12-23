@@ -12,7 +12,6 @@ import { TICK_MS } from "../../src/live/snapshot.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { excerpt } from "../../web/capture/excerpt.ts";
 import { excerptEnded, modeCopy } from "../../web/src/replay.ts";
-import { boardMode } from "../../web/src/webgl2.ts";
 
 describe("the live-or-recorded line", () => {
   it("live with no agent: a label, the delay disclosed and the recorded agent match offered", () => {
@@ -38,12 +37,6 @@ describe("the live-or-recorded line", () => {
     const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
     expect(html).not.toMatch(/aw-rec-badge/);
     for (const path of ["../../web/src/replay.ts", "../../web/src/main.ts", "../../web/src/board3d/main3d.ts"]) expect(readFileSync(new URL(path, import.meta.url), "utf8")).not.toMatch(/RecordingBadge|BADGE_TEXT/);
-  });
-  it("the labelled recording follows the same default and explicit board selection as live", () => {
-    expect(boardMode(new URLSearchParams("replay"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("replay=1&board=3d"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("board=3d&replay"))).toBe("3d");
-    expect(boardMode(new URLSearchParams("board=2d&replay"))).toBe("2d");
   });
   it("claims nothing about agents coordinating", () => {
     const all = [modeCopy("live", 0, false, "/"), modeCopy("live", 2, false, "/"), modeCopy("replay", 4, false, "/"), modeCopy("replay", 4, true, "/")];

@@ -1,32 +1,46 @@
-// What stands in the board's place when no board can run, on the built site in a real browser: the needs-WebGL
-// message without WebGL, while the rest of the replay works.
+// What stands in the board's place when the 3D board cannot run, on the built site in a real browser: the needs-WebGL
+// message without WebGL, one reload after a lost graphics context, and the couldn't-start sentence once the board has failed. In
+// every case the rest of the replay works, at the same position.
 import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { FREE_FOR_ALL_REPLAY, viewport } from "../../web/render-check/check.ts";
+import { unpackMessages } from "../../src/live/snapshot.ts";
+import { sseFrame } from "../../src/live/hub.ts";
+import { boardReadiness, FREE_FOR_ALL_REPLAY, viewport } from "../../web/render-check/check.ts";
 import { ORIGIN, readFixtures, readSnapshot, serveSite } from "../../web/render-check/serve.ts";
-import { NEEDS_WEBGL_HEADING, NEEDS_WEBGL_TEXT } from "../../web/src/webgl2.ts";
+import { retry3dUrl, withoutBoardUrl } from "../../web/src/3d-recovery.ts";
+import { PAGE_COPY } from "../../web/src/story.ts";
+import { BOARD_FAILED_TEXT, CONTEXT_LOST_KEY, NEEDS_WEBGL_HEADING, NEEDS_WEBGL_TEXT } from "../../web/src/webgl2.ts";
 
 const web = resolve(import.meta.dirname, "../../web");
 const SLIDER = 'input[aria-label="Replay position"]';
+/** Short: a seek draws every batch of the recording on its way, and software-drawn 3D can take seconds a frame. */
+const SEEK_MS = 2000;
 const TIMEOUT = 120_000;
+const NOW = new Date("2026-12-01T00:00:00Z");
 const launch = (flags: string[]) => chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", args: ["--no-sandbox", ...flags] });
 
-let withoutWebgl: Browser;
-beforeAll(async () => { withoutWebgl = await launch(["--disable-3d-apis"]); });
-afterAll(async () => { await withoutWebgl?.close(); });
+let withWebgl: Browser, withoutWebgl: Browser;
+beforeAll(async () => {
+  [withWebgl, withoutWebgl] = await Promise.all([launch(["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]), launch(["--disable-3d-apis"])]);
+});
+afterAll(async () => { await Promise.all([withWebgl?.close(), withoutWebgl?.close()]); });
 
-async function open(browser: Browser, width: number, prepare: (page: Page) => Promise<unknown> = async () => {}, query = `?replay=${FREE_FOR_ALL_REPLAY}`) {
+async function open(browser: Browser, width: number, prepare: (page: Page) => Promise<unknown> = async () => {}, query = `?replay=${FREE_FOR_ALL_REPLAY}`, slowClock = false) {
   const context = await browser.newContext({ ...viewport(width), reducedMotion: "reduce" });
+  // One wall-clock instant: however slowly the board loads, the time since a loss is what the test says.
+  await context.clock.setFixedTime(NOW);
   await serveSite(context, { dist: resolve(web, "dist"), snapshot: await readSnapshot(), fixtures: await readFixtures([resolve(web, "render-check/fixtures.json")]), rulesPage: () => "" });
   const page = await context.newPage();
   // The animation clock runs a second into each document and stops, so a position can only change by seeking or resuming.
-  await page.addInitScript(() => {
+  // A slow clock is still running, for seconds more, when the slider first works, as on a busy machine.
+  await page.addInitScript(([selector, slow]) => {
     let t = 0;
     Object.defineProperty(performance, "now", { value: () => t, configurable: true });
-    const run = () => { if (t < 1000) { t += 50; requestAnimationFrame(run); } };
+    const works = () => Number(document.querySelector<HTMLInputElement>(selector)?.max) > 0;
+    const run = () => { if (t < 1000) { t += !slow || t < 500 ? 50 : works() ? 2 : 0; requestAnimationFrame(run); } };
     requestAnimationFrame(run);
-  });
+  }, [SLIDER, slowClock] as const);
   const documents: string[] = [];
   page.on("request", request => { if (request.isNavigationRequest()) documents.push(request.url()); });
   await prepare(page);
@@ -34,10 +48,68 @@ async function open(browser: Browser, width: number, prepare: (page: Page) => Pr
   return { page, documents, close: () => context.close() };
 }
 
+const FAILED_PANEL = "#aw-waiting";
+const failedPanel = (page: Page) => page.waitForFunction(([selector, text]) =>
+  document.querySelector(selector!)?.firstElementChild?.textContent === text, [FAILED_PANEL, BOARD_FAILED_TEXT] as const);
+/** The address a page is reloaded at once its board has failed. */
+const WITHOUT_BOARD = new URL(withoutBoardUrl(`${ORIGIN}/?replay=${FREE_FOR_ALL_REPLAY}`)).search;
 const position = (page: Page) => page.locator(SLIDER).inputValue().then(Number);
 const seekable = (page: Page) => page.waitForFunction(selector => Number(document.querySelector<HTMLInputElement>(selector)?.max) > 0, SLIDER);
+const landed = (page: Page, ms: number) => page.waitForFunction(([selector, ms]) =>
+  document.querySelector<HTMLInputElement>(selector as string)?.value === String(ms) && !!document.querySelector('.aw-replay-controls[aria-busy="false"]'), [SLIDER, ms] as const);
 /** The score shows the match's figures (Territory, from every recording's board). */
 const scored = (page: Page) => expect.poll(() => page.locator(".sb-gauge").filter({ hasText: "Territory" }).locator(".sb-value").first().textContent()).toMatch(/\d/);
+/** The page's animation clock has stopped: from here on only a seek moves the replay. */
+const stopped = (page: Page) => page.waitForFunction(() => performance.now() >= 1000);
+const seek = async (page: Page, ms: number) => {
+  await seekable(page);
+  // Until the clock stops the replay plays on, past the position it was sent to.
+  await stopped(page);
+  // The controls say they are seeking from the page's next frame on: before it, the seek could be taken for landed.
+  await page.locator(SLIDER).evaluate((el, ms) => new Promise(next => { const input = el as HTMLInputElement; input.value = String(ms); input.dispatchEvent(new Event("change", { bubbles: true })); requestAnimationFrame(next); }), ms);
+  await landed(page, ms);
+};
+const renderer = async (page: Page) => {
+  await page.waitForFunction(() => !!window.__antwar);
+  expect(await boardReadiness(page, 60_000)).toEqual({ state: "ready" });
+  return page.evaluate(async () => (await window.__antwar.ready).rendererName);
+};
+const loseContext = (page: Page) => page.locator("canvas").first().evaluate(el =>
+  (el as HTMLCanvasElement).getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+
+/** Every visible word inside the board's window, whatever element holds it, and how many canvases the page has. */
+const boardArea = (page: Page) => page.evaluate(() => {
+  const area = window.__antwar.boardArea(), words: string[] = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const el = node.parentElement!;
+    if (!node.textContent!.trim() || /^(SCRIPT|STYLE|OPTION)$/.test(el.tagName) || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    if ([...range.getClientRects()].some(r => r.right > area.x0 && r.left < area.x1 && r.bottom > area.y0 + 1 && r.top < area.y1 - 1)) words.push(node.textContent!.trim());
+  }
+  return { words, canvases: document.querySelectorAll("canvas").length, width: area.x1 - area.x0 };
+});
+
+/** The page runs without a board at `ms`: only the couldn't-start sentence in the board's area, and the score, slider and speed work. */
+async function worksWithoutBoard(page: Page, ms: number) {
+  await page.locator(".d1-hud").waitFor({ state: "visible" });
+  await landed(page, ms);
+  const area = await boardArea(page);
+  expect(area).toMatchObject({ words: ["The 3D board couldn't start in this browser. Try reloading."], canvases: 0 });
+  // Whole, over the board's window, and in the needs-WebGL message's panel style.
+  expect(await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>(".d1-frame > .aw-waiting")!, p = panel.getBoundingClientRect(), w = document.querySelector(".d1-window")!.getBoundingClientRect();
+    const style = getComputedStyle(panel);
+    return { inside: p.left >= w.left && p.right <= w.right && p.top >= w.top && p.bottom <= w.bottom, whole: panel.scrollHeight <= panel.clientHeight,
+      align: style.textAlign, filled: style.backgroundColor !== "rgba(0, 0, 0, 0)", outlined: style.boxShadow !== "none" };
+  })).toEqual({ inside: true, whole: true, align: "left", filled: true, outlined: true });
+  expect(area.width).toBeGreaterThan(300);
+  expect(await page.locator(".aw-waiting").count()).toBe(1);
+  await scored(page);
+  expect(await page.locator(".d1-controls").isVisible()).toBe(false);
+  await seek(page, 5000);
+  await page.locator('select[aria-label="Replay speed"]').selectOption({ index: 1 });
+}
 
 it.each([1280, 390])("without WebGL at %i px the message stands in the board's frame and the replay works", async width => {
   let release!: () => void;
@@ -79,4 +151,171 @@ it.each([1280, 390])("without WebGL at %i px the message stands in the board's f
     await shown();
     expect(documents).toHaveLength(1);
   } finally { release(); await close(); }
+}, TIMEOUT);
+
+it("an old 2D link opens the 3D board, with no control or link for another board", async () => {
+  const { page, documents, close } = await open(withWebgl, 390, undefined, `?replay=${FREE_FOR_ALL_REPLAY}&board=2d`);
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    expect(documents).toHaveLength(1);
+    expect(await page.locator(".d1-controls").locator("button, a").evaluateAll(all => all.map(el => el.getAttribute("aria-label")))).toEqual(["Whole board, from above", PAGE_COPY.zoomOut, PAGE_COPY.zoomIn]);
+    expect(await page.locator('a[href*="board="]').count()).toBe(0);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a lost graphics context reloads on 3D at the same position, and is remembered", async () => {
+  const { page, documents, close } = await open(withWebgl, 390);
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await seek(page, SEEK_MS);
+    const address = page.url();
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await landed(page, SEEK_MS);
+    expect(documents).toEqual([address, address]);
+    expect(await page.evaluate(key => sessionStorage.getItem(key), CONTEXT_LOST_KEY)).toBe(String(NOW.getTime()));
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a graphics context lost again within a minute is not reloaded on 3D: the board's area says it couldn't start, at the same position", async () => {
+  // The loss the page before this one remembered.
+  const { page, documents, close } = await open(withWebgl, 390, page => page.addInitScript(([key, at]) => sessionStorage.setItem(key!, at!), [CONTEXT_LOST_KEY, String(NOW.getTime() - 59_000)]));
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await seek(page, SEEK_MS);
+    const address = page.url();
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    await worksWithoutBoard(page, SEEK_MS);
+    expect(documents).toEqual([address, withoutBoardUrl(address)]);
+    expect(page.url()).toBe(address);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a board that throws while running says it couldn't start, at the same position", async () => {
+  const { page, close } = await open(withWebgl, 390);
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await seek(page, SEEK_MS);
+    const address = page.url();
+    // The next drawn frame reads the window's size and throws.
+    await Promise.all([page.waitForEvent("load"), page.evaluate(() => {
+      Object.defineProperty(window, "innerWidth", { get() { throw new Error("thrown by the test"); } });
+      window.dispatchEvent(new Event("resize"));
+    })]);
+    await worksWithoutBoard(page, SEEK_MS);
+    expect(page.url()).toBe(address);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("the viewer's own refresh of a page without its failed board tries 3D again", async () => {
+  const { page, close } = await open(withWebgl, 390, undefined, WITHOUT_BOARD);
+  try {
+    await failedPanel(page);
+    await page.reload();
+    expect(await renderer(page)).toMatch(/^babylon /);
+  } finally { await close(); }
+}, TIMEOUT);
+
+/** From here on, no canvas of the page's next documents gets a WebGL context. */
+const refuseWebgl = (page: Page) => page.addInitScript(() => {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof real>) {
+    return /webgl/.test(args[0]) ? null : real.apply(this, args);
+  } as typeof real;
+});
+
+it("when the browser gives no new context after a loss, the board's area still says the board couldn't start, not that WebGL is off", async () => {
+  const { page, close } = await open(withWebgl, 390);
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await seek(page, SEEK_MS);
+    await refuseWebgl(page);
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    await worksWithoutBoard(page, SEEK_MS);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a page reloaded without its failed board says the board couldn't start, though the browser now gives no context", async () => {
+  const { page, close } = await open(withoutWebgl, 390, undefined, WITHOUT_BOARD, true);
+  try {
+    await seek(page, SEEK_MS);
+    // A clock that ran on after the seek would have moved the replay past it by now.
+    await stopped(page);
+    await worksWithoutBoard(page, SEEK_MS);
+  } finally { await close(); }
+}, TIMEOUT);
+
+const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+
+it("a failed board is said at once, while a live match has not sent its first frame, and loading words never replace it", async () => {
+  const { page, close } = await open(withWebgl, 390, async page => {
+    await page.route("**/assets/main3d-*", route => route.abort());
+    await page.route("**/watch/status/soon", route => route.fulfill(json({ lobbyId: "soon", started: true, playbackFinished: false, delaySeconds: 60 })));
+    await page.route("**/watch/live/soon", () => {}); // Its delayed stream has released nothing yet.
+  }, "?lobby=soon");
+  try {
+    await failedPanel(page);
+    // The status is read when nothing has arrived in the first seconds; then an ordinary page says the match is starting.
+    await page.waitForTimeout(6000);
+    expect(await page.locator(FAILED_PANEL).isVisible()).toBe(true);
+    expect(await page.locator(`${FAILED_PANEL} p`).allTextContents()).toEqual([BOARD_FAILED_TEXT]);
+    expect(await page.getByText(/Connecting…|Live match starting/).filter({ visible: true }).count()).toBe(0);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a live match Watch chose stays the match when the board fails after its stream has opened", async () => {
+  const recording = (await readFixtures([resolve(web, "render-check/fixtures.json")]))[`/replays/${FREE_FOR_ALL_REPLAY}`]!.bytes!;
+  const body = unpackMessages(recording).slice(0, 5).map(sseFrame).join("");
+  const streams: string[] = [];
+  const { page, documents, close } = await open(withWebgl, 390, async page => {
+    await page.route("**/watch/catalog", route => route.fulfill(json({ matches: ["first", "last"].map(lobbyId => ({ lobbyId, startedAt: 0, rated: false, delaySeconds: 0 })), lobbies: [] })));
+    await page.route("**/watch/live/*", route => { streams.push(new URL(route.request().url()).pathname.split("/").at(-1)!); return route.fulfill({ status: 200, contentType: "text/event-stream", body }); });
+    await page.addInitScript(() => {
+      // Left to chance, the first document watches the first match and every later one the last.
+      const seen = sessionStorage.getItem("test-documents");
+      sessionStorage.setItem("test-documents", "1");
+      Math.random = () => seen ? 0.99 : 0;
+      // The page's probe, the board and the overlay library's own probe get a context (refused that one, the library draws
+      // in 2D and the board runs); the overlay's canvas, made once the stream has opened, does not.
+      const real = HTMLCanvasElement.prototype.getContext, given = new Set<HTMLCanvasElement>();
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof real>) {
+        if (!/webgl/.test(args[0])) return real.apply(this, args);
+        if (given.size >= 3 && !given.has(this)) return null;
+        given.add(this);
+        return real.apply(this, args);
+      } as typeof real;
+    });
+  }, "?watch=1");
+  try {
+    await page.locator(".d1-frame > .aw-waiting").waitFor({ state: "visible" });
+    expect((await boardArea(page)).words).toEqual([BOARD_FAILED_TEXT]);
+    expect(documents).toEqual([page.url(), withoutBoardUrl(page.url())]);
+    expect(streams.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(streams)).toEqual(new Set(["first"]));
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a board that fails to start says so in its area", async () => {
+  // The WebGL2 probe passes; the board's own context is refused.
+  const { page, close } = await open(withWebgl, 390, page => page.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    let asked = 0;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof real>) {
+      return /webgl/.test(args[0]) && asked++ > 0 ? null : real.apply(this, args);
+    } as typeof real;
+  }));
+  try {
+    await seek(page, SEEK_MS);
+    await worksWithoutBoard(page, SEEK_MS);
+    expect(page.url()).not.toContain("aw-3d-");
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a board whose code fails to download is retried in one fresh document, then its area says it couldn't start", async () => {
+  const { page, documents, close } = await open(withWebgl, 390, page => page.route("**/assets/main3d-*", route => route.abort()));
+  try {
+    await seek(page, SEEK_MS);
+    await worksWithoutBoard(page, SEEK_MS);
+    expect(documents).toEqual([page.url(), retry3dUrl(page.url())]);
+  } finally { await close(); }
 }, TIMEOUT);

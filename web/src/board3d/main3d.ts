@@ -1,6 +1,6 @@
 /**
- * The default 3D board (also ?board=3d): live or replay drawn with Babylon.js on WebGL2,
- * built from the earlier Babylon.js prototype and fed exactly as the 2D board is: the same
+ * The 3D board, the page's only board: live or replay drawn with Babylon.js on WebGL2,
+ * built from the earlier Babylon.js prototype and fed by the page's own
  * stream feed or recording, delayed playback (web/src/buffer.ts), clock, HTML overlays, waiting
  * panel and "Bring your agent" button. web/src/main.ts loads this module only when starting 3D.
  *
@@ -102,12 +102,27 @@ export interface Antwar3dApi extends AntwarApi {
   quality(): { tier: number; median: number | null; filling: number; overlayMs: number | null };
 }
 
+/** What the 3D board is started with (web/src/main.ts). */
+export interface Client3d {
+  ready: Promise<ClientInfo>;
+  resolveReady: (i: ClientInfo) => void;
+  rejectReady: (error: Error) => void;
+  /** The board lost its WebGL context (Babylon's or the overlay's): replaces this document. */
+  contextLost: (why: string) => void;
+  /** The board threw while running: replaces this document with the page without a board. */
+  failed: (why: string) => void;
+  /** Takes how to hand a live match to the document that replaces this one, once there is one to hand over. */
+  keepMatch: (keep: () => void) => void;
+  /** Whether this document is being replaced because its board failed, so its place is kept (source.ts). */
+  isRecoveryReload: () => boolean;
+}
+
 /**
- * Start the 3D board. fallback reloads the page as the 2D board; it is called, once, when the
- * board loses its WebGL context (Babylon's or the overlay's) or throws while running. A board that is
- * too slow stays, at the lowest quality tier (quality.ts). A failed start rejects, and web/src/main.ts falls back.
+ * Start the 3D board. contextLost or failed is called at most once, and the board draws nothing after it. A board that
+ * is too slow stays, at the lowest quality tier (quality.ts). A failed start rejects, and web/src/main.ts runs the page
+ * without a board.
  */
-export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady: (i: ClientInfo) => void; rejectReady: (error: Error) => void; fallback: (reason: string) => void }): Promise<void> {
+export async function start3d(client: Client3d): Promise<void> {
   const params = new URLSearchParams(location.search);
   const capture = params.has("capture");
   let w = window.innerWidth;
@@ -130,6 +145,14 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   document.body.appendChild(canvas);
   const engine = new Engine(canvas, false, { preserveDrawingBuffer: measuring, stencil: true, premultipliedAlpha: false, alpha: false }, false);
   if (engine.webGLVersion !== 2) throw new Error(`3D board: Babylon started on WebGL${engine.webGLVersion}, not WebGL2`);
+  let gaveUp = false;
+  const giveUp = (report: (why: string) => void, why: string) => {
+    if (gaveUp) return;
+    gaveUp = true;
+    engine.stopRenderLoop();
+    report(why);
+  };
+  engine.onContextLostObservable.add(() => giveUp(client.contextLost, "its WebGL context was lost"));
   /** The render resolution: the page's internal resolution, scaled down by the quality tier. */
   const scaleEngine = () => engine.setHardwareScalingLevel(1 / (resolution * TIERS[quality.tier]!.scale));
   scaleEngine();
@@ -138,8 +161,10 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   const rendererString = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
   await loadFonts();
 
-  const input = await openSource(params, clock, document, client.rejectReady);
+  const input = await openSource(params, clock, document, client.rejectReady, { isRecoveryReload: client.isRecoveryReload });
   if (!input) return;
+  // Before anything else can fail: a start that fails from here keeps the match too.
+  client.keepMatch(() => input.prepareFallback());
   const { replay, feed, head, source, linkState } = input;
   let playback = new Playback({ live: !input.recorded });
   const frames = new ReplayFrames();
@@ -389,16 +414,6 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   };
   applyTier();
 
-  let gaveUp = false;
-  const giveUp = (why: string) => {
-    if (gaveUp) return;
-    gaveUp = true;
-    engine.stopRenderLoop();
-    input.prepareFallback();
-    client.fallback(why);
-  };
-  engine.onContextLostObservable.add(() => giveUp("its WebGL context was lost"));
-
   // The 2D board's markers and badges, on a transparent Pixi canvas over the 3D one that takes no pointer events.
   const pixi = new Application();
   await pixi.init({ width: w, height: h, backgroundAlpha: 0, preference: "webgl", antialias: false, autoStart: false, resolution, autoDensity: true });
@@ -414,7 +429,7 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
   const iconLoads = loadIcons();
   pixi.canvas.style.cssText += ";position:fixed;left:0;top:0;pointer-events:none";
   document.body.append(pixi.canvas);
-  pixi.canvas.addEventListener("webglcontextlost", () => giveUp("the overlay's WebGL context was lost"));
+  pixi.canvas.addEventListener("webglcontextlost", () => giveUp(client.contextLost, "the overlay's WebGL context was lost"));
   const words = new Words({ w, h });
   const squads = new Squads(pixi.renderer, w);
   const markers = new BoardMarkers3D(pixi.renderer, setup.queens.length);
@@ -967,13 +982,13 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     cvdMatrices: CVD_MATRICES,
   });
 
-  if (!capture) {
+  if (!capture && !gaveUp) {
     engine.runRenderLoop(() => {
       try {
         step();
       } catch (e) {
         console.error(e);
-        giveUp("it threw while running");
+        giveUp(client.failed, "it threw while running");
       }
     });
   }
