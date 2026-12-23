@@ -57,6 +57,7 @@ try {
       await served.page.waitForFunction(() => !!window.__antwar);
       const info = await served.page.evaluate(() => window.__antwar.ready);
       if(!info.webgl2 || checkRenderer(info.rendererString)) throw new Error('WebGL2/SwiftShader not established');
+      if(!info.rendererName.startsWith('babylon')) throw new Error(`capture is not on Babylon: ${info.rendererName}`);
       const c = { ...served, info, advance:(ms:number)=>served.page.clock.runFor(ms), frame:()=>served.page.evaluate(()=>window.__antwar.frame()), close:()=>served.page.context().close() };
       try {
         // All remote traffic is refused, including analytics. The local route serves only fixture bytes/assets.

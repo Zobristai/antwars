@@ -43,8 +43,9 @@ const TYPES: Record<string, string> = {
  * build from before them (9c689f1 and older), which a script loads through --dist, --baseline-dist or a live origin.
  * Each tests for the member when called, so after the script's own readiness wait; without window.__antwar they throw
  * as a direct call does.
- * - boardArea on an older build: the mounted deck's window by its own rule at 9c689f1 (ui/deck/hud.ts 230-235), which
- *   clamps the window's top below the legend. It falls back to the whole screen; so does no HUD, as Overlays.area() does.
+ * - boardArea on an older build: the mounted HUD's window by that HUD's own rule at 9c689f1. The 3D deck (ui/deck/hud.ts
+ *   230-235) clamps the window's top below the legend; the 2D and no-board HUD (ui/hud.ts 703-708) takes the lane off
+ *   its bottom. Either falls back to the whole screen; so does no HUD, as Overlays.area() does.
  * - frameTimes on an older build: the ?frametime=1 readout element, .aw-frametimes, the base scripts read.
  */
 export interface CaptureReaders {
@@ -74,6 +75,12 @@ function installCaptureReaders(): void {
         const r = deck.getBoundingClientRect();
         const top = Math.max(r.top, document.querySelector(".d1-legend")!.getBoundingClientRect().bottom);
         return r.width > 0 && r.bottom - top > 0 ? { x0: r.left, y0: top, x1: r.right, y1: r.bottom } : whole();
+      }
+      const hole = document.querySelector(".d2-window");
+      if (hole) {
+        const r = hole.getBoundingClientRect();
+        const laneH = document.querySelector(".d2-lane")!.getBoundingClientRect().height;
+        return r.width > 0 && r.height > laneH ? { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom - laneH } : whole();
       }
       return whole();
     },
@@ -190,7 +197,8 @@ export interface OpenOptions {
    * narrow the check: SwiftShader is always required.
    */
   requireRenderer?: string;
-  /** Ignored: the page has one board and no tilt-shift. Kept until every script stops passing them. */
+  /** Named in the address when given. The page has one board and no tilt-shift, and ignores both; an older build served
+   * through webDir still obeys them. Kept until every script stops passing them. */
   tilt?: boolean;
   board?: "2d" | "3d";
   /** Requests whose path matches are aborted (a board whose code fails to load). */
@@ -287,7 +295,8 @@ export async function servePage(browser: Browser, o: Pick<OpenOptions, "recordin
 
 /** The capture page's address: its recording, or the replay, drawn only when the script steps it. */
 export function captureQuery(o: Pick<OpenOptions, "recording" | "replay" | "emptyServer" | "tilt" | "board">): URLSearchParams {
-  return new URLSearchParams({ ...(o.emptyServer ? {} : o.replay ? { replay: "" } : { recording: o.recording }), capture: "1" });
+  return new URLSearchParams({ ...(o.emptyServer ? {} : o.replay ? { replay: "" } : { recording: o.recording }), capture: "1",
+    ...(o.tilt === undefined ? {} : { tilt: o.tilt ? "1" : "0" }), ...(o.board === undefined ? {} : { board: o.board }) });
 }
 
 export async function openClient(browser: Browser, o: OpenOptions): Promise<ClientPage> {
