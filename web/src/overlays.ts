@@ -373,7 +373,7 @@ export function queensUnderAttack(story: readonly StoryEntry[], now: number): Se
 
 /** The board's live controls the HUD takes in at mount, listeners and all (HudHost). */
 export interface HudControls {
-  /** The 3D board mounts the Instrument deck; the 2D board and the page without one, today's HUD. */
+  /** Whether a 3D board mounts it; every page mounts the same HUD. */
   deck: boolean;
   replay: HTMLElement | null;
   teamView: HTMLElement | null;
@@ -436,8 +436,8 @@ export class Overlays {
   }
 
   /**
-   * Mount the HUD with the board's own live controls (HudHost), which it takes in with their listeners. The 3D
-   * board mounts the same Score Band (ui/deck/hud.ts), whether its renderer is 2D or 3D.
+   * Mount the HUD (the Score Band, ui/deck/hud.ts) with the board's own live controls (HudHost), which it takes in
+   * with their listeners.
    */
   mountHud(board: HudControls): void {
     if (this.hud) return;
