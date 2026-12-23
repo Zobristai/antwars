@@ -882,6 +882,8 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
 .sb-metadata { grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px 4px; background: var(--aw-bg); z-index: 1; color: var(--aw-ink-2); font-size: var(--aw-text-meta); pointer-events: auto; }
 .sb-meta-item { white-space: nowrap; }
 .score-band .d1-window { grid-row: 2; }
+/* What the page says in place of a board (webgl2.ts), centred in the window and never larger than it. */
+.score-band .d1-frame > .aw-waiting { position: static; grid-row: 2; place-self: center; transform: none; max-width: calc(100% - 24px); max-height: calc(100% - 24px); pointer-events: auto; }
 .score-band .d1-lane { grid-row: 3; }
 .score-band .d1-frame > .d1-lane:has(.aw-replay-state:not(:empty)) { padding-block: var(--aw-space-1); }
 .score-band .d1-back { margin-left: auto; }
@@ -907,12 +909,14 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
   /* The frame holds the legend and the window only; metadata and the board control strip open the one scroller under it. */
   .score-band.d1-hud { grid-template-rows: auto var(--d1-legend-half) auto 8px minmax(0, 1fr); overflow: visible; }
   .score-band .d1-frame { grid-row: 3; grid-template-rows: var(--d1-window-h); padding-top: var(--d1-legend-half); --d1-window-h: min(73vw, 42vh); }
-  .score-band .d1-frame > .d1-window { grid-row: 1; }
+  .score-band .d1-frame > :is(.d1-window, .aw-waiting) { grid-row: 1; }
   .score-band .d1-below { display: block; grid-row: 5; overflow-y: auto; overflow-anchor: auto; padding-bottom: 1px; background: var(--aw-surface); min-height: 0; pointer-events: auto; }
   .score-band .d1-below > .sb-metadata { position: relative; z-index: 1; padding: var(--aw-space-2) var(--aw-space-2) var(--aw-space-1); background: none; }
   .score-band .d1-below > .d1-lane {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--aw-space-2) var(--aw-space-1);
     padding: var(--aw-space-1) var(--aw-space-2) var(--aw-space-2); border-top: 0; border-bottom: 1px solid var(--d1-hair); border-radius: 0; background: none;
+    /* Over the deck: with no board controls under it, a replay mark's label reaches past the lane. */
+    z-index: 2;
   }
   .score-band .d1-below > .d1-lane > .d1-transport { order: -1; flex: 1 1 100%; margin: 0; }
   .score-band .d1-below > .d1-lane > .d1-controls { flex-wrap: wrap; row-gap: var(--aw-space-2); }
@@ -1001,6 +1005,7 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
 .score-band.d1-joined .d1-top { background: var(--aw-bg); }
 .score-band.d1-joined .d1-below { background: none; }
 .score-band.d1-joined .d1-below > :not(.d1-frame) { position: relative; z-index: 1; background: var(--aw-surface); }
+.score-band.d1-joined .d1-below > .d1-lane { z-index: 2; }
 .score-band.d1-joined .d1-below > .d1-frame { margin-top: calc(var(--d1-legend-half) + 4px); }
 
 /* Live view pinned phone bar: under 32.5em one line with Watch, Matches and Leaderboard behind Site pages; under 12.5em

@@ -69,7 +69,7 @@ export function fitLegendLine({ legend, mode, rest, metadata, back, wait, full, 
 }
 
 export function mountDeckHud(context: HudHost): Mounted<HudView> {
-  const { doc, host, tips, replay, teamView, actions } = context;
+  const { doc, host, tips, replay, teamView, waiting, actions } = context;
   const win = doc.defaultView!;
   const search = () => win.location.search;
   const listeners: (() => void)[] = [];
@@ -160,8 +160,12 @@ export function mountDeckHud(context: HudHost): Mounted<HudView> {
   // controls; on a phone they take their own row above them (deck.css).
   const transport = h(doc, "div", "d1-transport");
   controls.append(whole, zoomOut, zoomIn, boardToggle);
+  // Without a board there is nothing to control.
+  setHidden(controls, overview === undefined && actions.zoom === undefined && teamView === null);
   lane.append(cap, transport, controls);
   frameEl.append(legendEl, metadata, hole, lane);
+  // What the page says in place of a board stands over the window, which is hidden from assistive technology, not in it.
+  if (waiting) hole.after(waiting);
 
   // ---------------------------------------------------------------- the deck, its end and the footer
   // One band followed by aligned colony rows; on phones comparison moves after the cards.
