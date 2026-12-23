@@ -351,6 +351,27 @@ it("handover pins the confirmed lobby rather than picking another random match, 
   expect(storage.has(HANDOVER_KEY)).toBe(false);
 });
 
+it.each([true, false])("a match chosen but still silent when its board fails is the next page's match; an ordinary departure chooses afresh (failed=%s)", async failed => {
+  vi.useFakeTimers();
+  serve([match("one", 300), match("two", 300)]);
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  const paths: string[] = [];
+  const visit = (doc: Document, isRecoveryReload: () => boolean) => openSource(new URLSearchParams(), { now: () => 0 }, doc, vi.fn(),
+    { source: path => { paths.push(path.split("?")[0]!); return new Source(); }, intake, isRecoveryReload }, { ...LOBBY_SCREENS, topMatches: top.show });
+  const first = page(), leaving = visit(first.doc, () => failed);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS / 2);
+  expect(paths).toEqual(["/watch/live/one"]);
+  first.view.dispatchEvent(new Event("pagehide"));
+  expect(await leaving).toBeNull();
+  // Left to chance, the next page watches the other match.
+  random.mockReturnValue(0.99);
+  const second = page(Object.fromEntries(first.storage)), opening = visit(second.doc, () => false);
+  await vi.advanceTimersByTimeAsync(CONNECT_MS / 2);
+  expect(paths).toEqual(["/watch/live/one", failed ? "/watch/live/one" : "/watch/live/two"]);
+  second.view.dispatchEvent(new Event("pagehide"));
+  expect(await opening).toBeNull();
+});
+
 it("catalog failure does not make a dropped live feed idle; repeated confirmed absence does", async () => {
   vi.useFakeTimers();
   const server = serve([match("selected")]), { doc, reload } = page(), es = new Source();

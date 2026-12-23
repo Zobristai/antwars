@@ -359,6 +359,9 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       try {
         if (!view.sessionStorage.getItem(FALLBACK_HANDOVER_KEY)) view.sessionStorage.setItem(FALLBACK_HANDOVER_KEY, JSON.stringify(rendererHandover));
       } catch { /* Storage is optional. */ }
+    } else if (selected && isRecoveryReload?.()) {
+      // The match automatic Watch chose may not have sent a frame yet, so nothing else has kept it (prepareFallback).
+      try { view.sessionStorage.setItem(HANDOVER_KEY, selected.lobbyId); } catch { /* Storage is optional. */ }
     }
     close();
   }, { once: true });
