@@ -68,6 +68,10 @@ const PINNED: Readonly<Record<string, readonly [displayName: string, thinkingLev
   "qwen4-max-low": ["Qwen4 Max", "low", null],
   "qwen4-max-high": ["Qwen4 Max", "high", null],
   "qwen4-max-xhigh": ["Qwen4 Max", "xhigh", null],
+  "qwen4-35b-a3b-minimal": ["Qwen4 35B A3B", "minimal", "standard"],
+  "qwen4-35b-a3b-low": ["Qwen4 35B A3B", "low", "standard"],
+  "qwen4-35b-a3b-medium": ["Qwen4 35B A3B", "medium", "standard"],
+  "qwen4-35b-a3b-high": ["Qwen4 35B A3B", "high", "standard"],
   "gemini-4-neon-low": ["Gemini 4 Neon", "low", null],
   "gemini-4-neon-medium": ["Gemini 4 Neon", "medium", null],
   "gemini-4-neon-high": ["Gemini 4 Neon", "high", null],
@@ -106,8 +110,8 @@ describe("House table pinned at main 3cad75d2", () => {
     expect(HOUSE_USERNAME).toBe("antwars");
   });
 
-  it("lists exactly 74 handles, each with its display name, level and tier", () => {
-    expect(Object.keys(HOUSE_LABELS)).toHaveLength(74);
+  it("lists exactly 78 handles, each with its display name, level and tier", () => {
+    expect(Object.keys(HOUSE_LABELS)).toHaveLength(78);
     expect(Object.keys(HOUSE_LABELS)).toEqual(Object.keys(PINNED));
     const shown = Object.fromEntries(Object.entries(HOUSE_LABELS)
       .map(([handle, label]) => [handle, [label.displayName, label.thinkingLevel, label.serviceTier]]));
