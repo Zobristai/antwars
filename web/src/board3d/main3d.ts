@@ -111,6 +111,8 @@ export interface Client3d {
   contextLost: (why: string) => void;
   /** The board threw while running: replaces this document with the page without a board. */
   failed: (why: string) => void;
+  /** Takes how to hand a live match to the document that replaces this one, once there is one to hand over. */
+  keepMatch: (keep: () => void) => void;
   /** Whether this document is being replaced because its board failed, so its place is kept (source.ts). */
   isRecoveryReload: () => boolean;
 }
@@ -144,13 +146,10 @@ export async function start3d(client: Client3d): Promise<void> {
   const engine = new Engine(canvas, false, { preserveDrawingBuffer: measuring, stencil: true, premultipliedAlpha: false, alpha: false }, false);
   if (engine.webGLVersion !== 2) throw new Error(`3D board: Babylon started on WebGL${engine.webGLVersion}, not WebGL2`);
   let gaveUp = false;
-  /** Hands a live match to the document that replaces this one, once there is one to hand over. */
-  let keepMatch: (() => void) | undefined;
   const giveUp = (report: (why: string) => void, why: string) => {
     if (gaveUp) return;
     gaveUp = true;
     engine.stopRenderLoop();
-    keepMatch?.();
     report(why);
   };
   engine.onContextLostObservable.add(() => giveUp(client.contextLost, "its WebGL context was lost"));
@@ -164,7 +163,8 @@ export async function start3d(client: Client3d): Promise<void> {
 
   const input = await openSource(params, clock, document, client.rejectReady, { isRecoveryReload: client.isRecoveryReload });
   if (!input) return;
-  keepMatch = () => input.prepareFallback();
+  // Before anything else can fail: a start that fails from here keeps the match too.
+  client.keepMatch(() => input.prepareFallback());
   const { replay, feed, head, source, linkState } = input;
   let playback = new Playback({ live: !input.recorded });
   const frames = new ReplayFrames();

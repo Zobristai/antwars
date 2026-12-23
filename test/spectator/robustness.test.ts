@@ -92,7 +92,7 @@ describe("never blank: a waiting state until the first frames draw", () => {
     expect(panel.querySelectorAll(".aw-board-home").length).toBe(0);
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
     // Linked before the source is awaited (a lobby's whole wait), unlinked only where the HUD mounts.
-    expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[^]*?if \(message\) linkNeedsWebGLHome\(document\);\s*const input = await openSource\(/);
+    expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[^]*?linkNeedsWebGLHome\(document\);\s*const input = await openSource\(/);
     expect(main).toMatch(/unlinkNeedsWebGLHome\(document\);[^]*overlays\.mountHud\(\{ deck: false/);
     // The link reads in the bright ink on the dark panel, visited or not, never the browser's link blue.
     const page = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");

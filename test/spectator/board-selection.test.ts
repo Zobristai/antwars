@@ -95,8 +95,8 @@ describe("entrypoint wiring", () => {
   // pass requires the HUD's Agents panel shown, its heading whole and clear on the screen.
   it("without WebGL the rest of the page works: the message's starter mounts the HUD with the message, and the stills pass requires the Agents panel", () => {
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
-    expect(main).toMatch(/show: \(\) => \{[^}]*showNeedsWebGL\(document\);[^}]*startWithoutBoard\(document\.getElementById\("aw-waiting"\)\)/);
-    expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[\s\S]*new Overlays\(document\.body[\s\S]*overlays\.update\(frame\)[\s\S]*overlays\.mountHud\(\{ deck: false, replay: controls\?\.el \?\? null, teamView: null, waiting: message \?\? boardFailedPanel\(document\) \}\)/);
+    expect(main).toMatch(/show: \(\) => \{[^}]*startWithoutBoard\(showNeedsWebGL\(document\)\)/);
+    expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[\s\S]*new Overlays\(document\.body[\s\S]*overlays\.update\(frame\)[\s\S]*overlays\.mountHud\(\{ deck: false, replay: controls\?\.el \?\? null, teamView: null, waiting: message \}\)/);
     const stills = readFileSync(new URL("../../web/capture/stills.ts", import.meta.url), "utf8");
     expect(stills).toContain(`page.waitForSelector(".d2-agents-title"`);
     expect(stills).toContain("the Agents panel is not shown");
@@ -113,7 +113,7 @@ describe("entrypoint wiring", () => {
     expect(three).toContain("if (gaveUp) return");
     expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');
     expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
-    expect(main).toContain("contextLost, failed: reloadWithoutBoard, isRecoveryReload: () => recovering");
+    expect(main).toContain("contextLost, failed: reloadWithoutBoard, keepMatch: (keep) => { handOver = keep; }, isRecoveryReload: () => recovering");
     // Nothing starts the 2D board.
     expect(main).not.toMatch(/(?<!async function )\bstart\(/);
   });

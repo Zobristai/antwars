@@ -4,16 +4,19 @@
 import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { unpackMessages } from "../../src/live/snapshot.ts";
+import { sseFrame } from "../../src/live/hub.ts";
 import { boardReadiness, FREE_FOR_ALL_REPLAY, viewport } from "../../web/render-check/check.ts";
 import { ORIGIN, readFixtures, readSnapshot, serveSite } from "../../web/render-check/serve.ts";
 import { retry3dUrl, withoutBoardUrl } from "../../web/src/3d-recovery.ts";
 import { PAGE_COPY } from "../../web/src/story.ts";
-import { NEEDS_WEBGL_HEADING, NEEDS_WEBGL_TEXT } from "../../web/src/webgl2.ts";
+import { BOARD_FAILED_TEXT, NEEDS_WEBGL_HEADING, NEEDS_WEBGL_TEXT } from "../../web/src/webgl2.ts";
 
 const web = resolve(import.meta.dirname, "../../web");
 const SLIDER = 'input[aria-label="Replay position"]';
 const SEEK_MS = 6000;
-const TIMEOUT = 120_000;
+/** Software-drawn 3D takes seconds a frame on a busy machine, and a seek about ten frames: one wait, then one case. */
+const WAIT = 90_000, TIMEOUT = 240_000;
 const launch = (flags: string[]) => chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", args: ["--no-sandbox", ...flags] });
 
 let withWebgl: Browser, withoutWebgl: Browser;
@@ -22,12 +25,13 @@ beforeAll(async () => {
 });
 afterAll(async () => { await Promise.all([withWebgl?.close(), withoutWebgl?.close()]); });
 
-async function open(browser: Browser, width: number, prepare: (page: Page) => Promise<unknown> = async () => {}, query = "") {
+async function open(browser: Browser, width: number, prepare: (page: Page) => Promise<unknown> = async () => {}, query = `?replay=${FREE_FOR_ALL_REPLAY}`) {
   const context = await browser.newContext({ ...viewport(width), reducedMotion: "reduce" });
   // One wall-clock instant: however slowly the board loads, a second loss is always within a minute of the first.
   await context.clock.setFixedTime(new Date("2026-12-01T00:00:00Z"));
   await serveSite(context, { dist: resolve(web, "dist"), snapshot: await readSnapshot(), fixtures: await readFixtures([resolve(web, "render-check/fixtures.json")]), rulesPage: () => "" });
   const page = await context.newPage();
+  page.setDefaultTimeout(WAIT);
   // The animation clock runs a second into each document and stops, so a position can only change by seeking or resuming.
   await page.addInitScript(() => {
     let t = 0;
@@ -38,7 +42,7 @@ async function open(browser: Browser, width: number, prepare: (page: Page) => Pr
   const documents: string[] = [];
   page.on("request", request => { if (request.isNavigationRequest()) documents.push(request.url()); });
   await prepare(page);
-  await page.goto(`${ORIGIN}/?replay=${FREE_FOR_ALL_REPLAY}${query}`);
+  await page.goto(`${ORIGIN}/${query}`);
   return { page, documents, close: () => context.close() };
 }
 
@@ -55,7 +59,7 @@ const seek = async (page: Page, ms: number) => {
 };
 const renderer = async (page: Page) => {
   await page.waitForFunction(() => !!window.__antwar);
-  expect(await boardReadiness(page, 60_000)).toEqual({ state: "ready" });
+  expect(await boardReadiness(page, WAIT)).toEqual({ state: "ready" });
   return page.evaluate(async () => (await window.__antwar.ready).rendererName);
 };
 const loseContext = (page: Page) => page.locator("canvas").first().evaluate(el =>
@@ -88,7 +92,7 @@ async function worksWithoutBoard(page: Page, ms: number) {
       align: style.textAlign, filled: style.backgroundColor !== "rgba(0, 0, 0, 0)", outlined: style.boxShadow !== "none" };
   })).toEqual({ inside: true, whole: true, align: "left", filled: true, outlined: true });
   expect(area.width).toBeGreaterThan(300);
-  expect(await page.locator("#aw-waiting").isVisible()).toBe(false);
+  expect(await page.locator(".aw-waiting").count()).toBe(1);
   await scored(page);
   expect(await page.locator(".d1-controls").isVisible()).toBe(false);
   await seek(page, 2000);
@@ -138,7 +142,7 @@ it.each([1280, 390])("without WebGL at %i px the message stands in the board's f
 }, TIMEOUT);
 
 it("an old 2D link opens the 3D board, with no control or link for another board", async () => {
-  const { page, documents, close } = await open(withWebgl, 390, undefined, "&board=2d");
+  const { page, documents, close } = await open(withWebgl, 390, undefined, `?replay=${FREE_FOR_ALL_REPLAY}&board=2d`);
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
     expect(documents).toHaveLength(1);
@@ -178,6 +182,86 @@ it("a board that throws while running says it couldn't start, at the same positi
     expect(page.url()).toBe(address);
     await page.reload();
     expect(await renderer(page)).toMatch(/^babylon /);
+  } finally { await close(); }
+}, TIMEOUT);
+
+/** From here on, no canvas of the page's next documents gets a WebGL context. */
+const refuseWebgl = (page: Page) => page.addInitScript(() => {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof real>) {
+    return /webgl/.test(args[0]) ? null : real.apply(this, args);
+  } as typeof real;
+});
+
+it("when the browser gives no new context after a loss, the board's area still says the board couldn't start, not that WebGL is off", async () => {
+  const { page, close } = await open(withWebgl, 390);
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await seek(page, SEEK_MS);
+    await refuseWebgl(page);
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    await worksWithoutBoard(page, SEEK_MS);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a page reloaded without its failed board says the board couldn't start, though the browser now gives no context", async () => {
+  const { page, close } = await open(withoutWebgl, 390, undefined, withoutBoardUrl(`${ORIGIN}/?replay=${FREE_FOR_ALL_REPLAY}`).slice(ORIGIN.length + 1));
+  try {
+    await seek(page, SEEK_MS);
+    await worksWithoutBoard(page, SEEK_MS);
+  } finally { await close(); }
+}, TIMEOUT);
+
+const FAILED_PANEL = "#aw-waiting";
+const failedPanel = (page: Page) => page.waitForFunction(([selector, text]) =>
+  document.querySelector(selector!)?.firstElementChild?.textContent === text, [FAILED_PANEL, BOARD_FAILED_TEXT] as const);
+const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+
+it("a failed board is said at once, while a live match has not sent its first frame, and loading words never replace it", async () => {
+  const { page, close } = await open(withWebgl, 390, async page => {
+    await page.route("**/assets/main3d-*", route => route.abort());
+    await page.route("**/watch/status/soon", route => route.fulfill(json({ lobbyId: "soon", started: true, playbackFinished: false, delaySeconds: 60 })));
+    await page.route("**/watch/live/soon", () => {}); // Its delayed stream has released nothing yet.
+  }, "?lobby=soon");
+  try {
+    await failedPanel(page);
+    // The status is read when nothing has arrived in the first seconds; then an ordinary page says the match is starting.
+    await page.waitForTimeout(6000);
+    expect(await page.locator(FAILED_PANEL).isVisible()).toBe(true);
+    expect(await page.locator(`${FAILED_PANEL} p`).allTextContents()).toEqual([BOARD_FAILED_TEXT]);
+    expect(await page.getByText(/Connecting…|Live match starting/).filter({ visible: true }).count()).toBe(0);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a live match Watch chose stays the match when the board fails after its stream has opened", async () => {
+  const recording = (await readFixtures([resolve(web, "render-check/fixtures.json")]))[`/replays/${FREE_FOR_ALL_REPLAY}`]!.bytes!;
+  const body = unpackMessages(recording).slice(0, 5).map(sseFrame).join("");
+  const streams: string[] = [];
+  const { page, documents, close } = await open(withWebgl, 390, async page => {
+    await page.route("**/watch/catalog", route => route.fulfill(json({ matches: ["first", "last"].map(lobbyId => ({ lobbyId, startedAt: 0, rated: false, delaySeconds: 0 })), lobbies: [] })));
+    await page.route("**/watch/live/*", route => { streams.push(new URL(route.request().url()).pathname.split("/").at(-1)!); return route.fulfill({ status: 200, contentType: "text/event-stream", body }); });
+    await page.addInitScript(() => {
+      // Left to chance, the first document watches the first match and every later one the last.
+      const seen = sessionStorage.getItem("test-documents");
+      sessionStorage.setItem("test-documents", "1");
+      Math.random = () => seen ? 0.99 : 0;
+      // The page's probe, the board and the overlay library's own probe get a context (refused that one, the library draws
+      // in 2D and the board runs); the overlay's canvas, made once the stream has opened, does not.
+      const real = HTMLCanvasElement.prototype.getContext, given = new Set<HTMLCanvasElement>();
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof real>) {
+        if (!/webgl/.test(args[0])) return real.apply(this, args);
+        if (given.size >= 3 && !given.has(this)) return null;
+        given.add(this);
+        return real.apply(this, args);
+      } as typeof real;
+    });
+  }, "?watch=1");
+  try {
+    await page.locator(".d1-frame > .aw-waiting").waitFor({ state: "visible" });
+    expect((await boardArea(page)).words).toEqual([BOARD_FAILED_TEXT]);
+    expect(documents).toEqual([page.url(), withoutBoardUrl(page.url())]);
+    expect(streams.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(streams)).toEqual(new Set(["first"]));
   } finally { await close(); }
 }, TIMEOUT);
 

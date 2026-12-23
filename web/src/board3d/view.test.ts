@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { NO_BOARD_PARAM } from "../3d-recovery.ts";
-import { CONTEXT_LOST_KEY, LOST_AGAIN_MS, NEEDS_WEBGL_HEADING, hasWebGL2, reloadAfterContextLoss, runBoard, type Starters } from "../webgl2.ts";
+import { CONTEXT_LOST_KEY, LOST_AGAIN_MS, NEEDS_WEBGL_HEADING, hasWebGL2, lostContextLately, reloadAfterContextLoss, runBoard, type Starters } from "../webgl2.ts";
 import { queenTiles } from "./nests.ts";
 import { FAR_TOO_SLOW_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
 import { antLengthPx } from "../ants.ts";
@@ -22,7 +22,7 @@ import { FALL_FILL, FALL_ZOOM, HOME_TILE_PX, fightLane, queensBox } from "../cam
 import { QUEEN_FRAME_TILES } from "../buffer.ts";
 
 /** Every starter recorded; start3d resolves unless told to fail. */
-function starters(o: { webgl2?: boolean; fail3d?: Error } = {}) {
+function starters(o: { webgl2?: boolean; lost?: boolean; fail3d?: Error } = {}) {
   const calls: string[] = [];
   const errors: { logged: unknown[]; rejected: unknown[] } = { logged: [], rejected: [] };
   const s: Starters = {
@@ -31,6 +31,7 @@ function starters(o: { webgl2?: boolean; fail3d?: Error } = {}) {
       calls.push("start3d");
       if (o.fail3d) throw o.fail3d;
     },
+    lostContext: () => o.lost ?? false,
     show: () => calls.push("show"),
     startWithoutBoard: () => calls.push("startWithoutBoard"),
     log: (e) => errors.logged.push(e),
@@ -47,7 +48,7 @@ describe("starting the board", () => {
     expect(errors).toEqual({ logged: [], rejected: [] });
   });
 
-  it.each(["", "board=2d", `${NO_BOARD_PARAM}=1`])("without WebGL2 (?%s): no board starts and the message shows, nothing is logged, and ready rejects with that reason", async query => {
+  it.each(["", "board=2d"])("without WebGL2 (?%s): no board starts and the message shows, nothing is logged, and ready rejects with that reason", async query => {
     const { s, calls, errors } = starters({ webgl2: false });
     await runBoard(new URLSearchParams(query), s);
     expect(calls).toEqual(["probe2", "show"]);
@@ -63,9 +64,17 @@ describe("starting the board", () => {
     expect(errors).toEqual({ logged: [fail], rejected: [fail] });
   });
 
-  it("a page reloaded because its board failed starts none, and says why to ready", async () => {
-    const { s, calls, errors } = starters();
+  // The browser may refuse a new context after a loss: the failure stands, never the message that WebGL is off.
+  it.each([true, false])("a page reloaded because its board failed starts none, and says why to ready (WebGL2 now: %s)", async webgl2 => {
+    const { s, calls, errors } = starters({ webgl2 });
     await runBoard(new URLSearchParams(`replay&${NO_BOARD_PARAM}=1`), s);
+    expect(calls).toEqual(["startWithoutBoard"]);
+    expect(errors).toEqual({ logged: [], rejected: [expect.objectContaining({ message: "The 3D board failed" })] });
+  });
+
+  it("the reload after a first lost context that gets no new one counts as a failed board, not as WebGL turned off", async () => {
+    const { s, calls, errors } = starters({ webgl2: false, lost: true });
+    await runBoard(new URLSearchParams("replay"), s);
     expect(calls).toEqual(["probe2", "startWithoutBoard"]);
     expect(errors).toEqual({ logged: [], rejected: [expect.objectContaining({ message: "The 3D board failed" })] });
   });
@@ -85,19 +94,23 @@ describe("a lost graphics context", () => {
     vi.useFakeTimers({ now: 1_000_000 });
     try {
       const { view } = tab();
+      expect(lostContextLately(view)).toBe(false);
       expect(reloadAfterContextLoss(view)).toBe(true);
       vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
+      expect(lostContextLately(view)).toBe(true);
       expect(reloadAfterContextLoss(view)).toBe(false);
       // Measured from the last loss, not from the last reload.
       vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
       expect(reloadAfterContextLoss(view)).toBe(false);
       vi.advanceTimersByTime(LOST_AGAIN_MS);
+      expect(lostContextLately(view)).toBe(false);
       expect(reloadAfterContextLoss(view)).toBe(true);
     } finally { vi.useRealTimers(); }
   });
 
   it.each(["read", "write"] as const)("never reloads when storage cannot be %s: a second loss could not be told from the first", broken => {
     expect(reloadAfterContextLoss(tab({ broken }).view)).toBe(false);
+    expect(lostContextLately(tab({ broken }).view)).toBe(false);
   });
 
   it("reloads over a malformed record", () => {
