@@ -59,7 +59,8 @@ const landed = (page: Page, ms: number) => page.waitForFunction(([selector, ms])
 const scored = (page: Page) => expect.poll(() => page.locator(".sb-gauge").filter({ hasText: "Territory" }).locator(".sb-value").first().textContent()).toMatch(/\d/);
 const seek = async (page: Page, ms: number) => {
   await seekable(page);
-  await page.locator(SLIDER).evaluate((el, ms) => { const input = el as HTMLInputElement; input.value = String(ms); input.dispatchEvent(new Event("change", { bubbles: true })); }, ms);
+  // The controls say they are seeking from the page's next frame on: before it, the seek could be taken for landed.
+  await page.locator(SLIDER).evaluate((el, ms) => new Promise(next => { const input = el as HTMLInputElement; input.value = String(ms); input.dispatchEvent(new Event("change", { bubbles: true })); requestAnimationFrame(next); }), ms);
   await landed(page, ms);
 };
 const renderer = async (page: Page) => {
