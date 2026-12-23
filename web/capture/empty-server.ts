@@ -10,14 +10,14 @@
  * over another, Back to live uncovered, and they hold their place through ten seconds of play (statusRowProblems).
  * Besides the given sizes it runs at the iPhone's own 393x659, and at the smaller landscape phone's 667x375.
  *
- * Writes DIR/<board>-<viewport>-empty-server-cold.jpg (before the first frame), DIR/<board>-<viewport>-empty-server.jpg
- * (the recording's first frame), DIR/<board>-<viewport>-empty-server-recording.jpg (the viewer-opened recording) and
- * DIR/<board>-empty-server.json, each with the webkit- prefix in the WebKit pass; every failed check goes to problems.
+ * Writes DIR/3d-<viewport>-empty-server-cold.jpg (before the first frame), DIR/3d-<viewport>-empty-server.jpg
+ * (the recording's first frame), DIR/3d-<viewport>-empty-server-recording.jpg (the viewer-opened recording) and
+ * DIR/3d-empty-server.json, each with the webkit- prefix in the WebKit pass; every failed check goes to problems.
  *
  * Also the feed-drop scene, at 1080p and phone: a live viewer whose feed drops keeps the
  * last live frame with a readable Reconnecting… line, and the recording stands in only once /live/status says no
- * match is running. Writes DIR/<board>-<viewport>-feed-drop.jpg, DIR/<board>-<viewport>-feed-drop-no-match.jpg and
- * DIR/<board>-feed-drop.json.
+ * match is running. Writes DIR/3d-<viewport>-feed-drop.jpg, DIR/3d-<viewport>-feed-drop-no-match.jpg and
+ * DIR/3d-feed-drop.json.
  */
 import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -136,16 +136,16 @@ export function statusRowProblems(s: StatusRows, recording: boolean): string[] {
   return found;
 }
 
-export async function captureEmptyServer(browser: Browser, board: "2d" | "3d", viewports: readonly Viewport[], out: string, webDir: string | undefined, problems: string[]): Promise<void> {
+export async function captureEmptyServer(browser: Browser, viewports: readonly Viewport[], out: string, webDir: string | undefined, problems: string[]): Promise<void> {
   const pre = enginePrefix(browser);
   const results: unknown[] = [];
   for (const [label, vp, phone] of [...viewports, IPHONE_VIEWPORT, LANDSCAPE_SMALL_VIEWPORT]) {
-    const name = `${pre}${board}-${label}-empty-server`;
+    const name = `${pre}3d-${label}-empty-server`;
     let c: ClientPage | undefined;
     try {
       // The idle state. The page's clock stays paused until advanced (browser.ts), so a page that is ready here left
       // Connecting on the idle status, not on its time limit.
-      c = await openClient(browser, { recording: "", emptyServer: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], tilt: false, webDir, board, phone });
+      c = await openClient(browser, { recording: "", emptyServer: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], webDir, phone });
       const cold = await pageState(c);
       writeFileSync(join(out, `${name}-cold.jpg`), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
       await c.advance(RENDER_DELAY_MS);
@@ -172,7 +172,7 @@ export async function captureEmptyServer(browser: Browser, board: "2d" | "3d", v
       await c.close();
       c = undefined;
       // The recording state: the viewer opens a finished match's recording (?replay), with its date and Back to live.
-      c = await openClient(browser, { recording: "", replay: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], tilt: false, webDir, board, phone });
+      c = await openClient(browser, { recording: "", replay: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], webDir, phone });
       await c.advance(RENDER_DELAY_MS);
       await c.frame();
       const recordingRows = await statusRows(c);
@@ -192,7 +192,7 @@ export async function captureEmptyServer(browser: Browser, board: "2d" | "3d", v
       }
     }
   }
-  writeFileSync(join(out, `${pre}${board}-empty-server.json`), `${JSON.stringify(results, null, 2)}\n`);
+  writeFileSync(join(out, `${pre}3d-empty-server.json`), `${JSON.stringify(results, null, 2)}\n`);
 }
 
 /** Before a still: the page's CSS transitions (the bars' fills) run in real time, and WebKit paints the board a moment after its frame. */
@@ -304,10 +304,10 @@ function dropState(page: Page) {
   });
 }
 
-export async function captureFeedDrop(browser: Browser, board: "2d" | "3d", viewports: readonly Viewport[], out: string, webDir: string | undefined, problems: string[]): Promise<void> {
+export async function captureFeedDrop(browser: Browser, viewports: readonly Viewport[], out: string, webDir: string | undefined, problems: string[]): Promise<void> {
   const results: unknown[] = [];
   for (const [label, vp, phone] of viewports.filter(([name]) => name === "1080p" || name === "phone")) {
-    const name = `${enginePrefix(browser)}${board}-${label}-feed-drop`;
+    const name = `${enginePrefix(browser)}3d-${label}-feed-drop`;
     const found: string[] = [];
     const errors: string[] = [];
     const server = await startDropServer(webDir ?? WEB_DIR);
@@ -315,7 +315,7 @@ export async function captureFeedDrop(browser: Browser, board: "2d" | "3d", view
     try {
       const page = await context.newPage();
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.goto(`${server.origin}/index.html?capture=1&tilt=0&board=${board}`);
+      await page.goto(`${server.origin}/index.html?capture=1`);
       const live = await within(page.evaluate(() => window.__antwar.ready), `${name}: the live page`);
       server.state.live = false;
       if (live.source !== "/live/current") found.push(`the page did not open live (source ${live.source})`);
@@ -347,5 +347,5 @@ export async function captureFeedDrop(browser: Browser, board: "2d" | "3d", view
       await server.close();
     }
   }
-  writeFileSync(join(out, `${enginePrefix(browser)}${board}-feed-drop.json`), `${JSON.stringify(results, null, 2)}\n`);
+  writeFileSync(join(out, `${enginePrefix(browser)}3d-feed-drop.json`), `${JSON.stringify(results, null, 2)}\n`);
 }

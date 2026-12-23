@@ -2,7 +2,7 @@
  * The motion check: while a match plays, no page-space panel, card, strip, row, cell, label or
  * figure box moves or resizes; only a panel the viewer opens may change the layout.
  *
- * At 1920x1080 and 390x844, on the run's board, the primary recording plays at 1x for 60 s from 30 s before its attack
+ * At 1920x1080 and 390x844, the primary recording plays at 1x for 60 s from 30 s before its attack
  * moment, with nothing opened (MOTION_VIEWPORTS). Every 250 ms of playback it reads getBoundingClientRect of every
  * rendered block, flex or grid box of the page but the board's canvas (inline text runs are not boxes here). Each box is
  * compared with where it was first seen in the window: a change of more than 1 px in x, y, width or height fails, each
@@ -231,20 +231,20 @@ export function motionProblem(name: string, change: MotionChange): string {
  * phone pass's, and the record is motion-webkit.json; viewports may name other sizes (a check of another build at its
  * size, or the territory countdown's), which run as named in either engine.
  */
-export async function motionCheck(browser: Browser, board: "2d" | "3d", recording: string, first: number, attack: number | null, out: string, webDir: string | undefined, problems: string[], viewports: readonly MotionViewport[] = MOTION_VIEWPORTS, record = "motion"): Promise<void> {
+export async function motionCheck(browser: Browser, recording: string, first: number, attack: number | null, out: string, webDir: string | undefined, problems: string[], viewports: readonly MotionViewport[] = MOTION_VIEWPORTS, record = "motion"): Promise<void> {
   const pre = enginePrefix(browser);
   const sizes = pre === "" || viewports !== MOTION_VIEWPORTS ? viewports : [...viewports.filter(([, , phone]) => phone), IPHONE_MOTION_VIEWPORT];
   const leadTicks = Math.round(LEAD_MS / TICK_MS);
   const from = attack === null ? first : Math.max(first, attack - leadTicks);
   // The window is measured from the attack; a recording without one is still checked, from its start, and says so.
   const note = attack === null ? `${recording} has no attack moment; the window starts at its first tick` : null;
-  if (note !== null) console.log(`motion ${pre}${board}: ${note}`);
+  if (note !== null) console.log(`motion ${pre}3d: ${note}`);
   const report: unknown[] = [];
   for (const [label, vp, phone] of sizes) {
-    const name = `motion ${pre}${board}-${label}`;
+    const name = `motion ${pre}3d-${label}`;
     let c: ClientPage | undefined;
     try {
-      c = await openClient(browser, { recording, width: vp[0], height: vp[1], tilt: board === "3d", webDir, board, phone });
+      c = await openClient(browser, { recording, width: vp[0], height: vp[1], webDir, phone });
       let now = 0;
       const at = clockAt(from, RENDER_DELAY_MS, first);
       while (now < at) {
@@ -273,5 +273,5 @@ export async function motionCheck(browser: Browser, board: "2d" | "3d", recordin
       if (c) await c.close().catch(() => undefined);
     }
   }
-  writeFileSync(join(out, pre === "" ? `${record}.json` : `${record}-webkit.json`), `${JSON.stringify({ board, engine: pre === "" ? "chromium" : "webkit", recording, windowMs: WINDOW_MS, sampleMs: SAMPLE_MS, tolerancePx: TOLERANCE_PX, ...(note === null ? {} : { note }), viewports: report }, null, 2)}\n`);
+  writeFileSync(join(out, pre === "" ? `${record}.json` : `${record}-webkit.json`), `${JSON.stringify({ board: "3d", engine: pre === "" ? "chromium" : "webkit", recording, windowMs: WINDOW_MS, sampleMs: SAMPLE_MS, tolerancePx: TOLERANCE_PX, ...(note === null ? {} : { note }), viewports: report }, null, 2)}\n`);
 }

@@ -2,8 +2,8 @@
  * Stills of the redesign (its stills contract): the recording's
  * own moments (web/capture/moments.ts), a mark with its owner, the colonies in action, a queen
  * under attack, a colony's fall and the result that follows it, rendered by this checkout's client
- * (or --dist, an older build) on Playwright's stepped clock at 1920x1080, 390x844, 844x390 and
- * 360x800, on the 2D board, or with --board 3d on the 3D board in its default tilted view. At
+ * (or --dist, an older build, refused unless it starts on the 3D board) on Playwright's stepped
+ * clock at 1920x1080, 390x844, 844x390 and 360x800, on the board in its default tilted view. At
  * the mark moment the pointer (1080p) or a touch tap (the phones) also shows the newest marker's
  * tooltip: the mark's words, its gloss and who laid it; on the phones the newest marker clear of
  * ants, since on touch an ant under the tap wins, so a tap on a
@@ -35,29 +35,28 @@
  * agent is tapped instead. While the ant's card is open the page may hold its scroll, and closing the card must give
  * the scroll back, which the squad-tap scene checks.
  *
- * With --board 3d, the passes follow the scenes, kept from main: the fallbacks to the 2D
- * board, each of which must end on the reloaded 2D page (Pixi, board=2d, every other parameter
- * kept, no error after the reload): the 3D board's code failing to load (its chunk aborted), its
- * WebGL context lost, and a board too slow at its lowest quality (the stepped clock at 60 ms a
- * frame); then an emulated-phone timing: 390x844 with touch and the CPU slowed 4x, 30 s in real
- * time from the action moment, recording each tier the board stands at, its "too slow" warning
- * and the reload, in order: it passes held smooth (a median of PASS_MS or less) or stepped down to
- * the last tier, then warned, then reloaded as 2D (SwiftShader on the capture host's CPUs, not phone
- * hardware: supporting evidence only); last, a pass with WebGL turned off in the browser, where
- * both the 2D and the 3D address must end on the page's needs-WebGL message with no board drawn
+ * The passes follow the scenes: the ways the board can fail or fall behind, each of which must end as
+ * the page promises (web/src/webgl2.ts), every parameter kept: the board's code failing to load twice
+ * (its chunk aborted) leaves the couldn't-start sentence in the board's area with no board drawn; its WebGL
+ * context lost once reloads the page on the board, with no error after the reload; and a board too slow
+ * (the stepped clock at 60 ms a frame) steps down to its lowest quality and stays there, without a
+ * reload; then an emulated-phone timing: 390x844 with touch and the CPU slowed 4x, 30 s in real
+ * time from the action moment, recording each tier the board stands at, in order: it passes held
+ * smooth (a median of PASS_MS or less) or stepped down to the last tier, where it stays (SwiftShader
+ * on the capture host's CPUs, not phone hardware: supporting evidence only); last, a pass with WebGL turned off in the browser, where
+ * the page must end on its needs-WebGL message with no board drawn
  * and no page or console error at all (the page checks for WebGL before it
  * starts a board, web/src/webgl2.ts).
  *
  * In every scene the board fills its
  * area (no corner of the board's area, window.__antwarCapture.boardArea() (browser.ts), STAGE_INSET px in, off the board's outline:
- * stageCornersOffBoard) and a tooltip shown lies whole on the screen (tooltipBox); each fails the run. The 3D board
- * is the page's default and is judged first; the 2D board, through its switch, must still pass.
+ * stageCornersOffBoard) and a tooltip shown lies whole on the screen (tooltipBox); each fails the run.
  * At the fall moment the fallen colony's queens, each her tile and the mound around it through the board's camera
  * (__antwar.nests()), must lie whole in the board's area on every viewport (the fallen queen whole in
  * frame; scene-checks.ts).
  *
  * The board-area report (--board-area): the board area's on-screen width and height at the main recording's action
- * moment at 1920x1080, 1366x768, 390x844, 360x780 and 844x390, on this board, in board-area.json; with --dist the same
+ * moment at 1920x1080, 1366x768, 390x844, 360x780 and 844x390, in board-area.json; with --dist the same
  * pass measures an older build, so a baseline is measured by the same code.
  *
  * The house's models: the shipped recorded agent match (?replay: the live house's
@@ -67,17 +66,17 @@
  *
  * Standalone leaderboard (strict fake API, no recording/board): --leaderboard-scenes --out DIR [--dist DIR].
  * Usage: node --import ./src/ts-resolve.mjs web/capture/stills.ts --recording NAME --out DIR
- *          [--fall-recording NAME] [--early-recording NAME] [--board 2d|3d] [--dist DIR] [--model-label-fixture]
+ *          [--fall-recording NAME] [--early-recording NAME] [--dist DIR] [--model-label-fixture]
  *          [--board-area] [--queens-fixture]
  *          [--shard I/N]
  * --shard I/N runs shard I of N of the whole run, so N machines or
  * processes share it: the run's units, each one viewport's scenes in one engine or one pass (the house's
  * models, the first impression, the queens row, the empty server, the feed drop, the result screen, the motion checks,
- * the 3D board's fallbacks, emulated phone and WebGL-off page, the board area), are dealt in turn to the N shards
+ * the board's failures and slowness, emulated phone and WebGL-off page, the board area), are dealt in turn to the N shards
  * (shardUnits), so each unit runs in exactly one shard and none is dropped. Give each shard its own --out; stills.json
  * (shard) and summary.txt name the shard's units. Without --shard the whole run runs, as before.
  * --queens-fixture adds the queens row with 1, 4 and 10 queens a side at 360x800 and 1920x1080
- * (captureQueensRow), DIR/<board>-<viewport>-queens-<n>.jpg.
+ * (captureQueensRow), DIR/3d-<viewport>-queens-<n>.jpg.
  * --model-label-fixture writes deterministic copies of the input recordings with long known, 64-byte unbroken
  * unknown and hostile model labels per colony, from reviewed code only; names and digests are in stills.json.
  * NAME is a recording in out/recordings. Without --dist, this checkout's client is built and served.
@@ -104,8 +103,9 @@ import { FALL_EMBLEM_PX, MARK_LIFE_MS, QUEEN_FRAME_TILES, RENDER_DELAY_MS } from
 import { markSymbol } from "../src/mark-symbols.ts";
 import { resultHow } from "../src/story.ts";
 import type { Antwar3dApi } from "../src/board3d/main3d.ts";
-import { PASS_MS, TIERS } from "../src/board3d/quality.ts";
+import { PASS_MS, STEP_WINDOWS, TIERS, WINDOW } from "../src/board3d/quality.ts";
 import { RETRY_3D_DELAY_MS } from "../src/3d-recovery.ts";
+import { BOARD_FAILED_TEXT } from "../src/webgl2.ts";
 import type { FrameResult } from "../src/main.ts";
 import { RECORDING_DIR, WEBKIT_DEVICE, enginePrefix, isWebKit, launchBrowser, launchWebKit, openClient, servePage, type ClientPage } from "./browser.ts";
 import { prepare, provenance } from "./capture.ts";
@@ -167,12 +167,11 @@ interface Scene extends SceneRecord {
   moment: Moment | "mark-owner" | "mark-labels-off" | "mark-labels-restored" | "tap-squad" | "early-end" | "first-impression" | "territory" | "house-models";
   markLabels?: MarkLabelsSnapshot;
   recording: string;
-  board: "2d" | "3d";
   viewport: readonly [number, number];
   /** The moment's playback tick, and the one the frame actually showed. */
   tick: number;
   playbackTick: number;
-  /** The 3D board's camera view. */
+  /** The board's camera view. */
   view?: string;
   frame: FrameResult;
   firstImpression?: unknown;
@@ -352,8 +351,16 @@ export function territoryRecording() {
   return { recording, first, tick: still, start };
 }
 
+/** Every still is labelled 3d, so an older build (--dist) that starts on anything else ends the run before its first still. */
+export async function requireBoard(browser: Browser, recording: string, webDir: string): Promise<void> {
+  const c = await openClient(browser, { recording, width: 390, height: 844, webDir });
+  try {
+    if (!/babylon/i.test(c.info.rendererName)) throw new Error(`stills needs a build that starts on the 3D board; ${webDir} starts on ${c.info.rendererName}`);
+  } finally { await c.close(); }
+}
+
 async function main() {
-  const { values } = parseArgs({ options: { "leaderboard-scenes": { type: "boolean", default: false }, recording: { type: "string" }, "fall-recording": { type: "string" }, "early-recording": { type: "string" }, out: { type: "string" }, dist: { type: "string" }, board: { type: "string", default: "2d" }, "first-impression-fixture": { type: "boolean", default: false }, "queens-fixture": { type: "boolean", default: false }, "motion-check": { type: "boolean", default: false }, "model-label-fixture": { type: "boolean", default: false }, "board-area": { type: "boolean", default: false }, "webkit-phone": { type: "boolean", default: false }, shard: { type: "string" } } });
+  const { values } = parseArgs({ options: { "leaderboard-scenes": { type: "boolean", default: false }, recording: { type: "string" }, "fall-recording": { type: "string" }, "early-recording": { type: "string" }, out: { type: "string" }, dist: { type: "string" }, "first-impression-fixture": { type: "boolean", default: false }, "queens-fixture": { type: "boolean", default: false }, "motion-check": { type: "boolean", default: false }, "model-label-fixture": { type: "boolean", default: false }, "board-area": { type: "boolean", default: false }, "webkit-phone": { type: "boolean", default: false }, shard: { type: "string" } } });
   if (values["leaderboard-scenes"]) {
     if (!values.out) throw new Error("leaderboard stills needs --out");
     if (values.shard) throw new Error("standalone leaderboard scenes are not recording shards");
@@ -362,8 +369,6 @@ async function main() {
     return;
   }
   if (!values.recording || !values.out) throw new Error("stills needs --recording and --out");
-  if (values.board !== "2d" && values.board !== "3d") throw new Error("--board is 2d or 3d");
-  const board = values.board;
   const labelFixtures: { source: string; recording: string; sha256: string; offset: number }[] = [];
   const fixtureRecording = (source: string, offset = 0): string => {
     if (!values["model-label-fixture"]) return source;
@@ -455,10 +460,10 @@ async function main() {
     "feed-drop",
     "result-screen",
     ...motionUnits,
-    ...(board === "3d" ? ["fallback-3d-code-fails-to-load", "fallback-3d-context-lost", "fallback-3d-too-slow", "emulated-phone"] : []),
+    "board-code-fails-to-load", "board-context-lost", "board-too-slow", "emulated-phone",
     ...(values["board-area"] ? ["board-area"] : []),
     ...(values["webkit-phone"] ? [...webkitLabels, "house-models", ...firstImpressionUnits, "empty-server", "feed-drop", "result-screen", ...motionUnits].map((unit) => `webkit-${unit}`) : []),
-    ...(board === "3d" ? ["webgl-off"] : []),
+    "webgl-off",
   ];
   const shardList = shardUnits(units, shard);
   /** Whether this shard runs a unit; a name outside the run's units is a mistake here, not a unit to drop. */
@@ -476,7 +481,7 @@ async function main() {
 
   const browser = await launchBrowser();
   const scenes: Scene[] = [];
-  let fallbacks: unknown[] | null = null;
+  let boardPasses: unknown[] | null = null;
   let phoneTiming: unknown = null;
   let boardArea: unknown[] | null = null;
   let webkitPass: { device: string; version: string; viewports: string[]; ran: boolean; note?: string } | null = null;
@@ -485,14 +490,15 @@ async function main() {
   const resultSource = fallRecording !== null && fallMessages !== null && fallMoments !== null ? { recording: fallRecording, first: fallMessages[0]?.tick ?? 0, tick: fallMoments.result } : { recording: mainRecording, first: mainFirst, tick: mainMoments.result };
   const resultScreen = async (b: Browser) => {
     if (resultSource.tick === null) {
-      problems.push(`${enginePrefix(b)}${board}-phone360x800-result: ${resultSource.recording} has no result, so the 360x800 result screen is not checked`);
+      problems.push(`${enginePrefix(b)}3d-phone360x800-result: ${resultSource.recording} has no result, so the 360x800 result screen is not checked`);
       return;
     }
-    try { resultScreens.push(await resultScreenWhole(b, board, { ...resultSource, tick: resultSource.tick, webDir }, out, problems)); }
+    try { resultScreens.push(await resultScreenWhole(b, { ...resultSource, tick: resultSource.tick, webDir }, out, problems)); }
     catch (e) { failed(`${enginePrefix(b)}360x800 result screen`, e); }
   };
   const prov = provenance(browser);
   try {
+    if (webDir) await requireBoard(browser, mainRecording, webDir);
     /**
      * A viewport's scenes: in Chromium, and with --webkit-phone each phone's
      * again in WebKit as the iPhone 15, whose stills and checks carry the webkit- prefix.
@@ -504,9 +510,9 @@ async function main() {
         if (entries.length === 0) continue;
         let c: ClientPage;
         try {
-          c = closeChecked(await openClient(browser, { recording, width: vp[0], height: vp[1], tilt: board === "3d", webDir, board, phone, rules }), `${pre}${recording} ${board} ${label}`, problems);
+          c = closeChecked(await openClient(browser, { recording, width: vp[0], height: vp[1], webDir, phone, rules }), `${pre}${recording} 3d ${label}`, problems);
         } catch (e) {
-          failed(`${pre}${recording} ${board} ${label}: the client did not open`, e);
+          failed(`${pre}${recording} 3d ${label}: the client did not open`, e);
           continue;
         }
         let now = 0;
@@ -521,19 +527,19 @@ async function main() {
         };
         /** One still of the client page, with its checks. */
         const shoot = async (moment: Scene["moment"], tick: number, extra: Pick<Scene, "owner" | "squad" | "attack" | "early" | "fall" | "markLabels"> = {}) => {
-          const view = board === "3d" ? (await c.page.evaluate(() => (window.__antwar as Antwar3dApi).camera().view)) : undefined;
+          const view = await c.page.evaluate(() => (window.__antwar as Antwar3dApi).camera().view);
           const f = await c.frame();
           // CSS transitions (the bug's hit flash, the result's fade) settle in real time; the board itself only moves with the clock.
           await c.page.waitForTimeout(1000);
           await c.frame();
-          const file = `${pre}${board}-${label}-${moment}${fixtureSuffix ? `-${fixtureSuffix}` : ""}.jpg`;
+          const file = `${pre}3d-${label}-${moment}${fixtureSuffix ? `-${fixtureSuffix}` : ""}.jpg`;
           writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
           const wraps = await statusWraps(c);
           const emptyCorners = await stageCornersOffBoard(c);
           const tooltip = await tooltipBox(c);
           // The board's share of the screen's height: the board area's height over the viewport's.
           const boardShare = await boardShareOf(c);
-          const scene: Scene = { file, moment, recording, board, viewport: vp, tick, playbackTick: f.playbackTick, ...(view === undefined ? {} : { view }), frame: f, ...extra, wraps, emptyCorners, boardShare, ...(tooltip ? { tooltip } : {}) };
+          const scene: Scene = { file, moment, recording, viewport: vp, tick, playbackTick: f.playbackTick, view, frame: f, ...extra, wraps, emptyCorners, boardShare, ...(tooltip ? { tooltip } : {}) };
           scenes.push(scene);
           // Every check on the record (scene-checks.ts).
           problems.push(...sceneProblems(scene));
@@ -553,7 +559,7 @@ async function main() {
         const antToTap = (agent: number, onOwnMark: boolean) => c.page.evaluate(([agent, own]) => window.__antwar.squadAnts(agent, own).find((p) => document.elementFromPoint(p[0], p[1])?.tagName === "CANVAS") ?? null, [agent, onOwnMark] as const);
         /** The tap on `ant` of the candidate's agent: its card and no tooltip, then the page put back with its scroll checked. */
         const tapAnt = async (tap: SquadTap, ant: readonly [number, number], onOwnMark: boolean) => {
-          const name = `${pre}${board}-${label}-tap-squad`;
+          const name = `${pre}3d-${label}-tap-squad`;
           const scrollBefore = await pageScroll();
           await c.page.touchscreen.tap(ant[0], ant[1]);
           await goTo(now + 300);
@@ -584,7 +590,7 @@ async function main() {
         /** No candidate tick showed the rule on this viewport: the run fails and says so, and any uncovered ant of the agent is tapped instead. */
         const tapFallback = async (tap: SquadTap, tried: number) => {
           const ant = await antToTap(tap.agent, false);
-          problems.push(`${pre}${board}-${label}-tap-squad: at none of the ${tried} tick(s) nearest the action moment does the largest squad's ant on or beside its own mark stand on the uncovered board at this viewport; the squad tap was not shown${ant === null ? ` (and agent ${tap.agent} has no ant on the uncovered board at tick ${tap.tick})` : ` (agent ${tap.agent}'s ant off its marks was tapped at tick ${tap.tick} instead)`}`);
+          problems.push(`${pre}3d-${label}-tap-squad: at none of the ${tried} tick(s) nearest the action moment does the largest squad's ant on or beside its own mark stand on the uncovered board at this viewport; the squad tap was not shown${ant === null ? ` (and agent ${tap.agent} has no ant on the uncovered board at tick ${tap.tick})` : ` (agent ${tap.agent}'s ant off its marks was tapped at tick ${tap.tick} instead)`}`);
           if (ant !== null) await tapAnt(tap, ant, false);
         };
         /**
@@ -605,7 +611,7 @@ async function main() {
           const view = await viewNow();
           const viewMoved = viewBefore === null || Math.abs(view.ox - viewBefore.ox) > 0.5 || Math.abs(view.oy - viewBefore.oy) > 0.5 || Math.abs(view.tilePx - viewBefore.tilePx) > 1e-6;
           await shoot("early-end", tick, { early: { reason: end.reason, winner: seen.winner, how: seen.how, fallenSides: seen.fallenSides, viewMoved } });
-          const name = `${pre}${board}-${label}-early-end`;
+          const name = `${pre}3d-${label}-early-end`;
           if (!seen.card || !seen.ended) problems.push(`${name}: the result card is not up at the early end`);
           const expected = resultHow(end, earlyMessages?.some((m) => m.full?.queens !== undefined) ?? false);
           if (seen.how !== expected) problems.push(`${name}: the result reads "${seen.how}", not the page's words for the stream's reason "${end.reason}" ("${expected}")`);
@@ -650,7 +656,7 @@ async function main() {
             await c.page.evaluate(() => window.__antwar.setOptions({ markLabels: true }));
             const restoredLabels = { ...await labelState(), sample };
             await shoot("mark-labels-restored", candidate.tick, { markLabels: restoredLabels });
-            problems.push(...markLabelToggleProblems(beforeLabels, hiddenLabels, restoredLabels, vp).map((p) => `${pre}${board}-${label}-mark-labels: ${p}`));
+            problems.push(...markLabelToggleProblems(beforeLabels, hiddenLabels, restoredLabels, vp).map((p) => `${pre}3d-${label}-mark-labels: ${p}`));
           } finally {
             await c.page.evaluate(() => window.__antwar.setOptions({ markLabels: true }));
             await c.frame();
@@ -693,14 +699,14 @@ async function main() {
             return;
           }
           if (moment === "attack") {
-            // The queen under attack: her cell in the HUD's queens ringed as under attack (the 2D
-            // board's cell, ui/hud.ts; the deck's lamp, ui/deck/deck.ts); the run fails without one. Each row is her cell's
+            // The queen under attack: her cell in the HUD's queens ringed as under attack (the
+            // deck's lamp, ui/deck/deck.ts); the run fails without one. Each row is her cell's
             // reading ("<colony> queen N: 36 HP, under attack").
             const seen = await c.page.evaluate(() => ({
-              rows: [...document.querySelectorAll<HTMLElement>(".d2-cell.is-attacked, .d1-lamp.is-attacked")].map((r) => r.getAttribute("aria-label") ?? ""),
+              rows: [...document.querySelectorAll<HTMLElement>(".d1-lamp.is-attacked")].map((r) => r.getAttribute("aria-label") ?? ""),
             }));
             await shoot(moment, tick, { attack: seen });
-            if (seen.rows.length === 0) problems.push(`${pre}${board}-${label}-attack: no queen's cell reads under attack`);
+            if (seen.rows.length === 0) problems.push(`${pre}3d-${label}-attack: no queen's cell reads under attack`);
           } else if (moment === "fall") {
             // The fallen queen whole in frame: the colony the board shows fallen (every queen the stream
             // lists for it lost) and each of its queens' box on the screen, judged against the board's area (scene-checks.ts):
@@ -775,18 +781,18 @@ async function main() {
             return pick ? { id: pick.id, x: pick.x, y: pick.y, label: false, antUnder: phone && clear === undefined, centre: true } : null;
           }, phone);
           if (m === null) {
-            console.log(`${board} ${label}: no marker on the board at the mark moment`);
+            console.log(`3d ${label}: no marker on the board at the mark moment`);
             return;
           }
-          if (m.label && !m.centre) console.log(`${board} ${label}: mark ${m.id}'s label centre lies under a squad badge; tapped at ${Math.round(m.x)},${Math.round(m.y)} on the label`);
+          if (m.label && !m.centre) console.log(`3d ${label}: mark ${m.id}'s label centre lies under a squad badge; tapped at ${Math.round(m.x)},${Math.round(m.y)} on the label`);
           if (phone) await c.page.touchscreen.tap(m.x, m.y);
           else await c.page.mouse.move(m.x, m.y);
           await goTo(now + 300);
           const after = await c.page.evaluate((selection) => ({ tooltip: window.__antwar.drawnLabels().some((d) => d.kind === "tooltip"), card: document.querySelector(selection) !== null, focused: window.__antwar.focusedMark() }), SELECTION_SHOWN);
           await shoot("mark-owner", tick, { owner: { markId: m.id, label: m.label, antUnder: m.antUnder, tooltip: after.tooltip } });
-          if (m.label && (after.focused !== m.id || !after.tooltip || after.card)) problems.push(`${pre}${board}-${label}-mark-owner: the ${phone ? "tap" : "pointer"} on mark ${m.id}'s label ${after.card ? "opened an ant's card" : after.focused !== m.id ? `focused ${after.focused === null ? "no mark" : `mark ${after.focused}`}` : "showed no tooltip"}; a mark's label opens the mark, whatever stands under it`);
-          else if (!m.label && m.antUnder && (!after.card || after.tooltip)) problems.push(`${pre}${board}-${label}-mark-owner: an ant stands on every marker, and the tap on marker ${m.id} ${!after.card ? "opened no card" : "showed a tooltip"}; on touch the ant wins`);
-          else if (!m.label && !m.antUnder && !after.tooltip) problems.push(`${pre}${board}-${label}-mark-owner: the newest marker showed no tooltip`);
+          if (m.label && (after.focused !== m.id || !after.tooltip || after.card)) problems.push(`${pre}3d-${label}-mark-owner: the ${phone ? "tap" : "pointer"} on mark ${m.id}'s label ${after.card ? "opened an ant's card" : after.focused !== m.id ? `focused ${after.focused === null ? "no mark" : `mark ${after.focused}`}` : "showed no tooltip"}; a mark's label opens the mark, whatever stands under it`);
+          else if (!m.label && m.antUnder && (!after.card || after.tooltip)) problems.push(`${pre}3d-${label}-mark-owner: an ant stands on every marker, and the tap on marker ${m.id} ${!after.card ? "opened no card" : "showed a tooltip"}; on touch the ant wins`);
+          else if (!m.label && !m.antUnder && !after.tooltip) problems.push(`${pre}3d-${label}-mark-owner: the newest marker showed no tooltip`);
           await c.page.keyboard.press("Escape");
           await c.page.mouse.move(vp[0] - 2, vp[1] - 2);
         };
@@ -795,14 +801,14 @@ async function main() {
           try {
             await runStep(moment, tick);
           } catch (e) {
-            failed(`${pre}${board}-${label}-${moment} at tick ${tick} of ${recording}`, e);
+            failed(`${pre}3d-${label}-${moment} at tick ${tick} of ${recording}`, e);
           }
         }
-        if (recording === mainRecording && fixtureSuffix === undefined && !labelsCaptured) problems.push(`${pre}${board}-${label}-mark-labels: no eligible compact count label on the captured stage in ${labelTries} recording-derived candidate tick(s); labels toggle not proven`);
+        if (recording === mainRecording && fixtureSuffix === undefined && !labelsCaptured) problems.push(`${pre}3d-${label}-mark-labels: no eligible compact count label on the captured stage in ${labelTries} recording-derived candidate tick(s); labels toggle not proven`);
         try {
           await c.close();
         } catch (e) {
-          failed(`${pre}${recording} ${board} ${label}: closing the client`, e);
+          failed(`${pre}${recording} 3d ${label}: closing the client`, e);
         }
       }
     };
@@ -811,73 +817,70 @@ async function main() {
     // and at 1280x800 and 1440x900 too.
     if (mine("house-models")) {
       try {
-        await captureHouseModels(browser, board, [...VIEWPORTS, ...REST_VIEWPORTS], out, webDir, problems, scenes);
+        await captureHouseModels(browser, [...VIEWPORTS, ...REST_VIEWPORTS], out, webDir, problems, scenes);
       } catch (e) {
         failed("house models", e);
       }
     }
     if (values["first-impression-fixture"] && mine("first-impression")) {
-      try { await captureFirstImpression(browser, board, out, webDir, problems, scenes); }
+      try { await captureFirstImpression(browser, out, webDir, problems, scenes); }
       catch (e) { failed("first impression fixture", e); }
     }
     if (values["queens-fixture"] && mine("queens")) {
-      try { await captureQueensRow(browser, board, out, webDir, problems); }
+      try { await captureQueensRow(browser, out, webDir, problems); }
       catch (e) { failed("queens fixture", e); }
     }
     // Empty server, cold load: the live page with no match plays the bundled recording.
     if (mine("empty-server")) {
-      try { await captureEmptyServer(browser, board, VIEWPORTS, out, webDir, problems); }
+      try { await captureEmptyServer(browser, VIEWPORTS, out, webDir, problems); }
       catch (e) { failed("empty server", e); }
     }
     // A live feed that drops mid-match: Reconnecting… over the last frame; the recording only once the server says no match.
     if (mine("feed-drop")) {
-      try { await captureFeedDrop(browser, board, VIEWPORTS, out, webDir, problems); }
+      try { await captureFeedDrop(browser, VIEWPORTS, out, webDir, problems); }
       catch (e) { failed("feed drop", e); }
     }
     if (mine("result-screen")) await resultScreen(browser);
     // Zero layout shift: the primary recording at 1x for 60 s from 30 s before its attack; motion.json.
     if (values["motion-check"]) {
       if (mine("motion-countdown")) {
-        try { await motionCheck(browser, board, territory.recording, territory.first, territory.start, out, webDir, problems, COUNTDOWN_MOTION_VIEWPORTS, "motion-countdown"); }
+        try { await motionCheck(browser, territory.recording, territory.first, territory.start, out, webDir, problems, COUNTDOWN_MOTION_VIEWPORTS, "motion-countdown"); }
         catch (e) { failed("countdown motion check", e); }
       }
       if (mine("motion")) {
-        try { await motionCheck(browser, board, mainRecording, mainFirst, mainMoments.attack, out, webDir, problems); }
+        try { await motionCheck(browser, mainRecording, mainFirst, mainMoments.attack, out, webDir, problems); }
         catch (e) { failed("motion check", e); }
       }
     }
-    if (board === "3d") {
-      // Passes: each way the 3D board gives up ends on the reloaded 2D page; then the emulated phone. A pass
-      // that throws is a failed check; the passes after it still run.
-      const fellBack = (name: string, vp: [number, number], abort?: RegExp) => fallsBackTo2d(browser, out, { recording: mainRecording, webDir, name, vp, abort }, problems);
-      fallbacks = [];
-      for (const [name, vp, abort] of [["fallback-3d-code-fails-to-load", [1920, 1080], /\/assets\/main3d-[^/]*\.js$/], ["fallback-3d-context-lost", [1920, 1080], undefined], ["fallback-3d-too-slow", [360, 640], undefined]] as const) {
-        if (!mine(name)) continue;
-        try {
-          fallbacks.push(await fellBack(name, [vp[0], vp[1]], abort));
-        } catch (e) {
-          failed(name, e);
-        }
+    // Passes: each way the board can fail or fall behind; then the emulated phone. A pass
+    // that throws is a failed check; the passes after it still run.
+    boardPasses = [];
+    for (const [name, viewport] of [["board-code-fails-to-load", [1920, 1080]], ["board-context-lost", [1920, 1080]], ["board-too-slow", [360, 640]]] as const) {
+      if (!mine(name)) continue;
+      try {
+        boardPasses.push(await boardPass(browser, out, { recording: mainRecording, webDir, name, viewport }, problems));
+      } catch (e) {
+        failed(name, e);
       }
-      if (mine("emulated-phone")) {
-        try {
-          phoneTiming = await emulatedPhone(browser, mainRecording, mainMoments.action ?? 0, mainFirst, webDir, problems);
-        } catch (e) {
-          failed("emulated phone", e);
-        }
+    }
+    if (mine("emulated-phone")) {
+      try {
+        phoneTiming = await emulatedPhone(browser, mainRecording, mainMoments.action ?? 0, mainFirst, webDir, problems);
+      } catch (e) {
+        failed("emulated phone", e);
       }
     }
     if (values["board-area"] && mine("board-area")) {
       try {
-        boardArea = await boardAreas(browser, { recording: mainRecording, tick: mainMoments.action ?? mainFirst, first: mainFirst, webDir, board, rules }, problems);
+        boardArea = await boardAreas(browser, { recording: mainRecording, tick: mainMoments.action ?? mainFirst, first: mainFirst, webDir, rules }, problems);
       } catch (e) {
         failed("board area", e);
       }
     }
     // The WebKit phone pass: every phone scene again in Playwright WebKit
     // as the iPhone 15, with the first-impression, empty-server and feed-drop scenes and the phone motion check; an
-    // overlap or a move there fails the run as in Chromium. A 3D run needs WebGL2 in WebKit: one without it (the capture host's
-    // renders 2D only) runs no 3D phone pass here, and stills.json says so; the 2D run's pass covers the page.
+    // overlap or a move there fails the run as in Chromium. The board needs WebGL2 in WebKit: a WebKit
+    // without it runs no phone pass here, and stills.json says so.
     if (values["webkit-phone"] && shardList.some((unit) => unit.startsWith("webkit-"))) {
       let wk: Browser | null = null;
       try {
@@ -885,37 +888,37 @@ async function main() {
         // The phones, and the countdown's desktop size in a desktop page (both engines at 1280x800).
         const phones = viewports.filter(([label, , phone]) => phone || label === "territory1280x800");
         webkitPass = { device: WEBKIT_DEVICE, version: wk.version(), viewports: phones.map(([label]) => label), ran: true };
-        if (board === "3d" && !(await webGl2In(wk))) {
-          webkitPass = { ...webkitPass, ran: false, note: "this WebKit has no WebGL2, so the 3D board's phone scenes did not run in WebKit; the 2D run's WebKit pass covers the page" };
+        if (!(await webGl2In(wk))) {
+          webkitPass = { ...webkitPass, ran: false, note: "this WebKit has no WebGL2, so the phone scenes did not run in WebKit" };
           console.log(`webkit-phone: ${webkitPass.note}`);
         } else {
           for (const [label, vp, phone] of phones) if (mine(`webkit-${label}`)) await viewportScenes(wk, label, vp, phone);
           // The desktops' house models, in WebKit too (both engines).
           if (mine("webkit-house-models")) {
-            try { await captureHouseModels(wk, board, DESKTOP_RAIL_VIEWPORTS, out, webDir, problems, scenes); }
+            try { await captureHouseModels(wk, DESKTOP_RAIL_VIEWPORTS, out, webDir, problems, scenes); }
             catch (e) { failed("webkit desktop house models", e); }
           }
           if (values["first-impression-fixture"] && mine("webkit-first-impression")) {
-            try { await captureFirstImpression(wk, board, out, webDir, problems, scenes); }
+            try { await captureFirstImpression(wk, out, webDir, problems, scenes); }
             catch (e) { failed("webkit first impression fixture", e); }
           }
           const phoneViewports = VIEWPORTS.filter(([, , phone]) => phone);
           if (mine("webkit-empty-server")) {
-            try { await captureEmptyServer(wk, board, phoneViewports, out, webDir, problems); }
+            try { await captureEmptyServer(wk, phoneViewports, out, webDir, problems); }
             catch (e) { failed("webkit empty server", e); }
           }
           if (mine("webkit-feed-drop")) {
-            try { await captureFeedDrop(wk, board, phoneViewports, out, webDir, problems); }
+            try { await captureFeedDrop(wk, phoneViewports, out, webDir, problems); }
             catch (e) { failed("webkit feed drop", e); }
           }
           if (mine("webkit-result-screen")) await resultScreen(wk);
           if (values["motion-check"]) {
             if (mine("webkit-motion-countdown")) {
-              try { await motionCheck(wk, board, territory.recording, territory.first, territory.start, out, webDir, problems, COUNTDOWN_MOTION_VIEWPORTS, "motion-countdown"); }
+              try { await motionCheck(wk, territory.recording, territory.first, territory.start, out, webDir, problems, COUNTDOWN_MOTION_VIEWPORTS, "motion-countdown"); }
               catch (e) { failed("webkit countdown motion check", e); }
             }
             if (mine("webkit-motion")) {
-              try { await motionCheck(wk, board, mainRecording, mainFirst, mainMoments.attack, out, webDir, problems); }
+              try { await motionCheck(wk, mainRecording, mainFirst, mainMoments.attack, out, webDir, problems); }
               catch (e) { failed("webkit motion check", e); }
             }
           }
@@ -929,9 +932,9 @@ async function main() {
   } finally {
     await browser.close();
   }
-  if (boardArea !== null) writeFileSync(join(out, "board-area.json"), `${JSON.stringify({ board, client: webDir ?? "this checkout's web/dist", recording: mainRecording, tick: mainMoments.action ?? mainFirst, areas: boardArea }, null, 1)}\n`);
+  if (boardArea !== null) writeFileSync(join(out, "board-area.json"), `${JSON.stringify({ client: webDir ?? "this checkout's web/dist", recording: mainRecording, tick: mainMoments.action ?? mainFirst, areas: boardArea }, null, 1)}\n`);
   let webglOff: Awaited<ReturnType<typeof stillsWebglOff>> | null = null;
-  if (board === "3d" && mine("webgl-off")) {
+  if (mine("webgl-off")) {
     try {
       webglOff = await stillsWebglOff(mainRecording, out, webDir, problems);
     } catch (e) {
@@ -939,69 +942,92 @@ async function main() {
     }
   }
   // Every failed check, in stills.json and summary.txt; then the run fails when any did.
-  writeFileSync(join(out, "stills.json"), `${JSON.stringify({ task: "stills", ...prov, client: webDir ?? "this checkout's web/dist", board, shard: shard === null ? null : { ...shard, units: shardList }, webkitPhone: webkitPass, resultScreens, recording: mainRecording, fallRecording, earlyRecording, labelFixtures, moments: { main: mainMoments, fall: fallMoments }, squadTaps, earlyEnd: early, boardArea, scenes, fallbacks, phoneTiming, webglOff, problems }, null, 1)}\n`);
-  writeFileSync(join(out, "summary.txt"), `${board}: ${scenes.length} scene(s)${shard === null ? "" : ` in shard ${shard.index}/${shard.count} (${shardList.join(", ")})`}; ${problems.length === 0 ? "every check passed" : `${problems.length} failed check(s):\n${problems.join("\n")}`}\n`);
+  writeFileSync(join(out, "stills.json"), `${JSON.stringify({ task: "stills", ...prov, client: webDir ?? "this checkout's web/dist", shard: shard === null ? null : { ...shard, units: shardList }, webkitPhone: webkitPass, resultScreens, recording: mainRecording, fallRecording, earlyRecording, labelFixtures, moments: { main: mainMoments, fall: fallMoments }, squadTaps, earlyEnd: early, boardArea, scenes, boardPasses, phoneTiming, webglOff, problems }, null, 1)}\n`);
+  writeFileSync(join(out, "summary.txt"), `3d: ${scenes.length} scene(s)${shard === null ? "" : ` in shard ${shard.index}/${shard.count} (${shardList.join(", ")})`}; ${problems.length === 0 ? "every check passed" : `${problems.length} failed check(s):\n${problems.join("\n")}`}\n`);
   if (problems.length > 0) throw new Error(`stills checks failed:\n${problems.join("\n")}`);
 }
 
 /**
- * Open the 3D board, make it give up (abort: its code fails to load; name containing
- * "context-lost": its WebGL context is lost; otherwise: frames drawn 60 ms apart on the stepped
- * clock until the quality controller gives up), and require the page to end as the reloaded 2D
- * board: Pixi, board=2d, every other parameter kept, and no error after the reload.
+ * Open the board and make it fail or fall behind, then require the page to end as it promises (web/src/webgl2.ts),
+ * with every parameter kept:
+ * - board-code-fails-to-load: its code never loads, nor on the one retry in a fresh document. The couldn't-start
+ *   sentence stands in the board's area, no board is drawn, and the ready promise is rejected.
+ * - board-context-lost: its WebGL context is lost once. The page reloads on the board, with no error after the reload.
+ * - board-too-slow: frames drawn 60 ms apart on the stepped clock. The board steps down to its lowest quality and stays
+ *   there, in the same document.
  */
-export async function fallsBackTo2d(browser: Browser, out: string, o: { recording: string; webDir: string | undefined; name: string; vp: [number, number]; abort?: RegExp }, problems: string[]) {
-  const [width, height] = o.vp;
-  const { page, errors, url } = await servePage(browser, { recording: o.recording, width, height, tilt: true, webDir: o.webDir, board: "3d", abort: o.abort });
+export async function boardPass(browser: Browser, out: string, o: { recording: string; webDir: string | undefined; name: "board-code-fails-to-load" | "board-context-lost" | "board-too-slow"; viewport: readonly [number, number] }, problems: string[]) {
+  const [width, height] = o.viewport;
+  const abort = o.name === "board-code-fails-to-load" ? /\/assets\/main3d-[^/]*\.js$/ : undefined;
+  const { page, errors, url } = await servePage(browser, { recording: o.recording, width, height, webDir: o.webDir, abort });
   const fail = (p: string) => problems.push(`${o.name}: ${p}`);
-  const reloadedAs2d = (u: URL) => u.searchParams.get("board") === "2d";
-  let drawn = 0;
+  const file = `${o.name}.jpg`;
+  let drawn = 0, renderer: string | null = null, errorsBefore: string[] = [];
+  const refused = () => page.waitForEvent("requestfailed", { predicate: (request) => abort!.test(new URL(request.url()).pathname) });
+  const started = async () => {
+    await page.waitForFunction(() => window.__antwar !== undefined);
+    return (await page.evaluate(() => window.__antwar.ready)).rendererName;
+  };
   try {
-    const abort = o.abort;
-    const failedCode = abort ? page.waitForEvent("requestfailed", {
-      predicate: (request) => abort.test(new URL(request.url()).pathname),
-    }) : null;
-    await page.goto(url);
-    if (failedCode) {
-      await failedCode;
+    if (abort) {
+      const first = refused();
+      await page.goto(url);
+      await first;
       // The import rejection must settle before stepping its retry timer. servePage
       // pauses time, so waiting in real time alone can never reach the retry document.
       await page.waitForLoadState("networkidle");
+      const second = refused();
       await page.clock.runFor(RETRY_3D_DELAY_MS + 1);
-    }
-    if (!o.abort) {
-      await page.evaluate(() => window.__antwar.ready);
-      if (o.name.includes("context-lost")) {
+      await second;
+      // The HUD takes the sentence into its window once the recording is read (web/src/main.ts startWithoutBoard).
+      const panel = page.locator(".d1-frame > .aw-waiting");
+      await panel.waitFor({ state: "visible", timeout: 120_000 });
+      const end = await page.evaluate(async () => ({
+        failure: await window.__antwar.ready.then(() => null, (e: unknown) => String(e)), canvases: document.querySelectorAll("canvas").length }));
+      const said = await panel.textContent();
+      if (said !== BOARD_FAILED_TEXT) fail(`the board's area says ${JSON.stringify(said)}, expected ${JSON.stringify(BOARD_FAILED_TEXT)}`);
+      if (end.failure === null) fail("the ready promise resolved without a board");
+      if (end.canvases > 0) fail(`${end.canvases} canvas(es) left without a board`);
+      // The refused requests and the failed import are this pass's own.
+      errorsBefore = errors.slice();
+    } else {
+      await page.goto(url);
+      renderer = await started();
+      if (o.name === "board-context-lost") {
+        const reload = page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame(), timeout: 120_000 });
         await page.evaluate(() => (document.querySelector("canvas")!.getContext("webgl2") as WebGL2RenderingContext).getExtension("WEBGL_lose_context")!.loseContext());
+        await reload;
+        errorsBefore = errors.slice();
+        renderer = await started();
+        await page.evaluate(() => window.__antwar.frame());
       } else {
-        // Draw frames 60 ms apart until the board gives up and the page reloads (the evaluate then fails).
-        try {
-          for (; drawn < 3000 && !reloadedAs2d(new URL(page.url())); drawn++) {
-            await page.clock.runFor(60);
-            await page.evaluate(() => window.__antwar.frame());
-          }
-        } catch {
-          // The page navigated away: the reload.
-        }
+        const last = TIERS.length - 1;
+        const tier = () => page.evaluate(() => (window.__antwar as Antwar3dApi).quality().tier);
+        const draw = async () => {
+          await page.clock.runFor(60);
+          await page.evaluate(() => window.__antwar.frame());
+          drawn++;
+        };
+        await page.evaluate(() => { document.documentElement.dataset.sameDocument = "1"; });
+        // Every tier's slow windows, and one frame after each change; then as many windows again at the last tier.
+        const most = TIERS.length * STEP_WINDOWS * (WINDOW + 1);
+        while (drawn < most && await tier() < last) await draw();
+        for (let i = 0; i < STEP_WINDOWS * WINDOW + 1; i++) await draw();
+        const now = await tier();
+        if (now !== last) fail(`the board stands at quality tier ${now} after ${drawn} frames 60 ms apart, expected the last, ${last}`);
+        if (!(await page.evaluate(() => document.documentElement.dataset.sameDocument === "1"))) fail("the page reloaded");
       }
+      if (!/babylon/i.test(renderer)) fail(`the page is not on the board (${renderer})`);
+      const after = errors.slice(errorsBefore.length);
+      if (after.length > 0) fail(`errors on the page: ${JSON.stringify(after)}`);
     }
-    await page.waitForURL(reloadedAs2d, { timeout: 120_000 });
-    const since = errors.length;
-    const info = await page.evaluate(() => window.__antwar.ready);
-    await page.evaluate(() => window.__antwar.frame());
-    const now = new URL(page.url());
-    const file = `${o.name}.jpg`;
+    const search = new URL(page.url()).search;
+    if (search !== new URL(url).search) fail(`the parameters changed: ${search}, expected ${new URL(url).search}`);
     writeFileSync(join(out, file), await page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
-    if (/babylon/i.test(info.rendererName)) fail(`the page is still the 3D board (${info.rendererName})`);
-    const before = new URL(url);
-    before.searchParams.set("board", "2d");
-    if (now.search !== before.search) fail(`the reload changed the parameters: ${now.search}, expected ${before.search}`);
-    const after = errors.slice(since);
-    if (after.length > 0) fail(`errors on the reloaded 2D page: ${JSON.stringify(after)}`);
-    console.log(`${file}: reloaded as ${info.rendererName} at ${now.search}${drawn ? ` after ${drawn} frames` : ""}`);
-    return { file, viewport: o.vp, renderer: info.rendererName, url: now.search, framesBeforeFallback: drawn || null, errorsBeforeReload: errors.slice(0, since) };
+    console.log(`${file}: ended ${renderer === null ? "without a board" : `on ${renderer}`} at ${search}${drawn ? ` after ${drawn} frames` : ""}`);
+    return { name: o.name, file, viewport: o.viewport, renderer, url: search, frames: drawn || null, errorsBefore };
   } catch (e) {
-    fail(`did not end on the 2D board: ${e instanceof Error ? e.message : String(e)}`);
+    fail(`did not end as expected: ${e instanceof Error ? e.message : String(e)}`);
     return { name: o.name, failed: true };
   } finally {
     await page.context().close();
@@ -1010,13 +1036,12 @@ export async function fallsBackTo2d(browser: Browser, out: string, o: { recordin
 
 /**
  * Supporting evidence: an emulated phone (390x844, touch, the CPU slowed 4x) on
- * the 3D board, 30 s in real time from `fromTick`, recording each tier the board stands at, its
- * "too slow" warning and the reload, in order. It passes held smooth (a median of PASS_MS or
- * less) or stepped down tier by tier to the last, then warned, then reloaded as 2D.
+ * the board, 30 s in real time from `fromTick`, recording each tier the board stands at, in order.
+ * It passes held smooth (a median of PASS_MS or less) or stepped down to the last tier, where it stays.
  */
 async function emulatedPhone(browser: Browser, recording: string, fromTick: number, firstTick: number, webDir: string | undefined, problems: string[]) {
   const PHONE: [number, number] = [390, 844];
-  const c = closeChecked(await openClient(browser, { recording, width: PHONE[0], height: PHONE[1], tilt: true, webDir, board: "3d", phone: true }), `3D board at ${PHONE[0]}x${PHONE[1]} (emulated phone)`, problems);
+  const c = closeChecked(await openClient(browser, { recording, width: PHONE[0], height: PHONE[1], webDir, phone: true }), `3D board at ${PHONE[0]}x${PHONE[1]} (emulated phone)`, problems);
   const renderer = `${c.info.rendererName} on ${c.info.rendererString}`;
   let now = 0;
   const target = clockAt(fromTick, RENDER_DELAY_MS, firstTick);
@@ -1032,58 +1057,23 @@ async function emulatedPhone(browser: Browser, recording: string, fromTick: numb
   const quality = () => c.page.evaluate(() => (window.__antwar as Antwar3dApi).quality());
   let q = await quality();
   let frames = 0;
-  let reloaded = false;
-  // The proof is an order of events, recorded here before the reload can lose the page.
-  const events: ({ at: number; frame: number } & ({ kind: "tier"; tier: number; medianMs: number | null } | { kind: "slow"; text: string } | { kind: "reload" }))[] = [];
+  const events: { at: number; frame: number; tier: number; medianMs: number | null }[] = [];
   const t0 = Date.now();
-  const log = (e: Record<string, unknown> & { kind: string }) => events.push({ at: Date.now() - t0, frame: frames, ...e } as (typeof events)[number]);
-  log({ kind: "tier", tier: q.tier, medianMs: q.median });
-  c.page.on("console", (m) => {
-    if (m.text().includes("too slow")) log({ kind: "slow", text: m.text() });
-  });
+  const log = () => events.push({ at: Date.now() - t0, frame: frames, tier: q.tier, medianMs: q.median });
+  log();
   const end = Date.now() + 30_000;
-  try {
-    while (Date.now() < end) {
-      await c.frame();
-      if (++frames % 10 === 0) {
-        const was = q.tier;
-        q = await quality();
-        if (q.tier !== was) log({ kind: "tier", tier: q.tier, medianMs: q.median });
-      }
-    }
-    q = await quality();
-  } catch {
-    // The board gave up and the page reloaded as the 2D board.
-    reloaded = true;
-    log({ kind: "reload" });
-  }
-  const lastTier = TIERS.length - 1;
-  const tiers = events.flatMap((e) => (e.kind === "tier" ? [e.tier] : []));
-  const iLast = events.findIndex((e) => e.kind === "tier" && e.tier === lastTier);
-  const iSlow = events.findIndex((e) => e.kind === "slow");
-  const iReload = events.findIndex((e) => e.kind === "reload");
-  const steppedThenFellBack = tiers.length > 1 && tiers.every((t, i) => i === 0 || t === tiers[i - 1]! + 1) && iLast >= 0 && iSlow > iLast && iReload > iSlow;
-  const heldSmooth = !reloaded && q.median !== null && q.median <= PASS_MS;
-  // Information only: the 2D board's median frame time over 60 frames after the reload.
-  let after2dMs: number | null = null;
-  if (reloaded) {
-    try {
-      await c.page.waitForFunction(() => !!window.__antwar, undefined, { timeout: 20_000 });
-      await c.page.evaluate(() => window.__antwar.ready);
-      const gaps: number[] = [];
-      let last = Date.now();
-      for (let i = 0; i < 61; i++) {
-        await c.page.evaluate(() => window.__antwar.frame());
-        const t = Date.now();
-        if (i > 0) gaps.push(t - last);
-        last = t;
-      }
-      gaps.sort((x, y) => x - y);
-      after2dMs = (gaps[29]! + gaps[30]!) / 2;
-    } catch (e) {
-      console.log(`emulated phone: no 2D timing after the reload (${String(e)})`);
+  while (Date.now() < end) {
+    await c.frame();
+    if (++frames % 10 === 0) {
+      const was = q.tier;
+      q = await quality();
+      if (q.tier !== was) log();
     }
   }
+  q = await quality();
+  const tiers = events.map((e) => e.tier);
+  const steppedDown = tiers.length > 1 && tiers.every((t, i) => i === 0 || t > tiers[i - 1]!) && q.tier === TIERS.length - 1;
+  const heldSmooth = q.median !== null && q.median <= PASS_MS;
   const timing = {
     viewport: PHONE,
     emulation: "isMobile, hasTouch, CPU throttled 4x (CDP Emulation.setCPUThrottlingRate)",
@@ -1095,78 +1085,74 @@ async function emulatedPhone(browser: Browser, recording: string, fromTick: numb
     medianMs: q.median,
     overlayMs: q.overlayMs,
     passLineMs: PASS_MS,
-    pass: heldSmooth || steppedThenFellBack,
+    pass: heldSmooth || steppedDown,
     heldSmooth,
-    steppedThenFellBack,
+    steppedDown,
     events,
-    reloadedAs2d: reloaded,
-    after2dMedianMs: after2dMs,
   };
   console.log(`emulated phone: ${JSON.stringify(timing)}`);
-  if (!timing.pass) problems.push("emulated phone: neither held smooth nor stepped down, warned and reloaded as 2D in order");
+  if (!timing.pass) problems.push("emulated phone: neither held smooth nor stepped down to the lowest quality");
   await c.close();
   return timing;
 }
 
 /**
- * WebGL turned off in the browser: the 2D and the 3D address, at 1920x1080 and 390x844,
- * must each end on the needs-WebGL message with no canvas left and the client's ready promise
+ * WebGL turned off in the browser: the page, at 1920x1080 and 390x844,
+ * must end on the needs-WebGL message with no canvas left and the client's ready promise
  * rejected with the reason, and no page or console error at all; and the
- * rest of the page must work without a board: the HUD's Agents panel shown, standing open in its
- * pane (ui/hud.ts, ui/agents.ts), its heading whole and clear on the screen once scrolled to.
+ * rest of the page must work without a board: the deck's first colony card, which lists its
+ * agents, shown (ui/deck/pane.ts), its heading whole and clear on the screen once scrolled to.
  */
 async function stillsWebglOff(recording: string, out: string, webDir: string | undefined, problems: string[]) {
   const browser = await launchBrowser({ webgl: false });
-  const shots: { file: string; board: string; viewport: [number, number]; message: string; failure: string | null; errors: string[]; agents: { whole: boolean; clear: boolean; opened: boolean } | null }[] = [];
+  const shots: { file: string; viewport: [number, number]; message: string; failure: string | null; errors: string[]; agents: { whole: boolean; clear: boolean; opened: boolean } | null }[] = [];
   try {
-    for (const board of ["2d", "3d"] as const) {
-      for (const [label, [width, height]] of [["1080p", [1920, 1080]], ["phone", [390, 844]]] as const) {
-        const name = `webgl-off-${board}-${label}`;
-        const file = `${name}.jpg`;
-        const fail = (p: string) => problems.push(`${file}: ${p}`);
-        const { page, errors, url } = await servePage(browser, { recording, width, height, tilt: true, webDir, board });
-        try {
-          await page.goto(url);
-          // The ready promise settles without the clock; the page records how.
-          const failure = await page.evaluate(() => window.__antwar.ready.then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e))));
-          // The HUD mounts once the recording is read (web/src/main.ts startWithoutBoard): its Agents panel must be shown,
-          // its heading whole and clear on the screen once scrolled to; every scroll is put back for the still.
-          const mounted = await page.waitForSelector(".d2-agents-title", { state: "attached", timeout: 20_000 }).then(() => true, () => false);
-          const agents = mounted
-            ? await page.evaluate(() => {
-                const title = document.querySelector<HTMLElement>(".d2-agents-title")!;
-                const scrolled: [Element, number, number][] = [];
-                for (let p: Element | null = title.parentElement; p; p = p.parentElement) scrolled.push([p, p.scrollTop, p.scrollLeft]);
-                const page: [number, number] = [window.scrollX, window.scrollY];
-                title.scrollIntoView({ block: "nearest", inline: "nearest" });
-                const r = title.getBoundingClientRect();
-                const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-                const seen = { whole: r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, clear: hit !== null && title.contains(hit), opened: document.querySelector(".d2-agents")!.getClientRects().length > 0 };
-                for (const [p, top, left] of scrolled) { p.scrollTop = top; p.scrollLeft = left; }
-                window.scrollTo(page[0], page[1]);
-                return seen;
-              })
-            : null;
-          const state = await page.evaluate(() => {
-            const panel = document.getElementById("aw-waiting");
-            return { shown: !!panel && !panel.hidden && panel.dataset.needsWebgl === "1", message: panel?.textContent ?? "", canvases: document.querySelectorAll("canvas").length };
-          });
-          writeFileSync(join(out, file), await page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
-          if (failure === null) fail("a board started with WebGL turned off");
-          if (!state.shown) fail("the needs-WebGL message is not shown");
-          if (state.canvases > 0) fail(`${state.canvases} canvas(es) left on the page`);
-          if (agents === null) fail("the Agents panel is not on the page; the page must work without a board");
-          else if (!agents.opened) fail("the Agents panel is not shown; the page must work without a board");
-          else if (!agents.whole || !agents.clear) fail(`the Agents panel's heading is ${!agents.whole ? "not whole on the screen" : "under another element"} once scrolled to; the page must work without a board`);
-          if (errors.length > 0) fail(`errors with WebGL off: ${JSON.stringify(errors)}`);
-          shots.push({ file, board, viewport: [width, height], message: state.message, failure, errors: [...errors], agents });
-          console.log(`${file}: message shown ${state.shown}, start failure "${failure}", Agents panel ${agents === null ? "missing" : `shown ${agents.opened}, heading whole ${agents.whole}, clear ${agents.clear}`}`);
-        } catch (e) {
-          // A page that threw is a failed check; the other addresses still run.
-          fail(e instanceof Error ? e.message : String(e));
-        } finally {
-          await page.context().close();
-        }
+    for (const [label, [width, height]] of [["1080p", [1920, 1080]], ["phone", [390, 844]]] as const) {
+      const name = `webgl-off-3d-${label}`;
+      const file = `${name}.jpg`;
+      const fail = (p: string) => problems.push(`${file}: ${p}`);
+      const { page, errors, url } = await servePage(browser, { recording, width, height, webDir });
+      try {
+        await page.goto(url);
+        // The ready promise settles without the clock; the page records how.
+        const failure = await page.evaluate(() => window.__antwar.ready.then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e))));
+        // The HUD mounts once the recording is read (web/src/main.ts startWithoutBoard): its first colony card must be shown,
+        // its heading whole and clear on the screen once scrolled to; every scroll is put back for the still.
+        const mounted = await page.waitForSelector("#d1-team-0", { state: "attached", timeout: 20_000 }).then(() => true, () => false);
+        const agents = mounted
+          ? await page.evaluate(() => {
+              const title = document.querySelector<HTMLElement>("#d1-team-0")!;
+              const scrolled: [Element, number, number][] = [];
+              for (let p: Element | null = title.parentElement; p; p = p.parentElement) scrolled.push([p, p.scrollTop, p.scrollLeft]);
+              const page: [number, number] = [window.scrollX, window.scrollY];
+              title.scrollIntoView({ block: "nearest", inline: "nearest" });
+              const r = title.getBoundingClientRect();
+              const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+              const seen = { whole: r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, clear: hit !== null && title.contains(hit), opened: title.closest("section")!.getClientRects().length > 0 };
+              for (const [p, top, left] of scrolled) { p.scrollTop = top; p.scrollLeft = left; }
+              window.scrollTo(page[0], page[1]);
+              return seen;
+            })
+          : null;
+        const state = await page.evaluate(() => {
+          const panel = document.getElementById("aw-waiting");
+          return { shown: !!panel && !panel.hidden && panel.dataset.needsWebgl === "1", message: panel?.textContent ?? "", canvases: document.querySelectorAll("canvas").length };
+        });
+        writeFileSync(join(out, file), await page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+        if (failure === null) fail("a board started with WebGL turned off");
+        if (!state.shown) fail("the needs-WebGL message is not shown");
+        if (state.canvases > 0) fail(`${state.canvases} canvas(es) left on the page`);
+        if (agents === null) fail("the colony card is not on the page; the page must work without a board");
+        else if (!agents.opened) fail("the colony card is not shown; the page must work without a board");
+        else if (!agents.whole || !agents.clear) fail(`the colony card's heading is ${!agents.whole ? "not whole on the screen" : "under another element"} once scrolled to; the page must work without a board`);
+        if (errors.length > 0) fail(`errors with WebGL off: ${JSON.stringify(errors)}`);
+        shots.push({ file, viewport: [width, height], message: state.message, failure, errors: [...errors], agents });
+        console.log(`${file}: message shown ${state.shown}, start failure "${failure}", colony card ${agents === null ? "missing" : `shown ${agents.opened}, heading whole ${agents.whole}, clear ${agents.clear}`}`);
+      } catch (e) {
+        // A page that threw is a failed check; the other addresses still run.
+        fail(e instanceof Error ? e.message : String(e));
+      } finally {
+        await page.context().close();
       }
     }
   } finally {
@@ -1181,12 +1167,12 @@ async function stillsWebglOff(recording: string, out: string, webDir: string | u
  * A desktop status line on a second line fails the run (the recording's own line is the longest the page
  * shows); its other measurements are on the record with every scene's.
  */
-export async function captureHouseModels(browser: Browser, board: "2d" | "3d", viewports: readonly (readonly [string, readonly [number, number], boolean])[], out: string, webDir: string | undefined, problems: string[], scenes: Scene[]): Promise<void> {
+export async function captureHouseModels(browser: Browser, viewports: readonly (readonly [string, readonly [number, number], boolean])[], out: string, webDir: string | undefined, problems: string[], scenes: Scene[]): Promise<void> {
   for (const [label, viewport, phone] of viewports) {
-    const file = `${enginePrefix(browser)}${board}-${label}-house-models.jpg`;
+    const file = `${enginePrefix(browser)}3d-${label}-house-models.jpg`;
     let c: ClientPage | undefined;
     try {
-      c = closeChecked(await openClient(browser, { recording: "", replay: true, width: viewport[0], height: viewport[1], tilt: board === "3d", webDir, board, phone }), `${file}`, problems);
+      c = closeChecked(await openClient(browser, { recording: "", replay: true, width: viewport[0], height: viewport[1], webDir, phone }), `${file}`, problems);
       for (let ms = 0; ms < HOUSE_MODELS_AT_MS; ms += 1000) {
         await c.advance(1000);
         await c.frame(false);
@@ -1197,7 +1183,7 @@ export async function captureHouseModels(browser: Browser, board: "2d" | "3d", v
       await c.page.waitForTimeout(1000);
       const frame = await c.frame();
       writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
-      const scene: Scene = { file, moment: "house-models", recording: "replay", board, viewport, tick: frame.playbackTick, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c) };
+      const scene: Scene = { file, moment: "house-models", recording: "replay", viewport, tick: frame.playbackTick, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c) };
       scenes.push(scene);
       // Its own check, the asked one; the scene's other measurements are on the record (stills.json) with every scene's.
       problems.push(...wrapProblems(scene));
@@ -1254,18 +1240,18 @@ export function queensFixture(n: number): StreamMessage[] {
 
 /**
  * The queens with 1, 4 and 10 a side at 360x800 and 1920x1080, from queensFixture: writes
- * DIR/<board>-<viewport>-queens-<n>.jpg, and fails the run where the board's area differs between the three:
+ * DIR/3d-<viewport>-queens-<n>.jpg, and fails the run where the board's area differs between the three:
  * founding a queen moves nothing of the board.
  */
-async function captureQueensRow(browser: Browser, board: "2d" | "3d", out: string, webDir: string | undefined, problems: string[]): Promise<void> {
+async function captureQueensRow(browser: Browser, out: string, webDir: string | undefined, problems: string[]): Promise<void> {
   const pre = enginePrefix(browser);
   for (const [label, vp, phone] of [["phone360x800", [360, 800], true], ["1080p", [1920, 1080], false]] as const) {
     const seen: { n: number; stage: string }[] = [];
     for (const n of QUEENS_FIXTURE_COUNTS) {
-      const file = `${pre}${board}-${label}-queens-${n}.jpg`;
+      const file = `${pre}3d-${label}-queens-${n}.jpg`;
       let c: ClientPage | undefined;
       try {
-        c = closeChecked(await openClient(browser, { recording: `queens-fixture-${n}`, width: vp[0], height: vp[1], tilt: false, webDir, board, phone }), `queens ${file}`, problems);
+        c = closeChecked(await openClient(browser, { recording: `queens-fixture-${n}`, width: vp[0], height: vp[1], webDir, phone }), `queens ${file}`, problems);
         await c.advance(RENDER_DELAY_MS + 200);
         await c.frame();
         await settleFirstImpression(c);
@@ -1280,7 +1266,7 @@ async function captureQueensRow(browser: Browser, board: "2d" | "3d", out: strin
         if (c) await c.close().catch(() => undefined);
       }
     }
-    if (new Set(seen.map((s) => s.stage)).size > 1) problems.push(`${pre}${board}-${label}-queens: the board's area changes with the queens (${seen.map((s) => `${s.n}: ${s.stage}`).join("; ")})`);
+    if (new Set(seen.map((s) => s.stage)).size > 1) problems.push(`${pre}3d-${label}-queens: the board's area changes with the queens (${seen.map((s) => `${s.n}: ${s.stage}`).join("; ")})`);
   }
 }
 
@@ -1309,13 +1295,13 @@ async function settleFirstImpression(c: ClientPage): Promise<void> {
  * The result screen whole at 360x800 (main's key, "Three ways a match
  * ends", ended 28 px off screen there): with the result up and the page at rest, every element outside the board that
  * shows text sits whole on screen, and none is set smaller than at 390x844, so nothing fits by shrinking type. Writes
- * DIR/<board>-phone360x800-result.jpg; every failure goes to problems.
+ * DIR/3d-phone360x800-result.jpg; every failure goes to problems.
  */
-export async function resultScreenWhole(browser: Browser, board: "2d" | "3d", o: { recording: string; first: number; tick: number; webDir: string | undefined }, out: string, problems: string[]): Promise<unknown> {
+export async function resultScreenWhole(browser: Browser, o: { recording: string; first: number; tick: number; webDir: string | undefined }, out: string, problems: string[]): Promise<unknown> {
   const pre = enginePrefix(browser);
-  const name = `${pre}${board}-phone360x800-result`;
+  const name = `${pre}3d-phone360x800-result`;
   const read = async (width: number, height: number, shot: string | null) => {
-    const c = await openClient(browser, { recording: o.recording, width, height, tilt: board === "3d", webDir: o.webDir, board, phone: true });
+    const c = await openClient(browser, { recording: o.recording, width, height, webDir: o.webDir, phone: true });
     try {
       let now = 0;
       const at = clockAt(o.tick, RENDER_DELAY_MS, o.first);
@@ -1386,7 +1372,7 @@ export async function resultScreenWhole(browser: Browser, board: "2d" | "3d", o:
   return { name, viewport: [360, 800], recording: o.recording, tick: o.tick, texts: small.texts.length, problems: found };
 }
 
-/** Whether this browser gives a page WebGL2 (a WebKit build may not: the capture host's renders 2D only). */
+/** Whether this browser gives a page WebGL2 (a WebKit build may not). */
 async function webGl2In(browser: Browser): Promise<boolean> {
   const context = await browser.newContext();
   try {
@@ -1397,40 +1383,40 @@ async function webGl2In(browser: Browser): Promise<boolean> {
   }
 }
 
-async function captureFirstImpression(browser: Browser, board: "2d" | "3d", out: string, webDir: string | undefined, problems: string[], scenes: Scene[]): Promise<void> {
+async function captureFirstImpression(browser: Browser, out: string, webDir: string | undefined, problems: string[], scenes: Scene[]): Promise<void> {
   const pre = enginePrefix(browser);
   for (const [label, vp, phone] of VIEWPORTS) {
     if (isWebKit(browser) && !phone) continue;
     let c: ClientPage | undefined;
     try {
-      c = closeChecked(await openClient(browser, { recording: "first-impression-fixture", width: vp[0], height: vp[1], tilt: false, webDir, board, phone }), `first impression ${board} ${label}`, problems);
+      c = closeChecked(await openClient(browser, { recording: "first-impression-fixture", width: vp[0], height: vp[1], webDir, phone }), `first impression 3d ${label}`, problems);
       const loading = await c.page.evaluate(() => {
         const panel = document.getElementById("aw-waiting")!;
         return { words: panel.textContent?.replace(/\s+/g, " ").trim() ?? "", shown: !panel.hidden };
       });
-      const loadingFile = `${board}-${label}-loading.jpg`;
+      const loadingFile = `3d-${label}-loading.jpg`;
       writeFileSync(join(out, loadingFile), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
       if (loading.words !== "Antwars Connecting…" || !loading.shown) problems.push(`${loadingFile}: first frame is not wordmark and Connecting… only (${JSON.stringify(loading)})`);
       await c.advance(RENDER_DELAY_MS);
       await c.frame();
       await settleFirstImpression(c);
       const frame = await c.frame();
-      const file = `${board}-${label}-no-agents.jpg`;
+      const file = `3d-${label}-no-agents.jpg`;
       writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
       const measurement = await c.page.evaluate(() => ({
         stage: window.__antwarCapture.boardArea(),
         gutter: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--aw-gutter")),
       }));
-      const scene: Scene = { file, moment: "first-impression", recording: "first-impression-fixture", board, viewport: vp, tick: 0, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c), firstImpression: { ...measurement, loading: { file: loadingFile, ...loading } } };
+      const scene: Scene = { file, moment: "first-impression", recording: "first-impression-fixture", viewport: vp, tick: 0, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c), firstImpression: { ...measurement, loading: { file: loadingFile, ...loading } } };
       scenes.push(scene);
       problems.push(...sceneProblems(scene));
       if (measurement.gutter !== 24) problems.push(`${file}: gutter is ${measurement.gutter}, expected 24 px`);
     } catch (e) {
-      problems.push(`first impression ${board} ${label}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+      problems.push(`first impression 3d ${label}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
     } finally {
       if (c) {
         try { await c.close(); }
-        catch (e) { problems.push(`first impression ${board} ${label}: closing client: ${String(e)}`); }
+        catch (e) { problems.push(`first impression 3d ${label}: closing client: ${String(e)}`); }
       }
     }
   }
@@ -1442,7 +1428,7 @@ function loadRecording(name: string): StreamMessage[] {
 }
 
 /**
- * A desktop's status line in the HUD (the 2D board's mode label; the deck's legend) on more than one line, each as
+ * A desktop's status line in the HUD (the deck's legend) on more than one line, each as
  * "status line: text (N lines)": it keeps one line in every state.
  */
 async function statusWraps(c: ClientPage): Promise<string[]> {
@@ -1455,7 +1441,7 @@ async function statusWraps(c: ClientPage): Promise<string[]> {
       return tops.length;
     };
     if (!(window.innerWidth >= 1280 && window.innerHeight > 500)) return [];
-    return [...document.querySelectorAll<HTMLElement>(".d2-mode-label, .d1-legend")].filter((e) => (e.textContent ?? "") !== "" && lines(e) > 1).map((e) => `status line: ${e.textContent ?? ""} (${lines(e)} lines)`);
+    return [...document.querySelectorAll<HTMLElement>(".d1-legend")].filter((e) => (e.textContent ?? "") !== "" && lines(e) > 1).map((e) => `status line: ${e.textContent ?? ""} (${lines(e)} lines)`);
   });
 }
 
@@ -1468,15 +1454,14 @@ function boardShareOf(c: ClientPage): Promise<number> {
 }
 
 /**
- * The HUD showing a selected ant or agent: the 2D board's card for an ant outside any squad or the agent's open row
- * (ui/hud.ts paintCard, ui/agents.ts), or the deck's selection (ui/deck/pane.ts).
+ * The HUD showing a selected ant or agent: the deck's selection (ui/deck/pane.ts).
  */
-const SELECTION_SHOWN = ".d2-card:not([hidden]), .d2-agent-item.is-open, .d1-selected:not([hidden])";
+const SELECTION_SHOWN = ".d1-selected:not([hidden])";
 
 /**
  * The board area's corners, each STAGE_INSET px in, that lie off the board: the board's four
- * corners projected through the board's own camera make its outline on the screen, a rectangle on the 2D board and a
- * trapezoid on the tilted 3D one; a corner outside it would show the page's colour. Empty when the board fills its area.
+ * corners projected through the board's own camera make its outline on the screen, a trapezoid in the
+ * tilted view; a corner outside it would show the page's colour. Empty when the board fills its area.
  */
 async function stageCornersOffBoard(c: ClientPage): Promise<string[]> {
   return c.page.evaluate(([mapW, mapH, inset]) => {
@@ -1502,12 +1487,12 @@ const AREA_VIEWPORTS = [[1920, 1080, false], [1366, 768, false], [390, 844, true
 
 /**
  * The board's on-screen area at each of the report's sizes: the board area's width and height at playback tick
- * `tick` of the recording, on this board, as rendered by this checkout's client or by --dist's older build.
+ * `tick` of the recording, as rendered by this checkout's client or by --dist's older build.
  */
-async function boardAreas(browser: Browser, o: { recording: string; tick: number; first: number; webDir: string | undefined; board: "2d" | "3d"; rules: Parameters<typeof openClient>[1]["rules"] }, problems: string[]) {
+async function boardAreas(browser: Browser, o: { recording: string; tick: number; first: number; webDir: string | undefined; rules: Parameters<typeof openClient>[1]["rules"] }, problems: string[]) {
   const areas: { viewport: [number, number]; stage: { width: number; height: number; area: number } }[] = [];
   for (const [width, height, phone] of AREA_VIEWPORTS) {
-    const c = closeChecked(await openClient(browser, { recording: o.recording, width, height, tilt: o.board === "3d", webDir: o.webDir, board: o.board, phone, rules: o.rules }), `board area ${o.board} ${width}x${height}`, problems);
+    const c = closeChecked(await openClient(browser, { recording: o.recording, width, height, webDir: o.webDir, phone, rules: o.rules }), `board area 3d ${width}x${height}`, problems);
     try {
       const target = clockAt(o.tick, RENDER_DELAY_MS, o.first);
       for (let now = 0; now < target;) {
@@ -1523,7 +1508,7 @@ async function boardAreas(browser: Browser, o: { recording: string; tick: number
       });
       const stage = { width: Math.round(s.width), height: Math.round(s.height), area: Math.round(s.width * s.height) };
       areas.push({ viewport: [width, height], stage });
-      console.log(`board area ${o.board} ${width}x${height}: stage ${stage.width}x${stage.height} = ${stage.area} px²`);
+      console.log(`board area 3d ${width}x${height}: stage ${stage.width}x${stage.height} = ${stage.area} px²`);
     } finally {
       await c.close();
     }
