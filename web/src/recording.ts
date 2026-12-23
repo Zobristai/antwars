@@ -109,6 +109,8 @@ export interface Recording {
 export interface RecordingOptions {
   /** Only explicit replay pages opt in; live stand-ins keep their original stream and clocks. */
   controls?: boolean;
+  /** The position handed over by a replay page on a recovery reload. */
+  resumeAtMs?: number;
   /** Recorded terminal tick, not setup.matchTicks (which is only the time limit). */
   endTick?: (signal: AbortSignal) => Promise<number | null>;
   /** Applied to every played message in order, once settled; null plays the recording as it is. */
@@ -306,8 +308,11 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   let real: number | null = null;
   let deliveredAt = 0;
   let rate: PlaybackRate = 1;
-  let generation = 0;
-  let seekTo: number | null = null;
+  // Rebuild on the initial download, before the length is known. As on a scrubber seek, a new
+  // generation keeps intermediate frames off screen and take() stops at the target or EOF.
+  const resume = options.controls ? options.resumeAtMs ?? 0 : 0;
+  let seekTo = resume > 0 && Number.isFinite(resume) ? resume + RENDER_DELAY_MS : null;
+  let generation = seekTo === null ? 0 : 1;
   const notify = () => { changed?.(); changed = null; };
   const duration = () => firstTick === null || endTick === null ? null : (endTick - firstTick) * TICK_MS;
   let recordedEnd: Promise<number | null> | null = null;
