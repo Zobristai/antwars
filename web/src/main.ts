@@ -227,7 +227,7 @@ window.__antwar = {
  * No board (webgl2.ts runBoard): the rest of the page still works — the stream or recording is read as a board would
  * read it, the overlays mount and follow playback (the score, the timeline, the agents, the rules). Without WebGL2 the
  * needs-WebGL message (`message`, web/index.html's waiting panel) stands where the board would be. With `message` null
- * the 3D board failed: the waiting panel stands until the first frame, as with a board, and the board's area is empty.
+ * the 3D board failed: the waiting panel stands until the first frame, as with a board, then boardFailedPanel (webgl2.ts).
  */
 async function startWithoutBoard(message: HTMLElement | null): Promise<void> {
   // The HUD remains usable without a GPU; mask loading needs no renderer.

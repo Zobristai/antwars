@@ -1,5 +1,5 @@
 // What stands in the board's place when the 3D board cannot run, on the built site in a real browser: the needs-WebGL
-// message without WebGL, one reload after a lost graphics context, and an empty area once the board has failed. In
+// message without WebGL, one reload after a lost graphics context, and the couldn't-start sentence once the board has failed. In
 // every case the rest of the replay works, at the same position.
 import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -74,12 +74,19 @@ const boardArea = (page: Page) => page.evaluate(() => {
   return { words, canvases: document.querySelectorAll("canvas").length, width: area.x1 - area.x0 };
 });
 
-/** The page runs without a board at `ms`: nothing in the board's area, and the score, slider and speed work. */
+/** The page runs without a board at `ms`: only the couldn't-start sentence in the board's area, and the score, slider and speed work. */
 async function worksWithoutBoard(page: Page, ms: number) {
   await page.locator(".d1-hud").waitFor({ state: "visible" });
   await landed(page, ms);
   const area = await boardArea(page);
-  expect(area).toMatchObject({ words: [], canvases: 0 });
+  expect(area).toMatchObject({ words: ["The 3D board couldn't start in this browser. Try reloading."], canvases: 0 });
+  // Whole, over the board's window, and in the needs-WebGL message's panel style.
+  expect(await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>(".d1-frame > .aw-waiting")!, p = panel.getBoundingClientRect(), w = document.querySelector(".d1-window")!.getBoundingClientRect();
+    const style = getComputedStyle(panel);
+    return { inside: p.left >= w.left && p.right <= w.right && p.top >= w.top && p.bottom <= w.bottom, whole: panel.scrollHeight <= panel.clientHeight,
+      align: style.textAlign, filled: style.backgroundColor !== "rgba(0, 0, 0, 0)", outlined: style.boxShadow !== "none" };
+  })).toEqual({ inside: true, whole: true, align: "left", filled: true, outlined: true });
   expect(area.width).toBeGreaterThan(300);
   expect(await page.locator("#aw-waiting").isVisible()).toBe(false);
   await scored(page);
@@ -140,7 +147,7 @@ it("an old 2D link opens the 3D board, with no control or link for another board
   } finally { await close(); }
 }, TIMEOUT);
 
-it("a lost graphics context reloads once on 3D at the same position; lost again, the board's area is empty", async () => {
+it("a lost graphics context reloads once on 3D at the same position; lost again, the board's area says it couldn't start", async () => {
   const { page, documents, close } = await open(withWebgl, 390);
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
@@ -156,7 +163,7 @@ it("a lost graphics context reloads once on 3D at the same position; lost again,
   } finally { await close(); }
 }, TIMEOUT);
 
-it("a board that throws while running leaves its area empty at the same position, and the viewer's own refresh tries 3D again", async () => {
+it("a board that throws while running says it couldn't start, at the same position, and the viewer's own refresh tries 3D again", async () => {
   const { page, close } = await open(withWebgl, 390);
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
@@ -174,7 +181,7 @@ it("a board that throws while running leaves its area empty at the same position
   } finally { await close(); }
 }, TIMEOUT);
 
-it("a board that fails to start leaves its area empty", async () => {
+it("a board that fails to start says so in its area", async () => {
   // The WebGL2 probe passes; the board's own context is refused.
   const { page, close } = await open(withWebgl, 390, page => page.addInitScript(() => {
     const real = HTMLCanvasElement.prototype.getContext;
@@ -190,7 +197,7 @@ it("a board that fails to start leaves its area empty", async () => {
   } finally { await close(); }
 }, TIMEOUT);
 
-it("a board whose code fails to download is retried in one fresh document, then leaves its area empty", async () => {
+it("a board whose code fails to download is retried in one fresh document, then its area says it couldn't start", async () => {
   const { page, documents, close } = await open(withWebgl, 390, page => page.route("**/assets/main3d-*", route => route.abort()));
   try {
     await seek(page, SEEK_MS);

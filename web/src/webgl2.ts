@@ -4,7 +4,7 @@
  * - The board needs WebGL2. Without it no board starts: the page says the game view needs WebGL where the board would
  *   be, logs nothing, and the client's ready promise rejects with that reason (no error with WebGL off).
  * - A board that fails to load twice (3d-recovery.ts), fails to start, throws while running, or loses its graphics
- *   context again within LOST_AGAIN_MS leaves its area empty (BOARD_FAILED_TEXT). The error is logged and ready rejects.
+ *   context again within LOST_AGAIN_MS leaves BOARD_FAILED_TEXT in its area. The error is logged and ready rejects.
  * - A first lost context reloads the page on 3D at the same match and position (source.ts). A board that is only too
  *   slow stays, at the lowest quality (web/src/board3d/quality.ts).
  * - In every case the rest of the page works. An old link's board parameter is ignored.
@@ -31,7 +31,7 @@ export interface Starters {
   start3d(): Promise<void>;
   /** Put the needs-WebGL message on the page, and run the rest of it. */
   show(): void;
-  /** Run the page with its board area empty: the 3D board failed, in this document or the one before it. */
+  /** Run the page with BOARD_FAILED_TEXT in the board's area: the 3D board failed, in this document or the one before it. */
   startWithoutBoard(): void;
   log(e: unknown): void;
   /** Reject the client's ready promise. */
@@ -77,17 +77,17 @@ export function reloadAfterContextLoss(view: Pick<Window, "sessionStorage">): bo
   } catch { return false; }
 }
 
-/** What the board's area says when the 3D board failed though WebGL works: nothing. A sentence set here shows there. */
-export const BOARD_FAILED_TEXT = "";
+/** What the board's area says when the 3D board failed though WebGL works. */
+export const BOARD_FAILED_TEXT = "The 3D board couldn't start in this browser. Try reloading.";
 
-/** The panel for the board's area when the 3D board failed (BOARD_FAILED_TEXT); hidden while there is nothing to say. */
+/** The panel for the board's area when the 3D board failed, styled as the needs-WebGL message (index.html .aw-waiting). */
 export function boardFailedPanel(doc: Document): HTMLElement {
   const panel = doc.createElement("div");
   panel.className = "aw-waiting";
   const text = doc.createElement("p");
   text.textContent = BOARD_FAILED_TEXT;
   panel.append(text);
-  panel.hidden = !BOARD_FAILED_TEXT;
+  panel.setAttribute("role", "alert");
   return panel;
 }
 
