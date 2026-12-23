@@ -60,7 +60,7 @@ it.each([1280, 390])("fits seven Free-for-all records and opens their recent rep
       expect(r.stripWidth).toBe(150);
       expect(r.segments.map(s => s.n)).toEqual(expected.entries[i].places);
       expect(r.segments.every(s => s.width >= 20)).toBe(true);
-      expect(r.chips).toEqual(expected.entries[i].form.map(f => [String(f.place), `/?replay=${f.replayId}&board=2d`]));
+      expect(r.chips).toEqual(expected.entries[i].form.map(f => [String(f.place), `/?replay=${f.replayId}`]));
       if (width === 390) { expect(r.chipsBelow).toBe(true); expect(r.chipSize).toEqual([40, 44]); }
     });
     expect(measure[0].segments[3].n).toBe(0);

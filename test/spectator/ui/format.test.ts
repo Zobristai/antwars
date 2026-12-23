@@ -99,9 +99,9 @@ describe("score plate: progress toward each way to win", () => {
 });
 
 describe("links", () => {
-  it("carries the chosen board between pages without overriding a link's own, and nothing else", () => {
-    expect(keep("/?page=matches", "?invite=x&board=2d&state=lead")).toBe("/?page=matches&board=2d");
-    expect(keep("/?replay=a&board=3d", "?board=2d")).toBe("/?replay=a&board=3d");
+  it("carries nothing between pages: an old link's board choice stops where it was opened", () => {
+    expect(keep("/?page=matches", "?invite=x&board=2d&state=lead")).toBe("/?page=matches");
+    expect(keep("/?replay=a#mark", "?board=3d")).toBe("/?replay=a#mark");
     expect(keep("/", "")).toBe("/");
   });
   it("switches the board both ways and keeps every other parameter", () => {
@@ -160,7 +160,7 @@ describe("matches rows", () => {
     const rows = recordingRows(view, "?board=2d");
     expect(rows.map(r => r.id)).toEqual(["2026-10-23T03-36-00-000Z-6", "2026-10-20T22-00-00-000Z-1"]);
     expect(rows[0]).toMatchObject({ result: "Lake Hodges Colony won", models: "Very Large Colony: saved model · Lake Hodges Colony: other model", record: "Record complete" });
-    expect(rows[0]!.href).toBe("/?replay=2026-10-23T03-36-00-000Z-6&board=2d");
+    expect(rows[0]!.href).toBe("/?replay=2026-10-23T03-36-00-000Z-6");
 
   });
   it("lists no match known never joined, a played match nobody joined included, and keeps a record whose seats are partial or unknown", () => {
@@ -238,7 +238,7 @@ describe("matches rows", () => {
     expect(withUnits("Rated match · 300 s behind · 2 HP · 12 seconds")).toBe("Rated match · 300 s behind · 2 HP · 12 seconds");
   });
   it("links a live row to the existing watch address and dates only real instants", () => {
-    expect(liveRow({ lobbyId: "L1", startedAt: Date.UTC(2026, 9, 23, 3, 36), rated: true, delaySeconds: 300, colonies: [[], []] }, "?board=2d&invite=x").href).toBe("/?lobby=L1&watch=1&board=2d");
+    expect(liveRow({ lobbyId: "L1", startedAt: Date.UTC(2026, 9, 23, 3, 36), rated: true, delaySeconds: 300, colonies: [[], []] }, "?board=2d&invite=x").href).toBe("/?lobby=L1&watch=1");
     expect(utcStamp("2026-10-23T03:36:00.000Z")).toBe("23 Oct 2026 · 03:36 UTC");
     expect(utcStamp("soon")).toBeNull();
   });

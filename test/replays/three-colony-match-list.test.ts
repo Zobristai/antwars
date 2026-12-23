@@ -97,7 +97,7 @@ describe("three-colony recordings", () => {
     // Only the winner's slot carries its colony's colour; the others are neutral.
     expect(slots.filter(slot => slot.style.properties.has("--rec-win"))).toEqual([slots[3]]);
     expect(rows[0]!.byClass("d1p-rec-type")[0]!.textContent).toBe("Unranked 1v1v1");
-    expect(rows[0]!.byClass("d1p-rec-replay")[0]!.href).toBe(`/?replay=${QUADRANTS}&board=2d`);
+    expect(rows[0]!.byClass("d1p-rec-replay")[0]!.href).toBe(`/?replay=${QUADRANTS}`);
   });
 
   it("preserves draw and partial summaries and counts seats in the third colony", () => {
