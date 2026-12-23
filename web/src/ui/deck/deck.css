@@ -149,7 +149,6 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d1 { visibility: 
 .d1-btn:hover { background: var(--aw-raise-hover); color: var(--aw-ink-bright); }
 .d1-btn svg { display: block; }
 .d1-btn > svg { width: calc(16em / 18); height: calc(16em / 18); }
-.d1-btn-board { font-size: var(--aw-text-meta); font-weight: 700; letter-spacing: 0.02em; }
 /* An explicit replay's own speed and position controls (replay-controls.ts), just before the board controls:
    pushed against them, 8px apart. */
 .d1-transport { display: flex; align-items: center; margin: 0 -4px 0 auto; }
