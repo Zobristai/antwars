@@ -113,7 +113,7 @@ describe("entrypoint wiring", () => {
     expect(three).toContain("if (gaveUp) return");
     expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');
     expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
-    expect(main).toContain("contextLost, failed: reloadWithoutBoard, keepMatch: (keep) => { handOver = keep; }, isRecoveryReload: () => recovering");
+    expect(main).toContain("contextLost, failed: reloadWithoutBoard, keepMatch: (matchId, keep) => { shownMatch = matchId; handOver = keep; }, isRecoveryReload: () => recovering");
     // Nothing starts the 2D board.
     expect(main).not.toMatch(/(?<!async function )\bstart\(/);
   });

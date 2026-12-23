@@ -4,7 +4,7 @@
  * - The board needs WebGL2. Without it no board starts: the page says the game view needs WebGL where the board would
  *   be, logs nothing, and the client's ready promise rejects with that reason (no error with WebGL off).
  * - A board that fails to load twice (3d-recovery.ts), fails to start, throws while running, or loses its graphics
- *   context again within LOST_AGAIN_MS leaves BOARD_FAILED_TEXT in its area. The error is logged and ready rejects.
+ *   context again on the same match within LOST_AGAIN_MS leaves BOARD_FAILED_TEXT in its area. The error is logged and ready rejects.
  *   So does a page with no WebGL2 context left after such a failure: WebGL worked, so it does not say WebGL is off.
  * - A first lost context reloads the page on 3D at the same match and position (source.ts). A board that is only too
  *   slow stays, at the lowest quality (web/src/board3d/quality.ts).
@@ -67,31 +67,43 @@ export async function runBoard(params: URLSearchParams, s: Starters): Promise<vo
   }
 }
 
-/** When this tab's board last lost its graphics context, on the wall clock. */
+/** This tab's last lost graphics context (ContextLoss). */
 export const CONTEXT_LOST_KEY = "antwar-context-lost";
-/** A context lost again this soon is not worth another reload. */
+/** A match's context lost again this soon is not worth another reload. */
 export const LOST_AGAIN_MS = 60_000;
+/** The match on the board (null before its source opened, or when it has no id), the page's address, and the wall clock. */
+interface ContextLoss { match: string | null; address: string; at: number }
 
-/** Whether the last recorded loss was within LOST_AGAIN_MS; throws without storage. */
-const lostWithin = (storage: Storage, now: number): boolean => {
-  const last = storage.getItem(CONTEXT_LOST_KEY);
-  return last !== null && Math.abs(now - Number(last)) < LOST_AGAIN_MS;
-};
+/** The last recorded loss, if it was within LOST_AGAIN_MS; throws without storage. */
+function lastLoss(storage: Storage, now: number): ContextLoss | null {
+  const raw = storage.getItem(CONTEXT_LOST_KEY);
+  if (raw === null) return null;
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return null; }
+  if (typeof value !== "object" || value === null || !("match" in value) || (value.match !== null && typeof value.match !== "string") ||
+    !("address" in value) || typeof value.address !== "string" || !("at" in value) || typeof value.at !== "number" ||
+    !(Math.abs(now - value.at) < LOST_AGAIN_MS)) return null;
+  return { match: value.match, address: value.address, at: value.at };
+}
 
-/** Whether this tab's board lost its graphics context within LOST_AGAIN_MS; false when storage cannot say. */
+/** Whether this tab's board lost its graphics context within LOST_AGAIN_MS, whatever the match: WebGL worked until then.
+ * False when storage cannot say. */
 export function lostContextLately(view: Pick<Window, "sessionStorage">): boolean {
-  try { return lostWithin(view.sessionStorage, wallClockNow()); } catch { return false; }
+  try { return lastLoss(view.sessionStorage, wallClockNow()) !== null; } catch { return false; }
 }
 
 /**
- * Note a lost graphics context; whether to reload the board for it: not when one was lost within LOST_AGAIN_MS. Without
- * storage nothing can tell a second loss from the first, so it never reloads, rather than reload for ever.
+ * Note a lost graphics context; whether to reload the board for it: not when the same match's was lost within
+ * LOST_AGAIN_MS. A loss before the match was known is told by the page's address: were it never the same as a loss on
+ * the opened match, losses that alternate between the two would reload for ever. Without storage nothing can tell a
+ * second loss from the first, so it never reloads.
  */
-export function reloadAfterContextLoss(view: Pick<Window, "sessionStorage">): boolean {
+export function reloadAfterContextLoss(view: Pick<Window, "sessionStorage" | "location">, match: string | null): boolean {
   try {
-    const now = wallClockNow();
-    const again = lostWithin(view.sessionStorage, now);
-    view.sessionStorage.setItem(CONTEXT_LOST_KEY, String(now));
+    const at = wallClockNow(), address = view.location.pathname + view.location.search;
+    const last = lastLoss(view.sessionStorage, at);
+    const again = last !== null && (last.match !== null && match !== null ? last.match === match : last.address === address);
+    view.sessionStorage.setItem(CONTEXT_LOST_KEY, JSON.stringify({ match, address, at } satisfies ContextLoss));
     return !again;
   } catch { return false; }
 }

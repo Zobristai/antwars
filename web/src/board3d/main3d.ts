@@ -111,8 +111,8 @@ export interface Client3d {
   contextLost: (why: string) => void;
   /** The board threw while running: replaces this document with the page without a board. */
   failed: (why: string) => void;
-  /** Takes how to hand a live match to the document that replaces this one, once there is one to hand over. */
-  keepMatch: (keep: () => void) => void;
+  /** Takes the opened match's id (source.ts matchId) and how to hand a live match to the document that replaces this one. */
+  keepMatch: (matchId: string | null, keep: () => void) => void;
   /** Whether this document is being replaced because its board failed, so its place is kept (source.ts). */
   isRecoveryReload: () => boolean;
 }
@@ -164,7 +164,7 @@ export async function start3d(client: Client3d): Promise<void> {
   const input = await openSource(params, clock, document, client.rejectReady, { isRecoveryReload: client.isRecoveryReload });
   if (!input) return;
   // Before anything else can fail: a start that fails from here keeps the match too.
-  client.keepMatch(() => input.prepareFallback());
+  client.keepMatch(input.matchId, () => input.prepareFallback());
   const { replay, feed, head, source, linkState } = input;
   let playback = new Playback({ live: !input.recorded });
   const frames = new ReplayFrames();

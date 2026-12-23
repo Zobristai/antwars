@@ -94,6 +94,8 @@ export type SourceArrival = Arrival & (
 export interface SpectatorSource {
   readonly replay: boolean;
   readonly storedId: string | null;
+  /** The match on the page: the replay's stored id, else the live lobby's; null for a bundled recording or a local match. */
+  readonly matchId: string | null;
   /** Immutable delay from the selected catalog entry or explicit lobby status. */
   readonly delaySeconds?: number;
   readonly head: StreamMessage;
@@ -540,6 +542,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     return {
       get delaySeconds() { return delaySeconds; },
       replay: replay || fallback !== null, storedId, head,
+      matchId: (replay || fallback !== null ? storedId : liveLobbyId) ?? null,
       source: replay ? `replay ${path}` : fallback ? `replay ${replayPath(new URLSearchParams({ replay: storedId! }))} (no live match: ${fallback})` : name ? `recording ${name}` : path!,
       recorded: replay || legacy !== null || fallback !== null,
       recording, feed: fallback ? null : feed,

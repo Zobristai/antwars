@@ -236,7 +236,7 @@ it("retains legacy recording tick timestamps and direct clock without constructi
   const reject = vi.fn();
   const source = (await openSource(new URLSearchParams({ recording: "bench" }), { now: () => 999 }, documentPort().doc, reject))!;
   try {
-    expect(source.recorded).toBe(true);
+    expect([source.recorded, source.matchId]).toEqual([true, null]);
     expect(source.feed).toBeNull();
     expect(source.take(750).map(({ kind, m, at }) => [kind, m.tick, at])).toEqual(messages.slice(0, 8).map((m, i) => ["recorded", m.tick, i * 100]));
     expect(source.now(750)).toBe(750);
@@ -346,7 +346,7 @@ it("a public replay shares its own replay link; a lobby's recording shares none,
     const { doc } = documentPort();
     Object.assign(doc.defaultView!, { location: { hash: "", origin: "https://antwars.example" } });
     const source = (await openSource(new URLSearchParams(params), { now: () => 0 }, doc, vi.fn()))!;
-    try { expect(source.share).toBe(share); } finally { source.close(); }
+    try { expect([source.share, source.matchId]).toEqual([share, id]); } finally { source.close(); }
   }
 });
 
@@ -393,7 +393,7 @@ it.each([false, true])("preserves a finishing selected lobby through fallback, c
   const h = handoverClient(automatic);
   try {
     const first = (await h.open())!;
-    expect(first.recorded).toBe(false);
+    expect([first.recorded, first.matchId]).toEqual([false, "selected"]);
     first.prepareFallback(); first.close(); h.finish();
     expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(true);
     const resumed = (await h.open())!;
@@ -508,7 +508,7 @@ it("a local match's page plays /watch/live/local without the catalog, saying the
     expect(source.recorded).toBe(false);
     expect(source.head.full).not.toBeNull();
     expect(source.head.full!.result).toBeNull();
-    expect(source.share).toBeNull();
+    expect([source.share, source.matchId]).toEqual([null, null]);
     // The one local match stays on screen: no move to another match.
     source.nextMatch();
     expect(location.reload).not.toHaveBeenCalled();
@@ -679,7 +679,7 @@ it.each(["recovery reload", "ordinary refresh"])("a bare replay link keeps its m
   let newest = older;
   const t = replayTab(() => newest);
   const first = await t.page({ replay: "" }, { isRecoveryReload: () => !refresh });
-  expect(first.source.storedId).toBe(older);
+  expect([first.source.storedId, first.source.matchId]).toEqual([older, older]);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(1000);
   await t.settle(first.source);

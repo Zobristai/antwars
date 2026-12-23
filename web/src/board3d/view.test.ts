@@ -87,7 +87,8 @@ describe("a lost graphics context", () => {
       getItem: (key: string) => { if (o.broken === "read") throw new Error("denied"); return saved.get(key) ?? null; },
       setItem: (key: string, value: string) => { if (o.broken) throw new Error("denied"); saved.set(key, value); },
     };
-    return { saved, view: { sessionStorage: storage as unknown as Storage } };
+    const location = { pathname: "/", search: "?watch=1" } as Location;
+    return { saved, location, view: { sessionStorage: storage as unknown as Storage, location } };
   }
 
   it("reloads the board once, not again within a minute of the last loss, and again after that", () => {
@@ -95,28 +96,54 @@ describe("a lost graphics context", () => {
     try {
       const { view } = tab();
       expect(lostContextLately(view)).toBe(false);
-      expect(reloadAfterContextLoss(view)).toBe(true);
+      expect(reloadAfterContextLoss(view, "one")).toBe(true);
       vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
       expect(lostContextLately(view)).toBe(true);
-      expect(reloadAfterContextLoss(view)).toBe(false);
+      expect(reloadAfterContextLoss(view, "one")).toBe(false);
       // Measured from the last loss, not from the last reload.
       vi.advanceTimersByTime(LOST_AGAIN_MS - 1);
-      expect(reloadAfterContextLoss(view)).toBe(false);
+      expect(reloadAfterContextLoss(view, "one")).toBe(false);
       vi.advanceTimersByTime(LOST_AGAIN_MS);
       expect(lostContextLately(view)).toBe(false);
-      expect(reloadAfterContextLoss(view)).toBe(true);
+      expect(reloadAfterContextLoss(view, "one")).toBe(true);
     } finally { vi.useRealTimers(); }
   });
 
   it.each(["read", "write"] as const)("never reloads when storage cannot be %s: a second loss could not be told from the first", broken => {
-    expect(reloadAfterContextLoss(tab({ broken }).view)).toBe(false);
+    expect(reloadAfterContextLoss(tab({ broken }).view, "one")).toBe(false);
     expect(lostContextLately(tab({ broken }).view)).toBe(false);
   });
 
-  it("reloads over a malformed record", () => {
+  it("counts a loss on another match as a first one, on the same page (Watch) or another", () => {
+    const { view, location } = tab();
+    expect(reloadAfterContextLoss(view, "one")).toBe(true);
+    expect(reloadAfterContextLoss(view, "two")).toBe(true);
+    location.search = "?replay=three";
+    expect(reloadAfterContextLoss(view, "three")).toBe(true);
+    // The browser that refuses this page a context did give one within the minute, whichever match had it.
+    expect(lostContextLately(view)).toBe(true);
+  });
+
+  it("knows the same match at another address", () => {
+    const { view, location } = tab();
+    expect(reloadAfterContextLoss(view, "one")).toBe(true);
+    location.search = "?lobby=one";
+    expect(reloadAfterContextLoss(view, "one")).toBe(false);
+  });
+
+  it.each([[null, "one"], ["one", null], [null, null]])("goes by the page's address when a loss came before its match was known (%s, then %s)", (first, second) => {
+    const here = tab(), elsewhere = tab();
+    expect(reloadAfterContextLoss(here.view, first)).toBe(true);
+    expect(reloadAfterContextLoss(here.view, second)).toBe(false);
+    expect(reloadAfterContextLoss(elsewhere.view, first)).toBe(true);
+    elsewhere.location.search = "?replay=other";
+    expect(reloadAfterContextLoss(elsewhere.view, second)).toBe(true);
+  });
+
+  it.each(["not a record", "1000000", "null", '{"at":1}'])("reloads over a malformed record: %s", record => {
     const { view, saved } = tab();
-    saved.set(CONTEXT_LOST_KEY, "not a time");
-    expect(reloadAfterContextLoss(view)).toBe(true);
+    saved.set(CONTEXT_LOST_KEY, record);
+    expect(reloadAfterContextLoss(view, "one")).toBe(true);
   });
 });
 

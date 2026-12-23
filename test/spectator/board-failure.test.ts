@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { unpackMessages } from "../../src/live/snapshot.ts";
 import { sseFrame } from "../../src/live/hub.ts";
-import { boardReadiness, FREE_FOR_ALL_REPLAY, viewport } from "../../web/render-check/check.ts";
+import { boardReadiness, FREE_FOR_ALL_REPLAY, GROUPED_SEATS_REPLAY, viewport } from "../../web/render-check/check.ts";
 import { ORIGIN, readFixtures, readSnapshot, serveSite } from "../../web/render-check/serve.ts";
 import { retry3dUrl, withoutBoardUrl } from "../../web/src/3d-recovery.ts";
 import { PAGE_COPY } from "../../web/src/story.ts";
@@ -163,6 +163,9 @@ it("an old 2D link opens the 3D board, with no control or link for another board
   } finally { await close(); }
 }, TIMEOUT);
 
+/** A lost context as the page records it, on the replay's own page. */
+const loss = (replay: string, at: number) => ({ match: replay, address: `/?replay=${replay}`, at });
+
 it("a lost graphics context reloads on 3D at the same position, and is remembered", async () => {
   const { page, documents, close } = await open(withWebgl, 390);
   try {
@@ -173,13 +176,13 @@ it("a lost graphics context reloads on 3D at the same position, and is remembere
     expect(await renderer(page)).toMatch(/^babylon /);
     await landed(page, SEEK_MS);
     expect(documents).toEqual([address, address]);
-    expect(await page.evaluate(key => sessionStorage.getItem(key), CONTEXT_LOST_KEY)).toBe(String(NOW.getTime()));
+    expect(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), CONTEXT_LOST_KEY)).toEqual(loss(FREE_FOR_ALL_REPLAY, NOW.getTime()));
   } finally { await close(); }
 }, TIMEOUT);
 
 it("a graphics context lost again within a minute is not reloaded on 3D: the board's area says it couldn't start, at the same position", async () => {
   // The loss the page before this one remembered.
-  const { page, documents, close } = await open(withWebgl, 390, page => page.addInitScript(([key, at]) => sessionStorage.setItem(key!, at!), [CONTEXT_LOST_KEY, String(NOW.getTime() - 59_000)]));
+  const { page, documents, close } = await open(withWebgl, 390, page => page.addInitScript(([key, at]) => sessionStorage.setItem(key!, at!), [CONTEXT_LOST_KEY, JSON.stringify(loss(FREE_FOR_ALL_REPLAY, NOW.getTime() - 59_000))]));
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
     await seek(page, SEEK_MS);
@@ -188,6 +191,20 @@ it("a graphics context lost again within a minute is not reloaded on 3D: the boa
     await worksWithoutBoard(page, SEEK_MS);
     expect(documents).toEqual([address, withoutBoardUrl(address)]);
     expect(page.url()).toBe(address);
+  } finally { await close(); }
+}, TIMEOUT);
+
+it("a graphics context lost on the next replay opened in the tab within a minute is that replay's first: it reloads on 3D", async () => {
+  const { page, documents, close } = await open(withWebgl, 390);
+  try {
+    for (const replay of [FREE_FOR_ALL_REPLAY, GROUPED_SEATS_REPLAY]) {
+      const address = `${ORIGIN}/?replay=${replay}`;
+      if (page.url() !== address) await page.goto(address);
+      expect(await renderer(page)).toMatch(/^babylon /);
+      await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+      expect(await renderer(page)).toMatch(/^babylon /);
+      expect(documents.splice(0)).toEqual([address, address]);
+    }
   } finally { await close(); }
 }, TIMEOUT);
 
