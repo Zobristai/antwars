@@ -25,7 +25,7 @@ it("moves the board into the match panel when browser text doubles on an open re
     const load = async (size: 16 | 32) => {
       const page = await context.newPage();
       const cdp = await applyTextSize(page, size);
-      await page.goto(`${ORIGIN}/?replay=${GROUPED_SEATS_REPLAY}&board=2d&capture=1`);
+      await page.goto(`${ORIGIN}/?replay=${GROUPED_SEATS_REPLAY}&capture=1`);
       // In capture mode playback advances only when asked. The waiting panel hides the HUD until its first match frame.
       await page.locator(".d1-hud").waitFor({ state: "attached", timeout: 8_000 });
       await page.waitForFunction(() => window.__antwar.frame(false).playbackTick > 0, undefined, { timeout: 5_000 });
@@ -39,7 +39,7 @@ it("moves the board into the match panel when browser text doubles on an open re
 
     const { page, cdp } = await load(16), initial = await layout(page);
     expect(initial).toMatchObject({ textSize: "16px", joined: false, boardInPanel: false });
-    const control = page.locator(".d1-btn-board");
+    const control = page.locator('.d1-btn[aria-label="Zoom in"]');
     await control.evaluate(el => (el as HTMLElement).focus({ preventScroll: true }));
     // Only the browser font setting changes; no navigation, viewport resize, or scroll.
     await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });

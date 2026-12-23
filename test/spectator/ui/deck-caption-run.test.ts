@@ -104,7 +104,7 @@ async function laidOut(event: "long" | "short", font: string) {
         caption: box(cap), when: box(cap.querySelector(".d1-cap-when")!), text: box(text), firstWord: box(first), firstText: first.toString(),
         textLines: new Set([...text.getClientRects()].map(r => Math.round(r.top))).size, whoLines: new Set([...cap.querySelector(".d1-cap-who")!.getClientRects()].map(r => Math.round(r.top))).size,
         whatTop: box(what).top, cut, words: cap.textContent!.replace(/\s+/g, " "),
-        zoomIn: box(document.querySelector('.d1-btn[aria-label="Zoom in"]')!), board: box(document.querySelector(".d1-btn-board")!),
+        zoomIn: box(document.querySelector('.d1-btn[aria-label="Zoom in"]')!),
       };
     });
     const tooltipAt = async (x: number, y: number) => {
@@ -140,8 +140,7 @@ describe("the deck caption at 1280 px with 200% zoom", () => {
       expect(m.overName).toBe(colonyNameNote(DRAWN[1]));
       // The board controls stay whole and inside the frame's 628 px edge.
       expect(m.zoomIn.right).toBeLessThanOrEqual(628);
-      expect(m.board.right).toBeLessThanOrEqual(628);
-      expect(m.board.left).toBeGreaterThanOrEqual(0);
+      expect(m.zoomIn.left).toBeGreaterThanOrEqual(0);
     });
     it(`shows a caption that fits in full with its time first, in ${font}`, async () => {
       const m = await laidOut("short", font);

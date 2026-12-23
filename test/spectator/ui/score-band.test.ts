@@ -155,7 +155,7 @@ describe("one Score Band for every match", () => {
       for (let i = 0; i < 8; i++) expect(rows.some(r => r.getAttribute("aria-label")?.includes(`player-${i}`))).toBe(true);
       expect(host.byClass("d1-member").filter(visible)).toHaveLength(8);
       expect(host.byClass("sb-gauge").filter(visible)).toHaveLength(3);
-      expect(host.byClass("d1-btn-board")[0]!.textContent).toBe(board === "2d" ? "3D" : "2D");
+      expect(host.byClass("d1-controls")[0]!.children.map(c => c.tag)).toEqual(["button", "button", "button"]);
     });
   }
   it("keeps complete field-limit names and models in the text, hover titles and row accessibility", () => {
@@ -325,14 +325,14 @@ describe("one Score Band for every match", () => {
     expect(frame.children.map(c => c.className)).toEqual(["d1-legend", "sb-metadata", "d1-window", "d1-lane"]);
     expect(root.classList.contains("d1-joined")).toBe(false);
     // Doubled text at 1280x800 (40em < 75em): stacks metadata and lane at the start of the scroller.
-    const boardToggle = host.byClass("d1-btn-board")[0]!;
-    boardToggle.focus();
+    const zoomIn = host.byClass("d1-btn").at(-1)!;
+    zoomIn.focus();
     resizeTo(1280, 800, 32);
     expect(frame.children.map(c => c.className)).toEqual(["d1-legend", "d1-window"]);
     expect(below.children[0]).toBe(metadata);
     expect(below.children[1]).toBe(lane);
     expect(root.classList.contains("d1-joined")).toBe(false);
-    expect(doc.activeElement).toBe(boardToggle);
+    expect(doc.activeElement).toBe(zoomIn);
     // Short narrow screen (320x568 at doubled text: 10em x 17.75em): window joins scroller first.
     resizeTo(320, 568, 32);
     expect(root.classList.contains("d1-joined")).toBe(true);
