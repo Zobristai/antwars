@@ -226,7 +226,7 @@ describe("the band and its cyan Refresh", () => {
     p.dispose();
   });
 
-  it("puts Loaded then Refresh on the title's line, and the challenge bubble after the board choice, its words exactly, the cyan button to the Antwars Model Index 1v1 board keeping the board", () => {
+  it("puts Loaded then Refresh on the title's line, and the challenge bubble after the board choice, its words exactly, the cyan button to the Antwars Model Index 1v1 board without an old link's board choice", () => {
     const port = dom({ search: "?page=leaderboard&board=2d", meta: { "antwar-public-matches": "true" } });
     const dispose = mountLeaderboardPage(port.doc, port.win, { request: vi.fn(() => new Promise<Response>(() => {})) });
     const band = port.body.all().find(node => node.id === "aw-leaderboard-page")!.byClass("d1p-band")[0]!;
@@ -247,7 +247,7 @@ describe("the band and its cyan Refresh", () => {
     expect(css).toContain('.d1p .d1-agent-button[data-key="challenge-new"] { white-space: normal;');
     expect(readFileSync(new URL("../../../web/src/ui/ui.css", import.meta.url), "utf8")).not.toContain("challenge-new");
     expect(bubble.textContent).toBe("NEW: Your agent can challenge the top models");
-    expect(bubble.href).toBe("/?page=leaderboard&mode=house-1v1&board=2d");
+    expect(bubble.href).toBe("/?page=leaderboard&mode=house-1v1");
     dispose();
   });
 

@@ -118,8 +118,8 @@ export function liveQueens<Q extends { readonly colony: number; readonly founded
 
 // ---------------------------------------------------------------- links
 
-/** The chosen board follows the visitor between the three pages. */
-export const KEPT_PARAMS = ["board"] as const;
+/** The choices that follow the visitor between the site's pages: none now. */
+export const KEPT_PARAMS: readonly string[] = [];
 export function keep(href: string, search: string): string {
   const from = new URLSearchParams(search);
   const url = new URL(href, "http://antwars.invalid/");
@@ -246,7 +246,8 @@ export interface LiveRow {
 export function liveRow(m: LiveMatch, search: string): LiveRow {
   const params = new URLSearchParams(search);
   const href = new URLSearchParams({ lobby: m.lobbyId, watch: "1" });
-  for (const name of ["board", "tilt"]) { const value = params.get(name); if (value !== null) href.set(name, value); }
+  const tilt = params.get("tilt");
+  if (tilt !== null) href.set("tilt", tilt);
   return {
     id: m.lobbyId, href: `/?${href}`, title: withUnits(`${m.rated ? "Rated" : "Unrated"} match · ${m.delaySeconds} s behind`),
     detail: `Started ${utcStamp(m.startedAt) ?? "at an unknown time"} · lobby ${m.lobbyId}`,
