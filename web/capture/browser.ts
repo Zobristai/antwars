@@ -3,7 +3,7 @@
  * GPU-first for clip drivers. Playwright serves the built client
  * (web/dist) and recordings (out/recordings) served from disk through request
  * routing (no server), the
- * bench's real-time source saved BEFORE page.clock.install, and the clock
+ * capture tools' real-time source saved BEFORE page.clock.install, and the clock
  * paused so time only moves when the capture tool steps it.
  */
 import { readFile } from "node:fs/promises";
@@ -43,9 +43,8 @@ const TYPES: Record<string, string> = {
  * build from before them (9c689f1 and older), which a script loads through --dist, --baseline-dist or a live origin.
  * Each tests for the member when called, so after the script's own readiness wait; without window.__antwar they throw
  * as a direct call does.
- * - boardArea on an older build: the mounted HUD's window by that HUD's own rule at 9c689f1. The 3D deck (ui/deck/hud.ts
- *   230-235) clamps the window's top below the legend; the 2D and no-board HUD (ui/hud.ts 703-708) takes the lane off
- *   its bottom. Either falls back to the whole screen; so does no HUD, as Overlays.area() does.
+ * - boardArea on an older build: the mounted deck's window by its own rule at 9c689f1 (ui/deck/hud.ts 230-235), which
+ *   clamps the window's top below the legend. It falls back to the whole screen; so does no HUD, as Overlays.area() does.
  * - frameTimes on an older build: the ?frametime=1 readout element, .aw-frametimes, the base scripts read.
  */
 export interface CaptureReaders {
@@ -75,12 +74,6 @@ function installCaptureReaders(): void {
         const r = deck.getBoundingClientRect();
         const top = Math.max(r.top, document.querySelector(".d1-legend")!.getBoundingClientRect().bottom);
         return r.width > 0 && r.bottom - top > 0 ? { x0: r.left, y0: top, x1: r.right, y1: r.bottom } : whole();
-      }
-      const hole = document.querySelector(".d2-window");
-      if (hole) {
-        const r = hole.getBoundingClientRect();
-        const laneH = document.querySelector(".d2-lane")!.getBoundingClientRect().height;
-        return r.width > 0 && r.height > laneH ? { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom - laneH } : whole();
       }
       return whole();
     },
@@ -166,7 +159,7 @@ export interface ClientPage {
   info: ClientInfo;
   /** Page errors and console errors seen so far, in order. */
   errors: string[];
-  /** render false: the 3D board updates without drawing, for catching up; the 2D board always draws. */
+  /** render false: the board updates without drawing, for catching up. */
   frame(render?: boolean): Promise<FrameResult>;
   /** Advance Playwright's clock by ms (whole milliseconds). */
   advance(ms: number): Promise<void>;
@@ -190,7 +183,6 @@ export interface OpenOptions {
   replays?: readonly { seq: number; match: number; replayId: string }[];
   width: number;
   height: number;
-  tilt: boolean;
   /** The built client to serve; defaults to this checkout's web/dist (stills.ts serves an older build beside it). */
   webDir?: string;
   /**
@@ -198,9 +190,10 @@ export interface OpenOptions {
    * narrow the check: SwiftShader is always required.
    */
   requireRenderer?: string;
-  /** Capture defaults to explicit 2D; board=3d still selects 3D independently of the public default. */
+  /** Ignored: the page has one board and no tilt-shift. Kept until every script stops passing them. */
+  tilt?: boolean;
   board?: "2d" | "3d";
-  /** Requests whose path matches are aborted (a 3D board whose code fails to load). */
+  /** Requests whose path matches are aborted (a board whose code fails to load). */
   abort?: RegExp;
   /** A phone: mobile viewport and touch, so the page sees a coarse pointer (emulated-phone timing). */
   phone?: boolean;
@@ -259,7 +252,7 @@ export async function servePage(browser: Browser, o: Pick<OpenOptions, "recordin
   await context.addInitScript(() => {
     window.__antwarRealNow = performance.now.bind(performance);
   });
-  if (launches.get(browser)?.clip && o.replay && o.board === "3d") await context.addInitScript(installClipIconClock);
+  if (launches.get(browser)?.clip && o.replay) await context.addInitScript(installClipIconClock);
   await addCaptureReaders(context);
   await page.clock.install({ time: 0 });
   await page.clock.pauseAt(1000);
@@ -292,15 +285,17 @@ export async function servePage(browser: Browser, o: Pick<OpenOptions, "recordin
   return { page, errors, url: `${ORIGIN}/index.html?${captureQuery(o)}` };
 }
 
-/** Pin capture to its requested renderer, including replay, rather than inheriting the public default. */
+/** The capture page's address: its recording, or the replay, drawn only when the script steps it. */
 export function captureQuery(o: Pick<OpenOptions, "recording" | "replay" | "emptyServer" | "tilt" | "board">): URLSearchParams {
-  return new URLSearchParams({ ...(o.emptyServer ? {} : o.replay ? { replay: "" } : { recording: o.recording }), capture: "1", tilt: o.tilt ? "1" : "0", board: o.board ?? "2d" });
+  return new URLSearchParams({ ...(o.emptyServer ? {} : o.replay ? { replay: "" } : { recording: o.recording }), capture: "1" });
 }
 
 export async function openClient(browser: Browser, o: OpenOptions): Promise<ClientPage> {
   const { page, errors, url } = await servePage(browser, o);
   const context = page.context();
   await page.goto(url);
+  // The entry script loads the board's page module, which sets the API, after the load event.
+  await page.waitForFunction(() => window.__antwar !== undefined);
   const info = await page.evaluate(() => window.__antwar.ready);
   const webKit = isWebKit(browser);
   const mismatch = webKit ? null : checkRenderer(info.rendererString, o.requireRenderer, browser);
@@ -308,11 +303,10 @@ export async function openClient(browser: Browser, o: OpenOptions): Promise<Clie
     await context.close();
     throw mismatch;
   }
-  if (!info.webgl2 && (!webKit || o.board === "3d")) {
+  if (!info.webgl2) {
     await context.close();
     throw new Error(`client is not on WebGL2 (renderer ${info.rendererName})`);
   }
-  await page.evaluate((tilt) => window.__antwar.setOptions({ tilt }), o.tilt);
   return {
     page,
     info,
@@ -347,7 +341,7 @@ export class RendererMismatch extends Error {
   }
 }
 
-/** Advance a settled manual 3D replay between saved frames. Keep exactly the original
+/** Advance a settled manual replay between saved frames. Keep exactly the original
  * round(j*d/n) state and quality samples. With no elapsed time first draw the settled state. */
 export async function stepClipFrame(page: Page, from: number, to: number): Promise<FrameResult> {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) throw new Error("invalid clip clocks");
@@ -358,7 +352,7 @@ export async function stepClipFrame(page: Page, from: number, to: number): Promi
     if (next > pos) await page.clock.runFor(next - pos);
     const result = await page.evaluate(async final => {
       const api = window.__antwar as Antwar3dApi;
-      if (!api.clipSubstep) throw new Error("stepClipFrame requires a capture-mode 3D replay");
+      if (!api.clipSubstep) throw new Error("stepClipFrame requires a capture-mode replay");
       const result = final ? api.frame() : api.clipSubstep();
       await window.__antwarClipIcons?.settled();
       return result;

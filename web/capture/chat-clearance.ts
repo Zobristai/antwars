@@ -1,6 +1,6 @@
 /** Populated-chat real pointer checks on the HUD's zoom controls, with no server or agent joins.
- * npm run build:web && node --import ./src/ts-resolve.mjs web/capture/chat-clearance.ts --board 2d
- * Select --engine webkit and --board 3d for the other engine and board. Missing engines/renderers are gaps, never passes.
+ * npm run build:web && node --import ./src/ts-resolve.mjs web/capture/chat-clearance.ts
+ * Select --engine webkit for the other engine. Missing engines/renderers are gaps, never passes.
  * This is a synthetic acceptance fixture. No production layout is changed.
  */
 import assert from "node:assert/strict";
@@ -60,18 +60,16 @@ export async function measureZoom(page: Page) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { engine: { type: "string", default: "chromium" }, board: { type: "string", default: "2d" },
-    out: { type: "string", default: "out/chat-clearance" }, dist: { type: "string" } } });
+  const { values } = parseArgs({ options: { engine: { type: "string", default: "chromium" }, out: { type: "string", default: "out/chat-clearance" }, dist: { type: "string" } } });
   assert.ok(["chromium", "webkit"].includes(values.engine));
-  assert.ok(["2d", "3d"].includes(values.board));
-  const board = values.board as "2d" | "3d", out = resolve(values.out);
+  const out = resolve(values.out);
   await mkdir(out, { recursive: true }); await mkdir(RECORDING_DIR, { recursive: true });
   const bytes = packMessages(chatFixture().map(message => encodePublicMessage(message)));
   await writeFile(join(RECORDING_DIR, "chat-clearance.bin"), bytes);
   const report = { head: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     dirty: execFileSync("git", ["status", "--short"], { encoding: "utf8" }).trim(),
     fixture: { kind: "synthetic populated-chat acceptance probe", sha256: createHash("sha256").update(bytes).digest("hex") },
-    engine: values.engine, board, records: [] as Record<string, unknown>[], failures: 0 };
+    engine: values.engine, records: [] as Record<string, unknown>[], failures: 0 };
   const save = () => writeFile(join(out, "report.json"), JSON.stringify(report, null, 2));
   let browser;
   try {
@@ -86,12 +84,11 @@ async function main() {
     for (const [width, height] of CHAT_VIEWPORTS) {
       const record: Record<string, unknown> = { width, height, states: [] }; report.records.push(record);
       const { page, errors, url } = await servePage(browser, { recording: "chat-clearance", width, height, phone: width <= 700 || height <= 500,
-        tilt: false, board, webDir: values.dist ? resolve(values.dist) : undefined });
+        webDir: values.dist ? resolve(values.dist) : undefined });
       try {
         await page.goto(url); await page.waitForFunction(() => !!window.__antwar);
         const info = await page.evaluate(() => window.__antwar.ready); record.renderer = info;
-        assert.equal(info.rendererName.startsWith("babylon"), board === "3d", "requested renderer must actually start");
-        if (board === "2d") await page.locator(".d2-btn-board").waitFor({ state: "attached" });
+        assert.ok(info.rendererName.startsWith("babylon"), "the board must start on Babylon");
         await page.evaluate(() => document.fonts.ready); await page.clock.runFor(2500);
         const frame = await page.evaluate(() => window.__antwar.frame(false));
         assert.ok(frame.chat > 0, "fixture must populate real chat playback"); record.chatLines = frame.chat;

@@ -69,9 +69,9 @@ async function main(): Promise<void> {
   const errors: string[] = [];
   try {
     for (const [label, width, height] of [["1080p", 1920, 1080], ["phone", 390, 844]] as const) {
-      const c = await openClient(browser, { recording: values.recording, width, height, tilt: false, board: "3d", webDir });
+      const c = await openClient(browser, { recording: values.recording, width, height, webDir });
       try {
-        if (!/babylon/i.test(c.info.rendererName)) throw new Error("3D capture fell back to 2D");
+        if (!/babylon/i.test(c.info.rendererName)) throw new Error(`capture is not on Babylon: ${c.info.rendererName}`);
         let now = 0;
         const clockAt = RENDER_DELAY_MS + (tick - first.tick) * TICK_MS;
         while (now < clockAt) {

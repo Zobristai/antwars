@@ -79,14 +79,13 @@ async function main() {
     cells: [] as unknown[], errors: [] as string[], endedAt: "" };
   const browser = await launchBrowser();
   try {
-    for (const board of ["2d", "3d"] as const) for (const [width, height] of STAGE_VIEWPORTS) {
-      const served = await servePage(browser, { recording: "stage-sizing", width, height, tilt: true, board, phone: width < 900 });
+    for (const [width, height] of STAGE_VIEWPORTS) {
+      const served = await servePage(browser, { recording: "stage-sizing", width, height, phone: width < 900 });
       const page = served.page;
       try {
         await page.context().route("**/*", route => new URL(route.request().url()).origin === "http://localhost:4718" ? route.fallback() : route.abort());
         await page.goto(served.url);
         const info = await page.evaluate(() => window.__antwar!.ready);
-        if (board === "2d") await page.waitForSelector(".d2-btn-board", { state: "attached" });
         await page.evaluate(() => document.fonts.ready);
         await page.clock.runFor(1); await page.evaluate(() => window.__antwar!.frame());
         await page.clock.runFor(249); await page.evaluate(() => window.__antwar!.frame());
@@ -95,9 +94,9 @@ async function main() {
         const after = await measure(page, info.mapW, info.mapH);
         const stable = JSON.stringify(before.stage) === JSON.stringify(after.stage);
         const validTicks = before.tick === 100 && after.tick === 101;
-        report.cells.push({ board, width, height, info, before, after, stable, validTicks, errors: served.errors });
-        if (!stable || !validTicks || served.errors.length) report.errors.push(`${board} ${width}x${height}: board area/tick/console check failed`);
-        console.log(`${board} ${width}x${height}: board area ${before.stage.width}x${before.stage.height}, stable=${stable}`);
+        report.cells.push({ width, height, info, before, after, stable, validTicks, errors: served.errors });
+        if (!stable || !validTicks || served.errors.length) report.errors.push(`${width}x${height}: board area/tick/console check failed`);
+        console.log(`${width}x${height}: board area ${before.stage.width}x${before.stage.height}, stable=${stable}`);
       } finally { await page.context().close(); }
       writeFileSync(resolve(out, "measurements.json"), JSON.stringify(report, null, 2));
     }

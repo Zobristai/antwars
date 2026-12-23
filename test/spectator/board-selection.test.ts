@@ -54,20 +54,10 @@ describe("reconnect catch-up quality sampling", () => {
 });
 
 describe("capture renderer selection", () => {
-  it("legacy stills and replay explicitly ask for 2D", () => {
-    expect([...captureQuery({ recording: "fixture", tilt: false })]).toEqual([
-      ["recording", "fixture"], ["capture", "1"], ["tilt", "0"], ["board", "2d"],
-    ]);
-    const replay = captureQuery({ recording: "ignored", replay: true, tilt: false });
-    expect(replay.has("recording")).toBe(false);
-    expect(replay.has("replay")).toBe(true);
-  });
-
-  it("stills --board 3d keeps selecting 3D, including a labelled replay", () => {
-    for (const replay of [false, true]) {
-      const query = captureQuery({ recording: "fixture", replay, tilt: true, board: "3d" });
-      expect(query.get("board")).toBe("3d");
-    }
+  it("opens the default 3D board for a recording and a replay, naming no board", () => {
+    expect([...captureQuery({ recording: "fixture" })]).toEqual([["recording", "fixture"], ["capture", "1"]]);
+    const replay = captureQuery({ recording: "ignored", replay: true });
+    expect([...replay]).toEqual([["replay", ""], ["capture", "1"]]);
   });
 });
 
@@ -91,15 +81,11 @@ describe("entrypoint wiring", () => {
   });
 
   // Regression caught in the baseline-4498ec4 stills: without WebGL the page showed its message and nothing
-  // else worked. The page now reads its source and mounts the HUD with the message in its window, and the stills' WebGL-off
-  // pass requires the HUD's Agents panel shown, its heading whole and clear on the screen.
-  it("without WebGL the rest of the page works: the message's starter mounts the HUD with the message, and the stills pass requires the Agents panel", () => {
+  // else worked. The page now reads its source and mounts the HUD with the message in its window.
+  it("without WebGL the rest of the page works: the message's starter mounts the HUD with the message", () => {
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
     expect(main).toMatch(/show: \(\) => \{[^}]*startWithoutBoard\(showNeedsWebGL\(document\)\)/);
     expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[\s\S]*new Overlays\(document\.body[\s\S]*overlays\.update\(frame\)[\s\S]*overlays\.mountHud\(\{ deck: false, replay: controls\?\.el \?\? null, teamView: null, waiting: message \}\)/);
-    const stills = readFileSync(new URL("../../web/capture/stills.ts", import.meta.url), "utf8");
-    expect(stills).toContain(`page.waitForSelector(".d2-agents-title"`);
-    expect(stills).toContain("the Agents panel is not shown");
   });
 
   it("a lost context, a throw and a slow 3D board each take their own path, and none of them another board", () => {
