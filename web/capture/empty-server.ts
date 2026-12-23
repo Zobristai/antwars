@@ -156,8 +156,7 @@ export async function captureEmptyServer(browser: Browser, viewports: readonly V
       await settle(c);
       writeFileSync(join(out, `${name}.jpg`), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       // Ten seconds on, the rows hold: the status keeps its place all through.
-      await advanceFor(c, 10_000);
-      const idleLater = await statusRows(c);
+      const idleLater = await rowsLater(c);
       const found: string[] = [];
       const stored = defaultStoredRecording(), firstTick = decodeMessage(unpackMessages(stored.bytes)[0]!).tick;
       if (!c.info.source.startsWith(`replay /replays/${stored.id}`)) found.push(`the page did not fall back to the newest stored recording (source ${c.info.source})`);
@@ -179,8 +178,7 @@ export async function captureEmptyServer(browser: Browser, viewports: readonly V
       const recordingRows = await statusRows(c);
       await settle(c);
       writeFileSync(join(out, `${name}-recording.jpg`), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
-      await advanceFor(c, 10_000);
-      const recordingLater = await statusRows(c);
+      const recordingLater = await rowsLater(c);
       found.push(...statusRowProblems(recordingRows, true).map((p) => `recording: ${p}`), ...held(recordingRows, recordingLater).map((p) => `recording: ${p}`));
       problems.push(...found.map((problem) => `${name}: ${problem}`));
       results.push({ name, viewport: vp, source: c.info.source, playbackTick: frame.playbackTick, cold, playing, idle: idleRows, recording: recordingRows, problems: found });
@@ -209,6 +207,14 @@ async function advanceFor(c: ClientPage, ms: number): Promise<void> {
     await c.frame(false);
   }
   await c.frame();
+}
+
+/** The status line after ten more seconds of play, on the 3D board still: an older build can reload onto 2D in them. */
+export async function rowsLater(c: ClientPage): Promise<StatusRows> {
+  await advanceFor(c, 10_000);
+  const rows = await statusRows(c);
+  await requireBoard(c.page);
+  return rows;
 }
 
 /** The status line's items where they were (1 px, as the motion check). */

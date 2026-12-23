@@ -531,6 +531,7 @@ async function main() {
           const tooltip = await tooltipBox(c);
           // The board's share of the screen's height: the board area's height over the viewport's.
           const boardShare = await boardShareOf(c);
+          await requireBoard(c.page);
           const scene: Scene = { file, moment, recording, viewport: vp, tick, playbackTick: f.playbackTick, view, frame: f, ...extra, wraps, emptyCorners, boardShare, ...(tooltip ? { tooltip } : {}) };
           scenes.push(scene);
           // Every check on the record (scene-checks.ts).
@@ -1027,6 +1028,32 @@ export async function boardPass(browser: Browser, out: string, o: { recording: s
 }
 
 /**
+ * Draws while `more` (given the real milliseconds so far) holds, recording each tier the board stands at, in order, and judges them:
+ * held smooth, or stepped down to the last tier. The tier is read every ten frames and once after the last, where a step may still show.
+ */
+export async function watchQuality<Q extends { tier: number; median: number | null }>(quality: () => Promise<Q>, draw: () => Promise<unknown>, more: (ms: number) => boolean) {
+  let q = await quality();
+  let frames = 0;
+  const t0 = Date.now();
+  const events: { at: number; frame: number; tier: number; medianMs: number | null }[] = [];
+  const log = () => events.push({ at: Date.now() - t0, frame: frames, tier: q.tier, medianMs: q.median });
+  log();
+  const read = async () => {
+    const was = q.tier;
+    q = await quality();
+    if (q.tier !== was) log();
+  };
+  while (more(Date.now() - t0)) {
+    await draw();
+    if (++frames % 10 === 0) await read();
+  }
+  await read();
+  const tiers = events.map((e) => e.tier);
+  const steppedDown = tiers.length > 1 && tiers.every((t, i) => i === 0 || t > tiers[i - 1]!) && q.tier === TIERS.length - 1;
+  return { q, frames, events, heldSmooth: q.median !== null && q.median <= PASS_MS, steppedDown };
+}
+
+/**
  * Supporting evidence: an emulated phone (390x844, touch, the CPU slowed 4x) on
  * the board, 30 s in real time from `fromTick`, recording each tier the board stands at, in order.
  * It passes held smooth (a median of PASS_MS or less) or stepped down to the last tier, where it stays.
@@ -1047,26 +1074,8 @@ async function emulatedPhone(browser: Browser, recording: string, fromTick: numb
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   await c.page.clock.resume();
   const quality = () => c.page.evaluate(() => (window.__antwar as Antwar3dApi).quality());
-  let q = await quality();
-  let frames = 0;
-  const events: { at: number; frame: number; tier: number; medianMs: number | null }[] = [];
-  const t0 = Date.now();
-  const log = () => events.push({ at: Date.now() - t0, frame: frames, tier: q.tier, medianMs: q.median });
-  log();
-  const end = Date.now() + 30_000;
-  while (Date.now() < end) {
-    await c.frame();
-    if (++frames % 10 === 0) {
-      const was = q.tier;
-      q = await quality();
-      if (q.tier !== was) log();
-    }
-  }
-  q = await quality();
+  const { q, frames, events, heldSmooth, steppedDown } = await watchQuality(quality, () => c.frame(), (ms) => ms < 30_000);
   await requireBoard(c.page);
-  const tiers = events.map((e) => e.tier);
-  const steppedDown = tiers.length > 1 && tiers.every((t, i) => i === 0 || t > tiers[i - 1]!) && q.tier === TIERS.length - 1;
-  const heldSmooth = q.median !== null && q.median <= PASS_MS;
   const timing = {
     viewport: PHONE,
     emulation: "isMobile, hasTouch, CPU throttled 4x (CDP Emulation.setCPUThrottlingRate)",
@@ -1107,7 +1116,8 @@ async function stillsWebglOff(recording: string, out: string, webDir: string | u
       const { page, errors, url } = await servePage(browser, { recording, width, height, webDir });
       try {
         await page.goto(url);
-        // The ready promise settles without the clock; the page records how.
+        // The API is set after the load event (browser.ts openClient); its ready promise settles without the clock, and the page records how.
+        await page.waitForFunction(() => window.__antwar !== undefined);
         const failure = await page.evaluate(() => window.__antwar.ready.then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e))));
         // The HUD mounts once the recording is read (web/src/main.ts startWithoutBoard): its first colony card must be shown,
         // its heading whole and clear on the screen once scrolled to; every scroll is put back for the still.
@@ -1177,6 +1187,7 @@ export async function captureHouseModels(browser: Browser, viewports: readonly (
       const frame = await c.frame();
       writeFileSync(join(out, file), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       const scene: Scene = { file, moment: "house-models", recording: "replay", viewport, tick: frame.playbackTick, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c) };
+      await requireBoard(c.page);
       scenes.push(scene);
       // Its own check, the asked one; the scene's other measurements are on the record (stills.json) with every scene's.
       problems.push(...wrapProblems(scene));
@@ -1251,6 +1262,7 @@ async function captureQueensRow(browser: Browser, out: string, webDir: string | 
         await c.frame();
         writeFileSync(join(out, file), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
         const stage = await c.page.evaluate(() => JSON.stringify(window.__antwarCapture.boardArea()));
+        await requireBoard(c.page);
         seen.push({ n, stage });
         console.log(`${file}: board area ${stage}`);
       } catch (e) {
@@ -1311,9 +1323,8 @@ export async function resultScreenWhole(browser: Browser, o: { recording: string
       await c.frame(false);
       await c.page.waitForTimeout(1000);
       await c.frame();
-      if (shot === null) await requireBoard(c.page);
-      else writeFileSync(join(out, shot), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
-      return await c.page.evaluate(() => {
+      if (shot !== null) writeFileSync(join(out, shot), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
+      const seen = await c.page.evaluate(() => {
         const step = (n: Element) => `${n.tagName.toLowerCase()}${[...n.classList].filter((k) => k.startsWith("aw-")).slice(0, 2).map((k) => `.${k}`).join("")}:${n.parentElement ? [...n.parentElement.children].indexOf(n) + 1 : 1}`;
         const path = (e: Element) => {
           const parts: string[] = [];
@@ -1346,6 +1357,8 @@ export async function resultScreenWhole(browser: Browser, o: { recording: string
         }
         return { result: document.querySelector(".d1-result:not([hidden])") !== null, width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY, texts };
       });
+      await requireBoard(c.page);
+      return seen;
     } finally {
       await c.close();
     }
@@ -1402,6 +1415,7 @@ async function captureFirstImpression(browser: Browser, out: string, webDir: str
         gutter: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--aw-gutter")),
       }));
       const scene: Scene = { file, moment: "first-impression", recording: "first-impression-fixture", viewport: vp, tick: 0, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c), firstImpression: { ...measurement, loading: { file: loadingFile, ...loading } } };
+      await requireBoard(c.page);
       scenes.push(scene);
       problems.push(...sceneProblems(scene));
       if (measurement.gutter !== 24) problems.push(`${file}: gutter is ${measurement.gutter}, expected 24 px`);
