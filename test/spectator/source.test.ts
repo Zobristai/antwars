@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { decodeMessage, encodeMessage } from "../../src/live/format.ts";
 import { packMessages, unpackMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
+import { ReplayFrames } from "../../web/src/replay-frame.ts";
+import { RESUME_RETRY_MS } from "../../web/src/recording.ts";
 import { Ants } from "../../web/src/ants.ts";
 import { Texture, type Particle, type Renderer } from "pixi.js";
 import { Waiting } from "../../web/src/waiting.ts";
@@ -771,6 +773,42 @@ it.each([
     second.leave();
     expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(1250);
   } finally { second.source.close(); }
+});
+
+it("a clean cut before the saved position shows no frame while discovery reopens playback", async () => {
+  const t = replayTab();
+  const scan = Promise.withResolvers<Response>();
+  const full = () => new Response(new Uint8Array(packMessages(packets)));
+  let reads = 0;
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (input !== `/replays/${t.id}`) return new Response(null, { status: 404 });
+    if (++reads === 1) return new Response(new Uint8Array(packMessages(packets.slice(0, 6))));
+    return reads === 2 ? scan.promise : full();
+  });
+  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, positionMs: 1000, at: Date.now() }));
+  const page = await t.page({ replay: t.id }, RECOVERY);
+  const r = page.source.recording!, frames = new ReplayFrames(), playback = new Playback();
+  const draw = () => {
+    for (const a of page.source.take(0)) {
+      frames.restart(r.generation);
+      playback.push(a.m, a.at);
+    }
+    return frames.sample(playback, r.time, r.seeking);
+  };
+  try {
+    await vi.waitFor(() => expect(r.complete).toBe(true));
+    expect(draw()).toBe(false);
+    expect(r.seekTarget).toBe(1000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    scan.resolve(full());
+    await vi.waitFor(() => expect(r.complete).toBe(false));
+    expect(draw()).toBe(false);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!);
+    await vi.waitFor(() => expect(r.complete).toBe(true));
+    expect(draw()).toBe(true);
+    expect(frames.frame.tick).toBe(messages[10]!.tick);
+    expect(r.position).toBe(1000);
+  } finally { page.source.close(); }
 });
 
 it("a resume beyond the actual end hands on the position reached, not the larger target", async () => {
