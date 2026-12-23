@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NEEDS_WEBGL_HEADING, boardMode, fallbackUrl, hasWebGL2, runBoard, type Starters } from "../webgl2.ts";
 import { queenTiles } from "./nests.ts";
-import { FALLBACK_MS, GIVE_UP_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
+import { FAR_TOO_SLOW_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
 import { antLengthPx } from "../ants.ts";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { CLEAR_RGB } from "./ground.ts";
@@ -118,7 +118,7 @@ describe("the reload to 2D", () => {
   });
 });
 
-describe("quality step-down and slow fallback", () => {
+describe("quality step-down", () => {
   /** Feed n frames each `ms` apart, starting where the last left off; returns every non-hold decision with its tier after. */
   const feed = (q: QualityController, at: { t: number }, n: number, ms: number) => {
     const out: { d: Decision; tier: number }[] = [];
@@ -130,17 +130,19 @@ describe("quality step-down and slow fallback", () => {
     return out;
   };
 
-  it("falls back after three consecutive multi-second intervals, not a lone pause", () => {
+  it("goes straight to the lowest quality after three consecutive multi-second intervals, not a lone pause", () => {
     const q = new QualityController(0);
     expect([0, 2500, 5000].map(t => q.frame(t))).toEqual(["hold", "hold", "hold"]);
-    expect(q.frame(7500)).toBe("fallback");
+    expect(q.frame(7500)).toBe("step");
+    expect(q.tier).toBe(TIERS.length - 1);
+    expect(q.filling).toBe(0);
     expect(q.lastMedian).toBe(2500);
     expect(q.lastSampleCount).toBe(3);
     const paused = new QualityController(0);
     expect([0, 8000, 8016, 10516, 13016, 13032].map(t => paused.frame(t))).toEqual(Array(6).fill("hold"));
   });
 
-  it("does not accelerate fallback for ordinary slowness below two seconds", () => {
+  it("does not hurry the step for ordinary slowness below two seconds", () => {
     for (const ms of [16, 34, 46, 100, 385, 1999]) {
       const q = new QualityController(0);
       expect(feed(q, { t: 0 }, WINDOW, ms)).toEqual([]);
@@ -185,72 +187,32 @@ describe("quality step-down and slow fallback", () => {
     expect(feed(q, at, WINDOW + 1, 40)).toEqual([{ d: "step", tier: 2 }]);
   });
 
-  it("at the last tier, one full window above about 55 ms falls back at once", () => {
+  it("at any other tier, one full window above FAR_TOO_SLOW_MS goes straight to the lowest quality; a window at it does not", () => {
     const last = TIERS.length - 1;
-    const slow = new QualityController(last);
-    expect(feed(slow, { t: 0 }, WINDOW + 1, FALLBACK_MS + 1)).toEqual([{ d: "fallback", tier: last }]);
-  });
-
-  it("at any tier, one full window above GIVE_UP_MS falls back at once; a window at it does not", () => {
-    // The boundary pair pins the threshold: at GIVE_UP_MS tier 0 holds (one slow window), one ms over falls back.
-    expect(feed(new QualityController(0), { t: 0 }, WINDOW + 1, GIVE_UP_MS)).toEqual([]);
-    expect(feed(new QualityController(0), { t: 0 }, WINDOW + 1, GIVE_UP_MS + 1)).toEqual([{ d: "fallback", tier: 0 }]);
-    // The preview's slow desktop: 385 ms a frame from tier 0 falls back on frame 61, about 23 s in, not after 7 windows.
+    for (let tier = 0; tier < last; tier++) {
+      // The boundary pair pins the threshold: at FAR_TOO_SLOW_MS the tier holds (one slow window), one ms over steps.
+      expect(feed(new QualityController(tier), { t: 0 }, WINDOW + 1, FAR_TOO_SLOW_MS)).toEqual([]);
+      expect(feed(new QualityController(tier), { t: 0 }, WINDOW + 1, FAR_TOO_SLOW_MS + 1)).toEqual([{ d: "step", tier: last }]);
+    }
+    // A slow desktop: 385 ms a frame from tier 0 steps on frame 61, about 23 s in, not after 7 windows.
     const q = new QualityController(0);
     const at = { t: 0 };
     expect(feed(q, at, WINDOW, 385)).toEqual([]);
-    expect(feed(q, at, 1, 385)).toEqual([{ d: "fallback", tier: 0 }]);
+    expect(feed(q, at, 1, 385)).toEqual([{ d: "step", tier: last }]);
     expect(at.t).toBe((WINDOW + 1) * 385);
   });
 
-  it("below GIVE_UP_MS, 70 ms windows still step 0 to 1 to 2 to 3 before falling back", () => {
+  it.each([46, 60, 70])("a steadily slow board (%i ms) walks down every tier and then stays on the last", ms => {
     const q = new QualityController(0);
-    expect(feed(q, { t: 0 }, 10 * (WINDOW + 1), 70).slice(0, 4)).toEqual([
-      { d: "step", tier: 1 },
-      { d: "step", tier: 2 },
-      { d: "step", tier: 3 },
-      { d: "fallback", tier: 3 },
-    ]);
+    expect(feed(q, { t: 0 }, 20 * (WINDOW + 1), ms)).toEqual([{ d: "step", tier: 1 }, { d: "step", tier: 2 }, { d: "step", tier: 3 }]);
   });
 
-  it("at the last tier, the first window above 34.3 ms holds; a second in a row falls back", () => {
+  it.each([34, 46, 101, 385, 1400, 2500, 10_000])("the lowest quality stays, however slow: %i ms a frame, still measured", ms => {
     const last = TIERS.length - 1;
     const q = new QualityController(last);
-    const at = { t: 0 };
-    expect(feed(q, at, WINDOW + 1, 46)).toEqual([]);
-    expect(q.lastMedian).toBe(46);
-    expect(feed(q, at, WINDOW, 46)).toEqual([{ d: "fallback", tier: last }]);
-  });
-
-  it("at the last tier, a smooth board holds, and a slow window then a smooth one holds", () => {
-    const last = TIERS.length - 1;
-    const smooth = new QualityController(last);
-    expect(feed(smooth, { t: 0 }, (WINDOW + 1) * 5, 34)).toEqual([]);
-    const q = new QualityController(last);
-    const at = { t: 0 };
-    expect(feed(q, at, WINDOW + 1, 50)).toEqual([]);
-    expect(feed(q, at, WINDOW, 30)).toEqual([]);
-    expect(feed(q, at, WINDOW, 50)).toEqual([]);
-  });
-
-  it("the emulated phone at 46 ms (start tier 1) steps 1 to 2 to 3, then falls back on the second tier-3 window", () => {
-    const q = new QualityController(1);
-    // The page reloads on the first fallback (main3d.ts giveUp); later decisions are never acted on.
-    expect(feed(q, { t: 0 }, 20 * (WINDOW + 1), 46).slice(0, 3)).toEqual([
-      { d: "step", tier: 2 },
-      { d: "step", tier: 3 },
-      { d: "fallback", tier: 3 },
-    ]);
-  });
-
-  it("a steadily slow board walks down every tier and then falls back", () => {
-    const q = new QualityController(1);
-    const decisions = feed(q, { t: 0 }, 20 * (WINDOW + 1), 60).slice(0, 3);
-    expect(decisions).toEqual([
-      { d: "step", tier: 2 },
-      { d: "step", tier: 3 },
-      { d: "fallback", tier: 3 },
-    ]);
+    expect(feed(q, { t: 0 }, 5 * (WINDOW + 1), ms)).toEqual([]);
+    expect(q.tier).toBe(last);
+    expect(q.lastMedian).toBe(ms);
   });
 });
 
