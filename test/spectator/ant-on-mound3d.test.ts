@@ -4,9 +4,12 @@ import { Ray } from "@babylonjs/core/Culling/ray.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { SUB_TILE, type StreamQueen } from "../../src/live/format.ts";
+import { SUB_TILE, type StreamAnts, type StreamFlyer, type StreamQueen } from "../../src/live/format.ts";
+import { TICK_MS } from "../../src/live/snapshot.ts";
+import { BITE_CONTACT_MS } from "../../web/src/bite.ts";
 import { Frame } from "../../web/src/buffer.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
+import { Battles3D } from "../../web/src/board3d/effects3d.ts";
 import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { Nests } from "../../web/src/board3d/nests.ts";
 
@@ -130,4 +133,90 @@ describe("3D ants on nest mounds", () => {
     expect(ground.heightAt(16.5, 20.5)).toBe(before);
     expect(ground.standAt(16.5, 20.5)).toBeCloseTo(before - 0.05 * SCALE + 0.55 * SCALE, 5);
   });
+});
+
+/**
+ * One biting pair, colony 0 at x, y and colony 1 a tile below, at the bite's contact moment; both hovering when air.
+ * Tick 10, as the 3D air fights' frames (air-fights.test.ts boardFrame).
+ */
+function fightFrame(x: number, y: number, air = false): Frame {
+  const renderMs = 10 * TICK_MS + BITE_CONTACT_MS;
+  const f = new Frame(); f.ensure(2); f.count = 2;
+  f.tick = Math.floor(renderMs / TICK_MS); f.renderMs = renderMs;
+  f.id.set([81, 17]); f.x.set([x, x]); f.y.set([y, y + 1]);
+  f.alpha.fill(1); f.agent.fill(-1); f.colony.set([0, 1]);
+  f.engagements = [{ a: 81, b: 17, tick: 10 }, { a: 17, b: 81, tick: 10 }];
+  f.fights = [{ a: 81, b: 17, x, y: y + 0.5, tick: 10, ageMs: 0 }, { a: 17, b: 81, x, y: y + 0.5, tick: 10, ageMs: 0 }];
+  const hover: StreamFlyer = { state: "hovering", destX: 0, destY: 0 };
+  const ants: StreamAnts = {
+    count: 2, id: Uint32Array.from([81, 17]), x: new Uint16Array(2), y: new Uint16Array(2), heading: new Uint8Array(2),
+    colony: Uint8Array.from([0, 1]), agent: new Int16Array(2).fill(-1), flyers: air ? [hover, hover] : [null, null],
+  };
+  f.ants = ants;
+  return f;
+}
+
+/** Every drawn instance of the named meshes: position (world) and scale. */
+function instances(prefix: string): { x: number; y: number; z: number; s: number }[] {
+  const out: { x: number; y: number; z: number; s: number }[] = [];
+  for (const mesh of scene.meshes as Mesh[]) {
+    if (!mesh.name.startsWith(prefix) || !mesh.isEnabled() || !mesh.thinInstanceCount) continue;
+    const data = mesh._thinInstanceDataStorage.matrixData!;
+    for (let k = 0; k < mesh.thinInstanceCount; k++) out.push({ x: data[k * 16 + 12]!, y: data[k * 16 + 13]!, z: data[k * 16 + 14]!, s: data[k * 16]! });
+  }
+  return out;
+}
+
+describe("3D fight effects on and beside nest mounds", () => {
+  // On the lone mound's centre and mid-slope, just outside its rim with the bodies reaching onto it, and on open ground.
+  const cases = [["on the mound", 36.5, 36], ["mid-slope", 38.5, 36], ["beside the mound", 40, 36], ["off every mound", 6, 6]] as const;
+
+  /** The pair's drawn bodies (ground workers or hovering flyers), the spark and the air ring after one draw. */
+  function draw(x: number, y: number, air: boolean) {
+    const { ground, ants } = board();
+    const battles = new Battles3D(scene, ground);
+    const frame = fightFrame(x, y, air);
+    ants.update(frame);
+    battles.update(frame, 10);
+    const bodies = instances(air ? "flyers-" : "ants");
+    expect(bodies).toHaveLength(2);
+    const sparks = instances("fight-sparks");
+    expect(sparks).toHaveLength(1);
+    return { ground, bodies, spark: sparks[0]!, rings: instances("air-fight-ring") };
+  }
+  /** A body's drawn height above the relief under it, less the 0.02 every standing body is drawn above its ground. */
+  const rise = (ground: Ground, b: { x: number; y: number; z: number }, standing: number) => b.y - standing - ground.heightAt(b.x, ground.mapH - b.z);
+
+  for (const [where, x, y] of cases) {
+    it(`draws a ground fight's spark at its fighters' drawn height ${where}, its size unchanged`, () => {
+      const { ground, bodies, spark, rings } = draw(x, y, false);
+      const contactY = ground.mapH - spark.z;
+      const mean = (rise(ground, bodies[0]!, 0.02) + rise(ground, bodies[1]!, 0.02)) / 2;
+      expect(spark.y).toBeCloseTo(ground.heightAt(spark.x, contactY) + 0.09 + mean, 5);
+      // At the bodies' drawn height: within the relief's change between the bodies and their contact.
+      expect(Math.abs(spark.y - 0.09 - ((bodies[0]!.y + bodies[1]!.y) / 2 - 0.02))).toBeLessThan(0.02);
+      expect(spark.s).toBeCloseTo(0.035, 6);
+      expect(rings).toHaveLength(0);
+      if (where === "off every mound") {
+        expect(mean).toBeCloseTo(0, 6);
+        expect(spark.y).toBeCloseTo(ground.heightAt(spark.x, contactY) + 0.09, 6);
+      } else {
+        // Beside the rim only the bodies' nearer edge reaches onto the mound, so they stand a little up its foot.
+        expect(mean, where).toBeGreaterThan(where === "beside the mound" ? 0.005 : 0.3);
+        if (where !== "beside the mound") expect(spark.y).toBeGreaterThan(moundTop(ground, spark.x, contactY));
+      }
+    });
+  }
+
+  for (const [where, x, y] of [cases[0], cases[3]]) {
+    it(`draws an air fight's spark and ring ${where} at its flyers' drawn height: the mound's rise and the flight`, () => {
+      const { ground, bodies, spark, rings } = draw(x, y, true);
+      const mean = (rise(ground, bodies[0]!, 0) + rise(ground, bodies[1]!, 0)) / 2;
+      expect(spark.y).toBeCloseTo(ground.heightAt(spark.x, ground.mapH - spark.z) + 0.09 + mean, 5);
+      expect(spark.s).toBeCloseTo(0.05, 6);
+      expect(rings).toHaveLength(1);
+      expect(rings[0]!.y).toBeCloseTo(ground.heightAt(rings[0]!.x, ground.mapH - rings[0]!.z) + 0.09 + mean, 2);
+      if (where === "on the mound") expect(spark.y).toBeGreaterThan(moundTop(ground, spark.x, ground.mapH - spark.z) + 0.2);
+    });
+  }
 });

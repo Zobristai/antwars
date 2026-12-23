@@ -64,6 +64,7 @@ export const UPDATE_SEAT_CLIENT_MESSAGE = `This server no longer accepts seat cl
  *                  the match_over error with its message, howToFix (MATCH_OVER_NEXT), matchOver, winner and result
  *   refuseReadLobby how many read_lobby calls are refused (unavailable) first
  *   failReadLobbyHttp how many read_lobby calls then fail with HTTP 503
+ *   refuseQueueStatus { after, error }: queue_status answers the first `after` calls, then refuses every later one with `error`
  *   refuseJoinLobby error code every join_lobby is refused with (e.g. "full"); with "already_seated" the key
  *                  counts as seated in that lobby, so read_lobby returns its wait link
  *   lobbyHoldsAfterLocates a joined lobby stays "open" (locate_match null) for this many locate_match calls
@@ -83,9 +84,10 @@ export const UPDATE_SEAT_CLIENT_MESSAGE = `This server no longer accepts seat cl
  * (params._meta["antwars/callId"]) per seat with its result; a repeat of that id
  * returns the original result with no second effect.
  *
- * fake.outage({ status | hold | refuse, ms, on }) queues a server outage (needs the fake clock). It starts at
- * the next request matching `on` (an MCP method or tool name; any request when omitted) and lasts ms of fake
- * time, during which every request is: answered HTTP `status` (503, 429, or any other); held unanswered
+ * fake.outage({ status | hold | refuse, ms, on, after, matchOnly, payload, rawBody, contentType }) queues a server outage (needs the fake clock). It starts at
+ * the next request matching `on` (an MCP method or tool name; any request when omitted), past the first `after` such
+ * requests (default 0), and lasts ms of fake time. With matchOnly it skips entry requests. Requests in the outage are: answered HTTP `status` with a
+ * JSON error (or the given payload/serialized rawBody and contentType); held unanswered
  * (`hold`: an attempt whose timeout falls inside the span times out, a later one is answered at the span's
  * end); or cut, with new connections refused until the span ends (`refuse`). Queued outages run one after
  * another; fake.outageHits lists every request an outage took.
@@ -111,6 +113,7 @@ export async function startFake(options = {}) {
   let lobbyLoading = options.lobbyLoading ?? 0;
   let refuseReadLobby = options.refuseReadLobby ?? 0;
   let failReadLobbyHttp = options.failReadLobbyHttp ?? 0;
+  let queueStatusCalls = 0;
   let observes = 0;
   let createdLobbies = 0;
   let pairings = 0;
@@ -134,16 +137,20 @@ export async function startFake(options = {}) {
   let refusingUntil = null;
 
   /** The outage this request falls in, starting a queued one on its first matching request. */
-  function outageFor(body) {
+  function outageFor(body, isMatch) {
     const outage = outages[0];
-    if (outage === undefined) return null;
+    if (outage === undefined || (outage.matchOnly && !isMatch)) return null;
     if (outage.until === undefined) {
       if (outage.on !== undefined && body?.method !== outage.on && body?.params?.name !== outage.on) return null;
+      if ((outage.after ?? 0) > 0) {
+        outage.after -= 1;
+        return null;
+      }
       outage.until = clock.now() + outage.ms;
     }
     if (clock.now() < outage.until) return outage;
     outages.shift();
-    return outageFor(body);
+    return outageFor(body, isMatch);
   }
 
   let closed = false;
@@ -187,6 +194,10 @@ export async function startFake(options = {}) {
     if (args.key !== undefined && args.key !== options.key) return text({ error: "invalid_key", message: "Unknown key." }, true);
     switch (name) {
       case "queue_status": {
+        queueStatusCalls += 1;
+        if (options.refuseQueueStatus && queueStatusCalls > options.refuseQueueStatus.after) {
+          return text({ error: options.refuseQueueStatus.error, message: "Refused." }, true);
+        }
         const now = queueNow();
         return text({ queue: queueView(), ...(entry.waitToken && (now.state === "waiting" || now.state === "matched") ? waitLink(entry.waitToken) : {}) });
       }
@@ -313,16 +324,17 @@ export async function startFake(options = {}) {
       res.writeHead(status, { "content-type": "application/json", ...headers });
       res.end(payload === undefined ? "" : JSON.stringify(payload));
     };
-    const outage = outageFor(body);
+    const outage = outageFor(body, isMatch);
     if (outage !== null) {
-      outageHits.push({ server: isMatch ? "match" : "entry", kind: outage.refuse ? "refuse" : outage.hold ? "hold" : outage.status, method: body?.method, tool: body?.params?.name, at: clock.now() });
+      outageHits.push({ server: isMatch ? "match" : "entry", kind: outage.refuse ? "refuse" : outage.hold ? "hold" : outage.status, method: body?.method, tool: body?.params?.name, callId: body?.params?._meta?.[CALL_ID], at: clock.now() });
       if (outage.refuse) {
         refusingUntil = outage.until;
         server.close();
         server.closeAllConnections();
         return;
       }
-      if (!outage.hold) return send(outage.status, { jsonrpc: "2.0", error: { code: -32000, message: `HTTP ${outage.status}` }, id: null });
+      if (outage.rawBody !== undefined) return res.writeHead(outage.status, { "content-type": outage.contentType ?? "application/json" }).end(outage.rawBody);
+      if (!outage.hold) return send(outage.status, outage.payload ?? { jsonrpc: "2.0", error: { code: -32000, message: `HTTP ${outage.status}` }, id: null });
       if (clock.pendingTimeout && clock.pendingTimeout.at <= outage.until) return clock.expireTimeout();
       clock.t = Math.max(clock.t, outage.until);
       outages.shift();

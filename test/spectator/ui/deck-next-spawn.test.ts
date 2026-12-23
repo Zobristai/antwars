@@ -60,8 +60,12 @@ describe("the next spawn", () => {
             dx: icon.x + icon.width / 2 - (ring.x + ring.width / 2), dy: icon.y + icon.height / 2 - (ring.y + ring.height / 2),
             border: getComputedStyle(caste).borderStyle, ink: getComputedStyle(caste).color, stroke: getComputedStyle(el.querySelector(".d1-ring-fill")!).stroke };
         });
-        expect(geometry).toEqual({ ring: [20 * size / 16, 20 * size / 16], icon: [10 * size / 16, 10 * size / 16], dx: 0, dy: 0,
+        const { dx, dy, ...rest } = geometry;
+        expect(rest).toEqual({ ring: [20 * size / 16, 20 * size / 16], icon: [10 * size / 16, 10 * size / 16],
           border: "none", ink: "rgb(255, 176, 0)", stroke: "rgb(255, 176, 0)" });
+        // Centred to within half a pixel: sub-pixel layout may place the icon a fraction off the exact centre.
+        expect(Math.abs(dx), `${size}px text: horizontal offset`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(dy), `${size}px text: vertical offset`).toBeLessThanOrEqual(0.5);
       }
     } finally { await browser.close(); }
   });

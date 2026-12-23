@@ -100,8 +100,22 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
     pickedTip = false;
     const keyNow = lines.join("\n");
     if (keyNow !== tipKey) { tipKey = keyNow; tip.replaceChildren(...lines.map(line => h(doc, "span", "d1-tip-line", line))); }
-    tip.hidden = false;
+    placeTip(target);
+  };
+  /**
+   * Places the open tip beside its target, and again when the phone panel scrolls while it is open: page-driven scrolls
+   * (card focus, playback) and wheel or trackpad scrolls re-place it, while a finger scroll's pointerdown outside the tip
+   * and its target closes it first. While the target is wholly outside the panel's visible box the tip hides with it,
+   * staying open for its return.
+   */
+  const placeTip = (target: Element) => {
     const r = target.getBoundingClientRect();
+    const scroller = hooks.narrowScroller;
+    if (scroller && scroller.scrollHeight > scroller.clientHeight && scroller.contains(target)) {
+      const box = scroller.getBoundingClientRect();
+      if (r.bottom <= box.top || r.top >= box.bottom) { tip.hidden = true; return; }
+    }
+    tip.hidden = false;
     const w = tip.offsetWidth, ht = tip.offsetHeight;
     const x = Math.max(8, Math.min(r.left - 12, win.innerWidth - w - 8));
     const below = r.bottom + 6;
@@ -136,6 +150,7 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
     listen(badge, "click", e => { if (rd()) clickTip(e, badge, pick, [rd()]); });
   };
   listen(doc, "pointerdown", e => { const at = e.target as Node | null; if (tipFor && !(at && (tip.contains(at) || tipFor.contains(at)))) hideTip(); });
+  if (hooks.narrowScroller) listen(hooks.narrowScroller, "scroll", () => { if (tipFor) placeTip(tipFor); });
 
   // ---------------------------------------------------------------- the shared desktop History strip & team containers
   const historyStrip = h(doc, "div", "sb-history-strip");
@@ -727,7 +742,7 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
   const resultModal = mountResultModal(doc);
 
   // Escape closes the asterisk's explanation.
-  listen(doc, "keydown", e => { if ((e as KeyboardEvent).key === "Escape" && !tip.hidden) hideTip(); });
+  listen(doc, "keydown", e => { if ((e as KeyboardEvent).key === "Escape" && tipFor) hideTip(); });
 
   // ---------------------------------------------------------------- the offer, for the page to place
   const offer = h(doc, "a", "d2-pill d1-offer", OFFER_TEXT);
@@ -846,6 +861,9 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
         lastSeed = seed;
         const anchor = captureScrollAnchor();
         for (const colony of colonies) writeHistory(colony, gameHistory(frame, colony, seed));
+        // Keep overflow-anchor: auto on the wide strip and narrow scroller for ordinary layout shifts.
+        // The browser may anchor elsewhere, so after a prepend correct scrollTop only for the visible
+        // History row's remaining movement, not the full height of the new rows.
         if (anchor && anchor.node.isConnected) {
           const delta = anchor.node.getBoundingClientRect().top - anchor.top;
           if (Math.abs(delta) > 0.5) anchor.scroller.scrollTop += delta;

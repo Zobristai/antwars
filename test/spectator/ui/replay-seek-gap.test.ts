@@ -56,6 +56,8 @@ it.each(TYPEFACES)("holds the replay through a mark and a superseding slider see
         await page.goto(`${ORIGIN}/?replay=${GROUPED_SEATS_REPLAY}&capture=1&board=${board}`);
         expect(await visible(page, "#aw-waiting")).toBe(true);
         unblock();
+        // The board API appears only once the board script has loaded; a slow start must not read it early.
+        await page.waitForFunction(() => !!window.__antwar);
         expect(await boardReadiness(page)).toEqual({ state: "ready" });
         const renderer = await page.evaluate(async () => (await window.__antwar.ready).rendererName);
         expect(renderer.toLowerCase().includes("babylon")).toBe(grouped);

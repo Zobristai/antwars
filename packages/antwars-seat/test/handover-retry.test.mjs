@@ -1,5 +1,5 @@
 // During a server handover the match client keeps a
-// seat call retrying for up to 60 s through 503, 429, timeouts and refused
+// seat call retrying for up to 60 s through transient HTTP statuses, timeouts and refused
 // connections, including on a reconnect's initialize and re-join, then
 // completes it in the same seat. Past 60 s, and for other HTTP 4xx answers,
 // the error is reported as today: lib/mcp.mjs throws `${method} failed: HTTP
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../lib/cli.mjs";
+import { QUEUE_STATUS_RETRIES } from "../lib/seat.mjs";
 import { fakeClock, freshShell, startFake } from "./fake-server.mjs";
 
 const KEY = "sk-antwars-test-5b21c7d09e44";
@@ -33,12 +34,12 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** A seat that has run go against the fake and holds its seat on the fake match server. */
-async function joinedSeat(fakeOptions = {}) {
+/** A configured seat, ready for its first go against the fake. */
+async function preparedSeat({ key = KEY, ...fakeOptions } = {}) {
   const clock = fakeClock();
-  const fake = await startFake({ key: KEY, clock, pairAfterMs: 0, ...fakeOptions });
+  const fake = await startFake({ key, clock, pairAfterMs: 0, ...fakeOptions });
   const dir = mkdtempSync(join(tmpdir(), "antwars-handover-"));
-  writeFileSync(join(dir, "keys.env"), `${KEY_NAME}=${JSON.stringify(KEY)}\n`);
+  writeFileSync(join(dir, "keys.env"), `${KEY_NAME}=${JSON.stringify(key)}\n`);
   const env = { ANTWARS_KEY_FILE: join(dir, "keys.env"), ANTWARS_SEAT_STATE: join(dir, "state"), ANTWARS_ENTRY_URL: fake.url,
     ANTWARS_MIN_CALL_MS: "600", ANTWARS_POLL_MS: "3000" };
   seats.push({ fake, dir });
@@ -52,9 +53,23 @@ async function joinedSeat(fakeOptions = {}) {
   };
   expect(await cli("setup", "--handle", "antwars/test", "--key-name", KEY_NAME, "--mode", "house-1v1",
     "--model-label", "claude-opus-5-5", "--thinking-level", "max")).toBe(0);
-  expect(await cli("go")).toBe(0);
   const state = (name) => JSON.parse(readFileSync(join(dir, "state", name), "utf8"));
   return { clock, fake, cli, printed, state, dir };
+}
+
+async function joinedSeat(fakeOptions = {}) {
+  const s = await preparedSeat(fakeOptions);
+  expect(await s.cli("go")).toBe(0);
+  return s;
+}
+
+function progressEntries(s) {
+  return readFileSync(join(s.dir, "state", "progress.log"), "utf8").trim().split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+function httpFailures(s) {
+  return progressEntries(s).filter((event) => event.step === "http_failure");
 }
 
 /** One agent command: exit code, fake time taken, everything printed, and the requests the fake answered normally. */
@@ -70,6 +85,259 @@ async function run(s, ...argv) {
 function expectSeatView(output) {
   expect(JSON.parse(output)).toMatchObject({ view: { colony: 0, squad: [{ antId: 7 }] } });
 }
+
+describe.each([500, 502, 504])("a transient HTTP %i during the first join", (status) => {
+  it.each(["initialize", "join"])("recovers from one failed %s and joins within the command window", async (on) => {
+    const s = await preparedSeat();
+    s.fake.outage({ status, ms: 1_000, on, matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.fake.outageHits).toHaveLength(1);
+    const [hit] = s.fake.outageHits;
+    expect(hit.server).toBe("match");
+    expect(hit.tool ?? hit.method).toBe(on);
+    expect(s.clock.now() - hit.at).toBeLessThan(60_000);
+    expect(s.fake.toolCalls("join")).toHaveLength(1);
+    expect(httpFailures(s)).toEqual([]);
+  });
+});
+
+describe("a successful response ends without the requested reply", () => {
+  const noReply = { status: 200, rawBody: ": keepalive\n\n", contentType: "text/event-stream" };
+
+  it("joins after the first match initialize returns an empty 200 without a session header", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: "", ms: 1_000, on: "initialize", matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "match", method: "initialize", kind: 200 })]);
+    expect(s.fake.calls.filter((call) => call.server === "match" && call.method === "initialize")).toHaveLength(1);
+    expect(s.fake.toolCalls("join")).toHaveLength(1);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBeLessThan(60_000);
+  });
+
+  it("still fails immediately on an empty entry initialize without a session header", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: "", ms: 1_000, on: "initialize" });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(1);
+    expect(result.output).toContain("initialize failed: HTTP 200");
+    expect(s.fake.outageHits).toEqual([expect.objectContaining({ server: "entry", method: "initialize", kind: 200 })]);
+  });
+
+  it("joins with the original call id after a truncated JSON reply", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ status: 200, rawBody: '{"jsonrpc":"2.0","id":', contentType: "application/json", ms: 1_000, on: "join", matchOnly: true });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits).toHaveLength(1);
+    const [lost] = s.fake.outageHits;
+    expect(lost.callId).toMatch(/\S/);
+    expect(s.fake.toolCalls("join")).toEqual([expect.objectContaining({ callId: lost.callId })]);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - lost.at).toBeLessThan(60_000);
+  });
+
+  it("finishes the first join through a reply-less stream, a 503 and a forgotten session", async () => {
+    const s = await preparedSeat();
+    s.fake.outage({ ...noReply, ms: 1_000, on: "join", matchOnly: true });
+    s.fake.outage({ status: 503, ms: 1_000, on: "join", matchOnly: true });
+    // The replacement server does not know the session that opened the stream.
+    s.clock.onAdvance(() => { if (s.fake.outageHits.length === 1) s.fake.expireSessions(); });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(0);
+    expect(s.fake.outageHits.map((hit) => hit.kind)).toEqual([200, 503]);
+    const [lost, retried] = s.fake.outageHits;
+    expect(lost.callId).toEqual(expect.any(String));
+    expect(retried.callId).toBe(lost.callId);
+    expect(retried.at - lost.at).toBeGreaterThanOrEqual(1_000);
+    expect(progressEntries(s).filter((e) => e.step === "session_gone").map((e) => e.method)).toEqual(["tools/call"]);
+    const joins = s.fake.toolCalls("join");
+    expect(joins).toHaveLength(2); // The fresh session's re-join, then the original command.
+    expect(joins[1].callId).toBe(lost.callId);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(s.clock.now() - lost.at).toBeLessThan(60_000);
+  });
+
+  it("repeats the handshake and resends the same rejoin if its reply and session are lost", async () => {
+    const s = await joinedSeat();
+    s.fake.expireSessions(); // The saved observe session is gone, so a rejoin is needed.
+    s.fake.outage({ ...noReply, ms: 1_000, on: "join" });
+    let replaced = false;
+    s.clock.onAdvance(() => {
+      if (!replaced && s.fake.outageHits.length) {
+        replaced = true;
+        s.fake.expireSessions(); // The new session is retired during that rejoin.
+      }
+    });
+    const result = await run(s, "observe", "--raw");
+    expect(result.exit).toBe(0);
+    expectSeatView(result.output);
+    expect(result.calls).toEqual(["initialize", "initialize", "join", "observe"]);
+    const [lost] = s.fake.outageHits;
+    expect(lost.callId).toEqual(expect.any(String));
+    expect(s.fake.toolCalls("join").at(-1).callId).toBe(lost.callId);
+    expect(result.elapsedMs).toBeLessThan(60_000);
+  });
+
+  it("does not send an order past its deadline when not_applied follows a missing reply", async () => {
+    const s = await joinedSeat({ notApplied: { tool: "order", times: 1, retryAfterMs: 70_000 } });
+    s.fake.outage({ ...noReply, ms: 1_000, on: "order" });
+    const result = await run(s, "order", "--ants", "[1,2]", "--tileX", "7", "--tileY", "1");
+    expect(result.exit).toBe(1);
+    expect(result.output).toContain("timeout");
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBe(60_000);
+    expect(s.fake.toolCalls("order")).toHaveLength(1); // Only the not_applied response.
+    expect(s.fake.orders()).toEqual([]);
+  });
+
+  it("reports the missing reply when empty responses exhaust the original deadline", async () => {
+    const s = await joinedSeat();
+    s.fake.outage({ status: 204, rawBody: "", ms: 120_000, on: "observe" });
+    const result = await run(s, "observe");
+    expect(result.exit).toBe(1);
+    expect(result.output).toBe("antwars-seat observe: tools/call: no JSON-RPC reply in response\n");
+    const hits = s.fake.outageHits;
+    expect(hits.length).toBeGreaterThan(1);
+    expect(s.clock.now() - hits[0].at).toBe(60_000);
+    expect(hits.at(-1).at - hits[0].at).toBeLessThan(60_000);
+  });
+
+  it("does not retry a reply-less entry response", async () => {
+    const s = await joinedSeat();
+    s.fake.outage({ ...noReply, ms: 60_000, on: "queue_status" });
+    const result = await run(s, "leave");
+    expect(result.exit).toBe(1);
+    expect(result.output).toBe("antwars-seat leave: tools/call: no JSON-RPC reply in response\n");
+    expect(s.fake.outageHits).toHaveLength(1);
+  });
+});
+
+describe("terminal match HTTP failures", () => {
+  it("keeps a short-key seat playable and omits the failure body from logs and status", async () => {
+    const key = "Q~!";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 403, ms: 1, on: "observe", payload: `test-response-marker: ${key}` });
+    expect((await run(s, "observe")).exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ status: 403, note: expect.stringContaining("body omitted") });
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), status.output]) {
+      expect(output).not.toContain(key);
+      expect(output).not.toContain("test-response-marker");
+    }
+  });
+
+  it("logs only the standard 503 phrase for a short-key seat", async () => {
+    const key = "Q~!";
+    const marker = "test-response-marker";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 503, ms: 120_000, on: "observe", payload: `${marker}: Service Unavailable (${key})` });
+    const observe = await run(s, "observe");
+    expect(observe.exit).toBe(1);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 503, bodyExcerpt: "Service Unavailable" })]);
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), observe.output, status.output]) {
+      expect(output).not.toContain(key);
+      expect(output).not.toContain(marker);
+    }
+  });
+
+  it("omits the standard 502 phrase when it contains the seat key", async () => {
+    const key = "Bad";
+    const s = await joinedSeat({ key });
+    s.fake.outage({ status: 502, ms: 120_000, on: "observe", payload: "Bad Gateway" });
+    const observe = await run(s, "observe");
+    expect(observe.exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toEqual([expect.objectContaining({ status: 502, note: "Response body omitted." })]);
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), observe.output, status.output]) {
+      expect(output).not.toContain(key);
+    }
+  });
+
+  it("omits an unrecognized failure body containing a JSON-escaped seat key", async () => {
+    const s = await joinedSeat();
+    const encoded = "\\u0073" + KEY.slice(1);
+    const rawBody = `{"detail":"${encoded}"}`;
+    expect(JSON.parse(rawBody).detail).toBe(KEY);
+    s.fake.outage({ status: 403, ms: 1, on: "observe", rawBody });
+    expect((await run(s, "observe")).exit).toBe(1);
+    const failures = httpFailures(s);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ status: 403, note: "Response body omitted." });
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
+    const status = await run(s, "status");
+    expect(status.exit).toBe(0);
+    for (const output of [readFileSync(join(s.dir, "state", "progress.log"), "utf8"),
+      readFileSync(join(s.dir, "state", "status.json"), "utf8"), status.output]) {
+      expect(output).not.toContain(KEY.slice(1)); // common to the plain and escaped spelling
+    }
+  });
+
+  it("appends a failure after match_over without replacing the terminal status", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    const before = s.state("status.json");
+    expect(before.step).toBe("match_over");
+    s.fake.outage({ status: 403, ms: 1, on: "observe", payload: "Forbidden" });
+    expect((await run(s, "observe")).exit).toBe(1);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({ status: 403, bodyExcerpt: "Forbidden" })]);
+    expect(s.state("status.json")).toEqual(before);
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(s.state("status.json")).toEqual(before);
+  });
+
+  it("still records an ordinary leave_nothing update after match_over", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(s.state("status.json").step).toBe("match_over");
+    expect((await run(s, "leave")).exit).toBe(0);
+    expect(s.state("status.json")).toMatchObject({ step: "leave_nothing", queue: "matched" });
+    expect(progressEntries(s).at(-1).step).toBe("leave_nothing");
+  });
+
+  it("keeps retry and recovery notices in history after match_over", async () => {
+    const s = await joinedSeat({ matchOverAfterObserves: 1 });
+    expect((await run(s, "observe")).exit).toBe(0);
+    const before = s.state("status.json");
+    expect(before.step).toBe("match_over");
+    const seenDuringRetry = [];
+    s.clock.onAdvance(() => seenDuringRetry.push(s.state("status.json")));
+    s.fake.outage({ status: 502, ms: 1_000, on: "observe" });
+    expect((await run(s, "observe")).exit).toBe(0);
+    expect(progressEntries(s).slice(-2).map((e) => e.step)).toEqual(["server_unavailable", "server_available"]);
+    expect(seenDuringRetry.length).toBeGreaterThan(0);
+    for (const state of seenDuringRetry) expect(state).toEqual(before);
+    expect(s.state("status.json")).toEqual(before);
+  });
+
+  it.each(["initialize", "notifications/initialized", "join"])("logs only known HTTP text from the last response to %s", async (on) => {
+    const s = await preparedSeat();
+    const prefix = "x".repeat(244);
+    s.fake.outage({ status: 502, ms: 1_000, on, matchOnly: true, payload: "first attempt" });
+    s.fake.outage({ status: 504, ms: 120_000, on, matchOnly: true, payload: prefix + KEY + "Gateway Timeout" });
+    const result = await run(s, "go");
+    expect(result.exit).toBe(1);
+    expect(s.clock.now() - s.fake.outageHits[0].at).toBeLessThanOrEqual(60_000);
+    expect(s.fake.outageHits.at(-1).kind).toBe(504);
+    expect(httpFailures(s)).toEqual([expect.objectContaining({
+      server: "match", method: on === "join" ? "tools/call" : on, status: 504, bodyExcerpt: "Gateway Timeout",
+    })]);
+  });
+});
 
 // [what the server does, fake outage, today's error message when a tools/call meets it]
 const OUTAGES = [
@@ -260,6 +528,10 @@ describe("other HTTP 4xx answers", () => {
     expect(r.exit).toBe(1);
     expect(r.output).toBe(`antwars-seat observe: tools/call failed: HTTP ${status}\n`);
     expect(s.fake.outageHits).toHaveLength(1);
+    // The fake body says `HTTP <number>`, not the standard reason phrase.
+    const failures = httpFailures(s);
+    expect(failures).toEqual([expect.objectContaining({ status, note: "Response body omitted." })]);
+    expect(failures[0]).not.toHaveProperty("bodyExcerpt");
     expect(r.elapsedMs).toBeLessThan(1_000);
   });
 });
@@ -305,12 +577,80 @@ describe("a 404 to the initialized notification", () => {
 });
 
 describe("the entry client keeps today's behaviour", () => {
-  it("an entry call answered HTTP 503 is reported at once, not retried", async () => {
+  it.each([429, 500, 502, 503, 504])("an entry call answered HTTP %i is reported at once, not retried", async (status) => {
     const s = await joinedSeat();
-    s.fake.outage({ status: 503, ms: 60_000, on: "queue_status" });
+    s.fake.outage({ status, ms: 60_000, on: "queue_status" });
     const r = await run(s, "leave");
     expect(r.exit).toBe(1);
-    expect(r.output).toBe("antwars-seat leave: tools/call failed: HTTP 503\n");
+    expect(r.output).toBe(`antwars-seat leave: tools/call failed: HTTP ${status}\n`);
+    expect(httpFailures(s)).toEqual([]);
     expect(s.fake.outageHits).toHaveLength(1);
+  });
+});
+
+// go's wait for a pairing polls queue_status at the entry point. A transient failure there (the OUTAGES above) is read
+// again on the next poll, up to QUEUE_STATUS_RETRIES failures in a row; nothing is rejoined or renewed meanwhile. A
+// refusal, or any other answer, still ends the wait at once.
+describe("go's wait rides out a transient queue_status failure, within a bound", () => {
+  /** The outage takes the polls after the baseline queue_status; a held poll costs one 30 s attempt timeout. */
+  const pollOutage = (outage, ms) => ({ ...outage, ms, on: "queue_status", after: 1 });
+  const failedPolls = (s) => progressEntries(s).filter((event) => event.step === "queue_status_failed");
+  /** Past its one join_queue, go only read at the entry point: no rejoin, renewal or leave. */
+  const expectOnlyPolled = (s) => {
+    const reads = new Set(["queue_status", "join_queue", "read_lobby", "locate_match"]);
+    expect(s.fake.calls.filter((c) => c.server === "entry" && c.tool && !reads.has(c.tool))).toEqual([]);
+    expect(s.fake.toolCalls("join_queue")).toHaveLength(1);
+  };
+  /** The command's last printed line: its error, after any step lines such as wait_link. */
+  const lastLine = (r) => r.output.trimEnd().split("\n").at(-1);
+
+  it.each(OUTAGES)("a poll that %s is read again on the next poll and go joins", async (_label, outage) => {
+    const s = await preparedSeat({ pairAfterMs: 300_000 });
+    s.fake.outage(pollOutage(outage, outage.hold ? 100_000 : 15_000));
+    const r = await run(s, "go");
+    expect(r.exit).toBe(0);
+    expect(s.state("status.json").step).toBe("joined");
+    expect(failedPolls(s).length).toBeGreaterThanOrEqual(1);
+    expect(failedPolls(s).length).toBeLessThanOrEqual(QUEUE_STATUS_RETRIES);
+    expect(s.fake.outageHits[0].tool).toBe("queue_status");
+    expectOnlyPolled(s);
+  });
+
+  it.each(OUTAGES)("a poll that %s past the bound ends go after QUEUE_STATUS_RETRIES retries", async (_label, outage, todayError) => {
+    const s = await preparedSeat({ pairAfterMs: null });
+    s.fake.outage(pollOutage(outage, 3_600_000));
+    const r = await run(s, "go");
+    expect(r.exit).toBe(1);
+    expect(lastLine(r)).toBe(`antwars-seat go: queue_status failed ${QUEUE_STATUS_RETRIES + 1} times in a row (last: ${todayError}); go did not leave the queue: run go again to keep waiting`);
+    expect(failedPolls(s)).toHaveLength(QUEUE_STATUS_RETRIES);
+    expect(failedPolls(s).map((event) => event.queueStatusFailed.failedPolls)).toEqual(Array.from({ length: QUEUE_STATUS_RETRIES }, (_, i) => i + 1));
+    expectOnlyPolled(s);
+  });
+
+  it("a successful poll starts the count again", async () => {
+    const s = await preparedSeat({ pairAfterMs: 300_000 });
+    // Two spans of failed polls, each shorter than the bound but longer than it together, with good polls between.
+    s.fake.outage(pollOutage({ status: 503 }, 24_000));
+    s.fake.outage({ status: 503, ms: 24_000, on: "queue_status", after: 3 });
+    const r = await run(s, "go");
+    expect(r.exit).toBe(0);
+    expect(failedPolls(s).length).toBeGreaterThan(QUEUE_STATUS_RETRIES);
+    expect(Math.max(...failedPolls(s).map((event) => event.queueStatusFailed.failedPolls))).toBeLessThanOrEqual(QUEUE_STATUS_RETRIES);
+    expectOnlyPolled(s);
+  });
+
+  it.each([
+    ["is refused (invalid_key)", { refuseQueueStatus: { after: 1, error: "invalid_key" } }, null, "queue_status refused: invalid_key (Refused.)"],
+    ["answers HTTP 403", {}, { status: 403 }, "tools/call failed: HTTP 403"],
+  ])("a poll that %s ends go at once", async (_label, fakeOptions, outage, error) => {
+    const s = await preparedSeat({ pairAfterMs: null, ...fakeOptions });
+    if (outage) s.fake.outage(pollOutage(outage, 3_600_000));
+    const r = await run(s, "go");
+    expect(r.exit).toBe(1);
+    expect(lastLine(r)).toBe(`antwars-seat go: ${error}`);
+    expect(failedPolls(s)).toEqual([]);
+    // The baseline and the one failed poll: nothing is sent after it.
+    expect(s.fake.toolCalls("queue_status").length + s.fake.outageHits.length).toBe(2);
+    expectOnlyPolled(s);
   });
 });

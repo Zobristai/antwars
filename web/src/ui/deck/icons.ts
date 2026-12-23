@@ -6,13 +6,15 @@ const svg = (body: string, size: number, box = 24, width = 2) =>
   `<svg viewBox="0 0 ${box} ${box}" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
 
 /**
- * The two castes' line icons as SVG path data in a 24-unit box, stroked with round caps and joins (ui/hud.ts
- * ICONS.worker and ICONS.soldier): drawn here as markup for the next spawn's ring, and in Pixi by the board's
- * count-mark labels (words.ts), so both read the same icon.
+ * The castes' line icons as SVG path data in a 24-unit box, stroked with round caps and joins (worker and soldier as
+ * ui/hud.ts ICONS.worker and ICONS.soldier): drawn here as markup for the next spawn's ring, and in Pixi by the board's
+ * count-mark labels (words.ts), so both read the same icon. The flyer's two spread wings from its body are drawn by the
+ * board's labels only, where its mask has not loaded.
  */
 export const CASTE_ICON_PATH = {
   worker: "M5 21 16 8M6 5c6-4 11-1 14 5L13 7 6 5Z",
   soldier: "m3 3 8 5-3 3-5-8Zm18 0-8 5 3 3 5-8ZM8 11l11 11M16 11 5 22M15 17l6 1M9 17l-6 1",
+  flyer: "M12 9v12M12 4.6h0M10 10.5C7 6.5 3 5 2 7.5c-.7 3.5 3.5 6.7 8 7.1M14 10.5c3-4 7-5.5 8-3 .7 3.5-3.5 6.7-8 7.1",
 } as const;
 
 export const D1_ICON = {

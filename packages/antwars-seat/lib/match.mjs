@@ -30,7 +30,7 @@ export function joinArgs({ config, key }) {
 
 export function entryClient(ctx) {
   return new McpClient({ url: ctx.config.entryUrl, clock: ctx.clock, limiter: ctx.limiter, allowHttp: allowHttp(ctx),
-    log: (step, detail) => progress(step, { server: "entry", ...detail }, ctx.env) });
+    log: (step, detail) => progress(step, { server: "entry", ...detail }, ctx.env, { diagnostic: true }) });
 }
 
 /** Join once, retrying lobby_loading after its retryAfterMs. Returns { ok, data }. */
@@ -38,7 +38,7 @@ export async function joinSeat(client, ctx, { maxLoadingRetries = 300, recover =
   for (let attempt = 0; ; attempt += 1) {
     const reply = await client.callTool("join", joinArgs(ctx), { recover });
     if (!reply.ok && errorCode(reply.data) === "lobby_loading" && attempt < maxLoadingRetries) {
-      progress("join_lobby_loading", { retryAfterMs: reply.data.retryAfterMs ?? null }, ctx.env);
+      progress("join_lobby_loading", { retryAfterMs: reply.data.retryAfterMs ?? null }, ctx.env, { diagnostic: true });
       await client.resendAfter(Number(reply.data.retryAfterMs) > 0 ? Number(reply.data.retryAfterMs) : 1000, { loading: true });
       continue;
     }
@@ -51,12 +51,13 @@ export function matchClient(ctx, mcpUrl) {
   const saved = readJson(sessionFile);
   const client = new McpClient({
     url: mcpUrl, clock: ctx.clock, limiter: ctx.limiter, retryWindowMs: HANDOVER_RETRY_MS, allowHttp: allowHttp(ctx),
+    canLogStatusPhrase: (phrase) => !phrase.includes(ctx.key),
     session: saved && saved.mcpUrl === mcpUrl ? { sessionId: saved.sessionId, protocolVersion: saved.protocolVersion } : null,
     onSession: (session) => writeJson(sessionFile, { mcpUrl, ...session }),
-    log: (step, detail) => progress(step, { server: "match", ...detail }, ctx.env),
+    log: (step, detail) => progress(step, { server: "match", ...detail }, ctx.env, { diagnostic: true, historyOnly: step === "http_failure" }),
     onReinit: async (fresh) => {
       const joined = await joinSeat(fresh, ctx, { recover: false });
-      progress(joined.ok ? "rejoined" : "rejoin_refused", joined.ok ? {} : { error: errorCode(joined.data) }, ctx.env);
+      progress(joined.ok ? "rejoined" : "rejoin_refused", joined.ok ? {} : { error: errorCode(joined.data) }, ctx.env, { diagnostic: true });
     },
   });
   return client;

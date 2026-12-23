@@ -9,7 +9,7 @@ import { GLYPHS, MARK_DOT, glyphPolygon } from "../../web/src/compose.ts";
 import { markSymbol, markSymbolPolygon } from "../../web/src/mark-symbols.ts";
 import { agentLine } from "../../web/src/ui/hud-model.ts";
 import { markIcon } from "../../web/src/ui/icons.ts";
-import { LINE_DOTS, Words, boardLabel, lineEnd, markLabel, markReading } from "../../web/src/words.ts";
+import { LINE_DOTS, Words, boardLabel, groundSpan, lineEnd, markLabel, markReading } from "../../web/src/words.ts";
 
 type Shape = { type: string; x?: number; y?: number; radius?: number; points?: number[] };
 type Instruction = { action: string; data: { path: { shapePath: { shapePrimitives: { shape: Shape }[] } } } };
@@ -57,25 +57,26 @@ describe("LINE mark on the boards", () => {
     const [sx, sy] = toScreen(10.5, 30.5).map(Math.round) as [number, number];
     const [ex, ey] = toScreen(50.5, 30.5);
     const [drawn] = words.drawnLines();
-    expect(drawn!.id).toBe(5);
-    expect(drawn!.end[0]).toBeCloseTo(ex);
-    expect(drawn!.end[1]).toBeCloseTo(ey);
+    expect(drawn?.id).toBe(5);
+    if (!drawn?.end) throw new Error("missing visible LINE end");
+    expect(drawn.end[0]).toBeCloseTo(ex);
+    expect(drawn.end[1]).toBeCloseTo(ey);
     // Dots fill the gap between the marker ring and the end dot, about LINE_DOTS.step apart, every one on screen.
     const length = Math.hypot(ex - sx, ey - sy);
-    expect(drawn!.dots.length).toBeGreaterThanOrEqual(Math.floor((length - MARK_DOT.ring - LINE_DOTS.endR) / LINE_DOTS.step) - 2);
-    for (const [x, y] of [...drawn!.dots, drawn!.end]) {
+    expect(drawn.dots.length).toBeGreaterThanOrEqual(Math.floor((length - MARK_DOT.ring - LINE_DOTS.endR) / LINE_DOTS.step) - 2);
+    for (const [x, y] of [...drawn.dots, drawn.end]) {
       expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(w);
       expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(h);
     }
-    for (let i = 1; i < drawn!.dots.length; i++) {
-      const gap = Math.hypot(drawn!.dots[i]![0] - drawn!.dots[i - 1]![0], drawn!.dots[i]![1] - drawn!.dots[i - 1]![1]);
+    for (let i = 1; i < drawn.dots.length; i++) {
+      const gap = Math.hypot(drawn.dots[i]![0] - drawn.dots[i - 1]![0], drawn.dots[i]![1] - drawn.dots[i - 1]![1]);
       expect(gap).toBeGreaterThan(LINE_DOTS.step * 0.5);
       expect(gap).toBeLessThan(LINE_DOTS.step * 1.5);
     }
     // Drawn: two ring strokes, every dot and the end dot as circles; the LINE symbol inside the ring.
     const g = words.layer.children[0] as Graphics;
     const circles = shapes(g, "circle");
-    expect(circles.filter((c) => c.radius === LINE_DOTS.r)).toHaveLength(drawn!.dots.length);
+    expect(circles.filter((c) => c.radius === LINE_DOTS.r)).toHaveLength(drawn.dots.length);
     expect(circles.filter((c) => c.radius === LINE_DOTS.endR)).toHaveLength(1);
     expect(shapes(g, "circle", "stroke").filter((c) => c.radius === MARK_DOT.ring)).toHaveLength(2);
     expect(shapes(g, "polygon").map((p) => p.points)).toEqual([markSymbolPolygon("LINE", MARK_DOT.glyph).map((v, i) => v + (i % 2 === 0 ? sx : sy))]);
@@ -87,7 +88,23 @@ describe("LINE mark on the boards", () => {
     expect(label!.rect.y0).toBeGreaterThanOrEqual(0);
     expect(label!.rect.y1).toBeLessThanOrEqual(h);
     // The end dot is kept clear of the label.
-    expect(label!.rect.x1 < drawn!.end[0] - LINE_DOTS.endR || label!.rect.x0 > drawn!.end[0] + LINE_DOTS.endR || label!.rect.y1 < drawn!.end[1] - LINE_DOTS.endR || label!.rect.y0 > drawn!.end[1] + LINE_DOTS.endR).toBe(true);
+    expect(label!.rect.x1 < drawn.end[0] - LINE_DOTS.endR || label!.rect.x0 > drawn.end[0] + LINE_DOTS.endR || label!.rect.y1 < drawn.end[1] - LINE_DOTS.endR || label!.rect.y0 > drawn.end[1] + LINE_DOTS.endR).toBe(true);
+  });
+
+  it("omits ground circles behind the eye without changing the space reserved for the end", () => {
+    // Flat ground, depth 30 - tx. The front samples project left of centre, the mirrored ones right.
+    const project = (tx: number): [number, number] => [320 - 1600 / (30 - tx), 200];
+    const span = groundSpan([[-320, 0, 0, 8000], [-200, 0, 0, 6000], [-1, 0, 0, 30]], { heightAt: () => 0, slope: 0 }, H);
+    const frame = frameOf(line), words = new Words({ w: 640, h: 400 });
+    const reserved = words.projectMarkers(frame, project, "unfiltered");
+    const before = words.drawnLines()[0]!.dots;
+    const front = before.filter(([x]) => x < 320);
+    expect(front.length).toBeGreaterThan(0);
+    expect(front.length).toBeLessThan(before.length);
+    expect(words.projectMarkers(frame, project, "3D", project, span)).toEqual(reserved);
+    words.update(frame, project, [], "3D", [], 0, project, [], span);
+    const circles = shapes(words.layer.children[0] as Graphics, "circle");
+    expect(circles.map(({ x, y, radius }) => [x, y, radius])).toEqual(front.map(([x, y]) => [x, y, LINE_DOTS.r]));
   });
 
   it("follows the 3D ground's relief, not a straight screen segment", () => {

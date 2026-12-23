@@ -7,7 +7,7 @@
 //   agent chooses a tile and sends pick_nest itself.
 // Round-7 lessons: matchedAt is a number (never Date.parse); there is no short
 // fixed exit while waiting; a second join_queue is never sent.
-import { errorCode } from "./mcp.mjs";
+import { errorCode, isTransientError } from "./mcp.mjs";
 import { entryClient, joinSeat, matchClient, serverStartFacts } from "./match.mjs";
 import { out } from "./redact.mjs";
 import { dropped, envNumber, progress, readSeat, statePath, updateSeat, writeJson } from "./state.mjs";
@@ -16,6 +16,11 @@ const ENDED = new Set(["ended", "expired"]);
 export const DEFAULT_POLL_MS = 3000;
 /** A little longer than the server's 12-hour queue and lobby expiry: the server, not the harness, ends an unpaired wait. */
 export const DEFAULT_MAX_WAIT_MS = (12 * 60 + 10) * 60 * 1000;
+/**
+ * How many transient queue_status failures in a row go's wait rides out, one poll apart, before it gives up. A
+ * successful read starts the count again; a refusal or any other failure ends the wait at once.
+ */
+export const QUEUE_STATUS_RETRIES = 10;
 /** Fields read before the seat joined the match (lobby and queue states, wait time); the final joined status drops them. */
 export const STALE_WAIT_FIELDS = ["state", "lobbyState", "queue", "waitedMs"];
 /** What the agent does after go or join-lobby stops in the nest window. */
@@ -191,10 +196,24 @@ export async function awaitPairing({ entry, ctx, pollMs, maxWaitMs }) {
   }
 
   const started = clock.now();
+  let failedPolls = 0;
   for (;;) {
     if (clock.now() - started > maxWaitMs) throw new Error(`No pairing after ${Math.round(maxWaitMs / 1000)} s`);
     await clock.sleep(pollMs);
-    const statusReply = await tool(entry, "queue_status", { key });
+    let statusReply;
+    try {
+      statusReply = await tool(entry, "queue_status", { key });
+    } catch (error) {
+      // A transient failure says nothing about the entry: read it again on the next poll. Nothing is rejoined or renewed.
+      if (!isTransientError(error)) throw error;
+      failedPolls += 1;
+      if (failedPolls > QUEUE_STATUS_RETRIES) {
+        throw new Error(`queue_status failed ${failedPolls} times in a row (last: ${error.message}); go did not leave the queue: run go again to keep waiting`);
+      }
+      progress("queue_status_failed", { queueStatusFailed: { error: error.message, failedPolls, retries: QUEUE_STATUS_RETRIES } }, env);
+      continue;
+    }
+    failedPolls = 0;
     const status = statusReply.queue;
     pairing = await accept(status);
     // An already_queued join, or a non-queuing seat, gets its own link here, once the entry is its own current wait.

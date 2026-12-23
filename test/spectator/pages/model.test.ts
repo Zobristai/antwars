@@ -155,6 +155,24 @@ describe("freshness", () => {
     expect(step({ ...ranked, status: "ready" }, everyone)).toBe(true);
     expect(step({ ...ranked, status: "ready" }, { ...everyone, status: "ready" })).toBe(true);
   });
+  it("moves when a Load more whose cursor expired reads the first page again, once", () => {
+    const table: RankingView = { id: "aw-ffa-ranking", title: "", status: "ready", rows: [row(1520)], next: "c1" };
+    const page = freshness(), step = (...tables: RankingView[]) => page.step(leaderboardLists(tables));
+    expect(step({ ...table, status: "loading", rows: [], next: undefined })).toBe(false);
+    expect(step(table)).toBe(true);
+    // Load more starts; its cursor has expired, so the data owner clears the rows and reads the first page again.
+    page.more(table.id);
+    expect(step({ ...table, status: "loading" })).toBe(false);
+    expect(step({ ...table, status: "loading", rows: [], next: undefined, restarted: true })).toBe(false);
+    expect(page.continuing()).toEqual([]);
+    const fresh: RankingView = { ...table, rows: [row(1530)], next: "c9", restarted: true };
+    expect(step(fresh)).toBe(true); // the top of the list was read again
+    expect(step(fresh)).toBe(false); // a redraw of the same view moves nothing
+    // The next Load more is an ordinary one again.
+    page.more(table.id);
+    expect(step({ ...table, rows: [row(1530)], next: "c9", status: "loading" })).toBe(false);
+    expect(step({ ...table, rows: [row(1530), row(1520)], next: undefined })).toBe(false);
+  });
   it("reads Matches' two lists by their loads, never by Load more or the continuation token", () => {
     const recording: Recording = {
       id: "r1", startedAt: "2026-10-25T11:00:00.000Z", endedAt: null, simulationEndedAt: null, winner: 0, reason: "queens_killed",

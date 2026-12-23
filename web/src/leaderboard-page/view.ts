@@ -40,6 +40,9 @@ export interface RankingView {
   readonly status: "loading" | "ready" | "error";
   readonly rows: readonly LeaderboardRow[];
   readonly next: string | undefined;
+  /** Set when a Load more found its cursor expired and read the first page again instead, from that reload on until the
+   * next load: that read is of the top of the list, as a Refresh's is. */
+  readonly restarted?: true;
 }
 
 /**
@@ -51,18 +54,19 @@ export function loadRanking(spec: { title: string; id: string; load: PageLoader 
   readonly id: string; more(): void; destroy(): void;
 } {
   const controller = new AbortController();
-  let busy = false, next: string | undefined, rows: readonly LeaderboardRow[] = [];
-  const emit = (status: RankingView["status"]) => publish({ id: spec.id, title: spec.title, status, rows, next });
+  let busy = false, restarted = false, next: string | undefined, rows: readonly LeaderboardRow[] = [];
+  const emit = (status: RankingView["status"]) =>
+    publish({ id: spec.id, title: spec.title, status, rows, next, ...(restarted ? { restarted: true as const } : {}) });
   async function load(cursor: string | undefined) {
     if (busy || controller.signal.aborted) return;
-    busy = true; emit("loading");
+    busy = true; restarted = false; emit("loading");
     try {
       let page: LeaderboardPage;
       try { page = await spec.load(cursor, controller.signal); }
       catch (error) {
         if (!(error instanceof StandingsExpired) || cursor === undefined || controller.signal.aborted) throw error;
         // The old snapshot is gone. Replace it; never mix its rows with the refreshed first page.
-        rows = []; next = undefined; emit("loading");
+        rows = []; next = undefined; restarted = true; emit("loading");
         page = await spec.load(undefined, controller.signal);
       }
       if (controller.signal.aborted) return;

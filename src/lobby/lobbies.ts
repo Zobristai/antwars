@@ -304,18 +304,19 @@ export interface Lobbies {
    */
   releaseSlot(lobbyId: string): Promise<LobbyOutcome<{ readonly next: string | null }>>;
   /**
-   * releaseSlot by the slot's instance, recording the match's outcome. Refused as
-   * superseded unless runId is the slot's registered instance; a natural or stopped
-   * outcome also needs runId to have begun the match. A natural result of a rated
-   * lobby is rated in the same transaction, in the lobby's mode ("1v1" when it has
-   * none), teams by colony with each identity once; nothing else is rated. An abandoned
-   * house challenge whose absentColonies (the colonies whose seat never joined) include its
-   * held colony records heldAbsent; no other lobby records absentColonies. A quadrants lobby also stores
-   * result when given; no other lobby stores it. A malformed Free-for-all finish releases the slot all the same,
-   * omitting result and leaving the lobby unrated with resultFailure recorded (skipping rating). A rated Free-for-all
-   * result its rating step refuses (anything
-   * but a failed store read, which rejects the call so it is retried) releases the slot all the same, leaving the
-   * lobby unrated with ratingFailure recorded; a result already rated identically is not refused.
+   * releaseSlot by the slot's instance, recording the match's outcome. Refused as superseded unless runId is the
+   * slot's registered instance; a natural or stopped outcome also needs runId to have begun the match.
+   * A natural result of a rated lobby is rated in the same transaction, in the lobby's mode ("1v1" when it has none),
+   * teams by colony with each identity once; nothing else is rated.
+   * An abandoned house challenge whose absentColonies (the colonies whose seat never joined) include its held colony
+   * records heldAbsent; no other lobby records absentColonies.
+   * A quadrants lobby also stores result when given; no other lobby stores it. Only the checked Free-for-all finish
+   * fields (version, order, territoryWinnerFirst, rateable) are stored; any other field of result.ffa is dropped.
+   * A malformed Free-for-all finish releases the slot all the same, omitting result and leaving the lobby unrated
+   * with resultFailure recorded (skipping rating).
+   * A rated Free-for-all result its rating step refuses (anything but a failed store read, which rejects the call so
+   * it is retried) releases the slot all the same, leaving the lobby unrated with ratingFailure recorded; a result
+   * already rated identically is not refused.
    */
   endMatch(lobbyId: string, runId: string, outcome: MatchOutcome, thinkingLevels?: ThinkingLevels, serviceTiers?: ServiceTiers,
     modelLabels?: ModelLabels, absentColonies?: readonly ColonyId[], result?: MatchResult): Promise<LobbyOutcome<{ readonly next: string | null }>>;
@@ -820,6 +821,7 @@ export function createLobbies(store: Store, identities: Identities, settings: Lo
         try {
           if (typeof ending.result !== "object" || ending.result === null || Array.isArray(ending.result)) throw new Error("invalid Free-for-all finish");
           if (ending.result.ffa !== undefined) ffaFinish = parseFfaFinish(ending.result.ffa);
+          // Only the checked finish fields are stored: parseFfaFinish drops any other field of result.ffa.
           const stored = ffaFinish === undefined ? ending.result : { ...ending.result, ffa: ffaFinish };
           const encoded = JSON.stringify(stored);
           if (typeof encoded !== "string") throw new Error("invalid Free-for-all finish");

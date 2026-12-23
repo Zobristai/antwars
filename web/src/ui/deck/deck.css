@@ -713,7 +713,8 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
 
 /* Score Band: shared comparison, aligned colony rows, then the unchanged board window.
    At narrow widths the clock/map lead colony cards and comparison follows them. */
-.score-band { --d1-legend-half: calc(var(--aw-lh-meta) / 2); }
+/* --d1-deck-gutter: the narrow deck's side padding, and what its widest prose reclaims at the smallest zoomed width. */
+.score-band { --d1-legend-half: calc(var(--aw-lh-meta) / 2); --d1-deck-gutter: 8px; }
 .score-band.d1-hud { grid-template-rows: auto 4px auto 16px minmax(244px, 1fr) minmax(36px, auto); overflow-y: auto; }
 .score-band .d1-below { display: contents; }
 .score-band .d1-deck {
@@ -915,7 +916,7 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
   }
   .score-band .d1-below > .d1-lane > .d1-transport { order: -1; flex: 1 1 100%; margin: 0; }
   .score-band .d1-below > .d1-lane > .d1-controls { flex-wrap: wrap; row-gap: var(--aw-space-2); }
-  .score-band .d1-deck, .score-band .d1-deck:has(.d1-econ.has-flyers:not([hidden])) { display: flex; flex-direction: column; gap: 0; padding: 0 8px; border-radius: 0; box-shadow: none; }
+  .score-band .d1-deck, .score-band .d1-deck:has(.d1-econ.has-flyers:not([hidden])) { display: flex; flex-direction: column; gap: 0; padding: 0 var(--d1-deck-gutter); border-radius: 0; box-shadow: none; }
   .sb-band { display: contents; }
   .sb-deck-table { display: contents; }
   .sb-clock-map { display: flex; flex-direction: column; align-items: start; justify-content: space-between; padding: 12px 0; border: 0; gap: var(--aw-space-1); }
@@ -1127,10 +1128,10 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
   .score-band .d1-log-mark { flex-wrap: wrap; }
 }
 
-/* At the smallest zoomed width with enlarged text, reclaim the deck's 8px gutters
+/* At the smallest zoomed width with enlarged text, reclaim the deck's gutters
    for prose only: even the full description row would otherwise split ordinary words. */
 @media (max-width: 239px) and (max-width: 5.5em) {
-  .score-band .d1-log > .d1-tl-what { margin-inline: -8px; }
+  .score-band .d1-log > .d1-tl-what { margin-inline: calc(-1 * var(--d1-deck-gutter)); }
 }
 
 /* Independent sibling actions: the row selects the agent, the name opens Users. */

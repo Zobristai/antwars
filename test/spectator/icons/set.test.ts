@@ -10,7 +10,7 @@ import { iconKeys, iconSet, type IconKey } from "../../../web/src/icons/set.ts";
 /** Twice each key's largest 1x draw size, so linear sampling without mipmaps averages cleanly where it is drawn. */
 const SIZE: Record<IconKey, readonly [number, number]> = {
   close: [32, 32], "zoom-out": [36, 36], "zoom-in": [36, 36], whole: [32, 32], chevron: [28, 16], info: [32, 32], idle: [28, 28],
-  flag: [40, 40], worker: [24, 24], soldier: [24, 24],
+  flag: [40, 40], worker: [24, 24], soldier: [24, 24], flyer: [24, 24],
   "order-attack": [28, 28], "order-forage": [28, 28], "order-hold": [28, 28], "order-follow_trail": [28, 28], "order-go_to": [28, 28], "order-guard": [28, 28],
   crown: [28, 28], "mark-DEFEND": [24, 24], "mark-FORAGE": [24, 24], "mark-ATTACK": [24, 24], "mark-GATHER": [24, 24], "mark-LINE": [24, 24],
   "glyph-diamond": [18, 18], "glyph-triangle": [18, 18], "glyph-square": [18, 18], "glyph-circle": [18, 18], "glyph-star": [18, 18],

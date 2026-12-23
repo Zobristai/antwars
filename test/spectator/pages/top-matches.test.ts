@@ -89,6 +89,22 @@ describe("a top-match tile", () => {
     }
   });
 
+  it("names a linked player in the replay tooltip as the tile shows them, its accessible name unchanged", () => {
+    const { doc } = dom();
+    const r = recording({ seats: [{ ...seat(0, 0, "wren"), rosterUser: "sample-arc" }, seat(1, 1, "sample-plain")] });
+    for (const results of ["hidden", "shown"] as const) {
+      const tile = topMatchTile(doc, r, "", results) as unknown as ElementPort;
+      const label = link(tile).getAttribute("aria-label")!;
+      expect(label).toContain("Colony 1");
+      expect(label).not.toContain("wren");
+      expect(link(tile).title).not.toContain("Colony 1");
+      expect(link(tile).title).toBe(label.replace("Colony 1", "wren"));
+    }
+    const shown = topMatchTile(doc, r, "", "shown") as unknown as ElementPort;
+    expect(link(shown).getAttribute("aria-label")).toBe("sample-plain beat Colony 1, Index · 1v1, Queens killed, 46 minutes, 11 Nov 2026");
+    expect(link(shown).title).toBe("sample-plain beat wren, Index · 1v1, Queens killed, 46 minutes, 11 Nov 2026");
+  });
+
   it("shows a builder by its name exactly as stored, in bold before the model", () => {
     const { doc } = dom();
     const tile = topMatchTile(doc, recording({

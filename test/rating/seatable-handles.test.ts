@@ -32,6 +32,8 @@ const RATED_OUTSIDE_DRAW: readonly string[] = [
   "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
   "glm-5-4-low", "glm-5-4-high", "glm-5-4-max",
   "gpt-6-2-sol-high", "gpt-6-3-astra-high",
+  "gemini-helium-high",
+  "claude-opus-5-6-xhigh", "claude-sonnet-5-6-high",
 ];
 
 /** Every seatable handle: the launchable list, the index draw and the rated seats outside the draw, each once. */
@@ -102,6 +104,21 @@ describe("every seatable handle has a HOUSE_LABELS row", () => {
   it("labels Amazon Ergo with no effort and the Standard tier", () => {
     expect(houseDisplayName("antwars/global-amazon-ergo-1-0")).toBe("Amazon Ergo");
     expect(houseLabel("antwars/global-amazon-ergo-1-0")).toEqual({ thinkingLevel: null, serviceTier: "standard" });
+  });
+
+  it("names gemini-helium-high Gemini Helium at high on the Standard tier", () => {
+    expect(SEATABLE).toContain("gemini-helium-high");
+    expect(houseDisplayName("antwars/gemini-helium-high")).toBe("Gemini Helium");
+    expect(houseLabel("antwars/gemini-helium-high")).toEqual({ thinkingLevel: "high", serviceTier: "standard" });
+  });
+
+  it.each([
+    ["claude-opus-5-6-xhigh", "Claude Opus 5.6", "xhigh"],
+    ["claude-sonnet-5-6-high", "Claude Sonnet 5.6", "high"],
+  ])("names %s %s at %s on the Standard tier", (handle, name, level) => {
+    expect(SEATABLE).toContain(handle);
+    expect(houseDisplayName(`antwars/${handle}`)).toBe(name);
+    expect(houseLabel(`antwars/${handle}`)).toEqual({ thinkingLevel: level, serviceTier: "standard" });
   });
 
   it.each([

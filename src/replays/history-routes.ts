@@ -335,6 +335,12 @@ async function publicHistoryPage(source: HistorySource, token: string | undefine
   }
 }
 
+/** The /matches routes, closed with the server that mounts them. */
+export type HistoryRoutes = MountHandler & {
+  /** Stops any Users listing build still running, including the startup warm build, and resolves once its reads have ended. */
+  close(): Promise<void>;
+};
+
 /**
  * Anonymous, read-only history backed by storage rather than this process.
  * GET /matches?pageToken=<URL-encoded nextPageToken> -> {matches,nextPageToken}: every recording, rated or unrated, that
@@ -350,7 +356,7 @@ async function publicHistoryPage(source: HistorySource, token: string | undefine
  * response (a stalled client stops taking chunks under backpressure).
  */
 export function historyRoutes(source: HistorySource, lobbies?: RecordingLobbyLookup,
-  options: HistoryRouteOptions = {}): MountHandler {
+  options: HistoryRouteOptions = {}): HistoryRoutes {
   const recordIdleMs = options.recordIdleMs ?? RECORD_IDLE_MS;
   // A whole-history build uses a fresh projection per page; it never populates the route's long-lived row caches.
   function projection(policy: PublicVisibility | undefined, buildSignal?: AbortSignal) {
@@ -446,7 +452,8 @@ export function historyRoutes(source: HistorySource, lobbies?: RecordingLobbyLoo
   type Flight = { answer(): Promise<Buffer>; background: boolean; settled: Promise<void>; stop: AbortController; signal: AbortSignal; digest: string; waiters: number };
   const readerLeft = new Error("Users reader disconnected");
   const invalidated = new Error("Users listing invalidated");
-  let flight: Flight | undefined, admissions = 0;
+  const closedReason = new Error("Users listing closed");
+  let flight: Flight | undefined, admissions = 0, closed = false;
 
   // Use the same fresh database reads for both an expired answer and publication. An ownership
   // write or hide on another instance doesn't advance our process-local revision.
@@ -552,7 +559,7 @@ export function historyRoutes(source: HistorySource, lobbies?: RecordingLobbyLoo
   }
   if (options.warmUsersOnStart) setImmediate(() => {
     // A visitor may already have started (or finished) the first build. Never start a second one.
-    if (flight || snapshot) return;
+    if (flight || snapshot || closed) return;
     try { flight = begin(policyNow(), undefined, true); }
     catch { console.warn("Users listing warmup could not start"); }
   });
@@ -568,6 +575,7 @@ export function historyRoutes(source: HistorySource, lobbies?: RecordingLobbyLoo
         }
       }
       admit();
+      if (closed) throw closedReason; // a closing server starts no new build
       const build = flight ??= begin(policy, snapshot);
       if (build.digest !== policy.digest) {
         build.stop.abort(invalidated);
@@ -623,7 +631,7 @@ export function historyRoutes(source: HistorySource, lobbies?: RecordingLobbyLoo
     if (leftOff !== loggedLeftOff) { loggedLeftOff = leftOff; if (leftOff !== "") console.info(`antwar top matches left off: ${leftOff}`); }
     return picks.ids.flatMap(id => served.filter(row => row.id === id));
   }
-  return async (req, res) => {
+  const handler: MountHandler = async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     // The HUD needs only current usernames for its own confirmed seats, not the whole directory.
     const hud = /^\/matches\/users\/links\/(replay|lobby)\/([^/]+)$/.exec(url.pathname);
@@ -731,4 +739,13 @@ export function historyRoutes(source: HistorySource, lobbies?: RecordingLobbyLoo
       res.end(req.method === "HEAD" ? undefined : body);
     } finally { clearTimeout(deadline); res.off("close", cancel); }
   };
+  return Object.assign(handler, {
+    async close() {
+      closed = true;
+      const build = flight;
+      if (!build) return;
+      build.stop.abort(closedReason);
+      await build.settled;
+    },
+  });
 }
