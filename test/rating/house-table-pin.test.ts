@@ -14,6 +14,7 @@ const PINNED: Readonly<Record<string, readonly [displayName: string, thinkingLev
   "claude-opus-5-5-medium": ["Claude Opus 5.5", "medium", null],
   "claude-opus-5-5-xhigh": ["Claude Opus 5.5", "xhigh", null],
   "claude-opus-5-5-max": ["Claude Opus 5.5", "max", null],
+  "claude-opus-5-6-xhigh": ["Claude Opus 5.6", "xhigh", "standard"],
   "claude-fable-5-1": ["Claude Fable 5.1", "max", null],
   "claude-fable-5-2": ["Claude Fable 5.2", "max", null],
   "claude-fable-5-2-high": ["Claude Fable 5.2", "high", null],
@@ -21,6 +22,7 @@ const PINNED: Readonly<Record<string, readonly [displayName: string, thinkingLev
   "claude-fable-5-2-medium": ["Claude Fable 5.2", "medium", null],
   "claude-fable-5-2-low": ["Claude Fable 5.2", "low", null],
   "claude-sonnet-5-5": ["Claude Sonnet 5.5", "max", null],
+  "claude-sonnet-5-6-high": ["Claude Sonnet 5.6", "high", "standard"],
   "glm-5-3": ["GLM-5.3", "max", null],
   "glm-5-4-low": ["GLM-5.4", "low", null],
   "glm-5-4-high": ["GLM-5.4", "high", null],
@@ -102,8 +104,8 @@ describe("House table pinned at main 3cad75d2", () => {
     expect(HOUSE_USERNAME).toBe("antwars");
   });
 
-  it("lists exactly 70 handles, each with its display name, level and tier", () => {
-    expect(Object.keys(HOUSE_LABELS)).toHaveLength(70);
+  it("lists exactly 72 handles, each with its display name, level and tier", () => {
+    expect(Object.keys(HOUSE_LABELS)).toHaveLength(72);
     expect(Object.keys(HOUSE_LABELS)).toEqual(Object.keys(PINNED));
     const shown = Object.fromEntries(Object.entries(HOUSE_LABELS)
       .map(([handle, label]) => [handle, [label.displayName, label.thinkingLevel, label.serviceTier]]));
