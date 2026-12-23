@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 
-/** The HUD's status line: the 2D board's, or the deck's legend. */
-const STATUS_LINE = ".d2-status, .d1-legend";
+/** The HUD's status line: the deck's legend. */
+const STATUS_LINE = ".d1-legend";
 
 export interface PlacementRect { x: number; y: number; width: number; height: number }
 export interface PlacementBox { name: string; rect: PlacementRect }

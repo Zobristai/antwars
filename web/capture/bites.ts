@@ -120,18 +120,6 @@ async function advanceTo(c: ClientPage, from: number, to: number): Promise<numbe
   }
   return from;
 }
-async function focus(c: ClientPage, board: "2d" | "3d", encounter: Encounter, width: number, height: number) {
-  await c.page.evaluate(({ board, encounter, width, height }) => {
-    if (board === "3d") (window.__antwar as Antwar3dApi).focusAt(encounter.x, encounter.y, 12);
-    else {
-      const api = window.__antwar, at = api.tileToScreen(encounter.x, encounter.y);
-      api.zoomAt(4, at[0], at[1]);
-      const moved = api.tileToScreen(encounter.x, encounter.y);
-      api.panBy(width / 2 - moved[0], height * 0.48 - moved[1]);
-    }
-  }, { board, encounter, width, height });
-}
-
 async function main() {
   const { values } = parseArgs({ options: { out: { type: "string" }, "measure-only": { type: "boolean", default: false }, "lead-ms": { type: "string", default: "0" } } });
   if (!values.out) throw new Error("bites needs --out");
@@ -158,14 +146,14 @@ async function main() {
     const clip = clipWindow(encounter.tick, firstTick, messages.at(-1)!.tick, leadMs);
     if (!clip) throw new Error("fight clip lies outside the measured recording window");
     const { eventClock, startClock, frameCount, sheetFrames } = clip;
-    for (const board of ["2d", "3d"] as const) for (const [label, width, height] of [["desktop", 1920, 1080], ["phone", 390, 844]] as const) {
-      const options = { recording: recording.name, width, height, tilt: false, board, phone: label === "phone" };
+    for (const [label, width, height] of [["desktop", 1920, 1080], ["phone", 390, 844]] as const) {
+      const options = { recording: recording.name, width, height, phone: label === "phone" };
       const c = await openClient(browser, options);
       try {
-        if (board === "3d" && !/babylon/i.test(c.info.rendererName)) throw new Error("requested 3D board fell back to 2D");
+        if (!/babylon/i.test(c.info.rendererName)) throw new Error(`capture is not on Babylon: ${c.info.rendererName}`);
         let now = await advanceTo(c, 0, startClock);
-        await focus(c, board, encounter, width, height);
-        const video = `${board}-${label}-fight.mp4`, encoder = new Mp4Encoder(join(out, video), CLIP_FPS, 4_000_000);
+        await c.page.evaluate(({ x, y }) => (window.__antwar as Antwar3dApi).focusAt(x, y, 12), encounter);
+        const video = `3d-${label}-fight.mp4`, encoder = new Mp4Encoder(join(out, video), CLIP_FPS, 4_000_000);
         const frames: unknown[] = [], sheet: { frame: number; ageMs: number; jpeg: string }[] = [];
         const phases = visualPhases(encounter);
         let phaseAt = 0;
@@ -175,9 +163,9 @@ async function main() {
             while (phaseAt < phases.length && eventClock + phases[phaseAt]!.age <= nextClock) {
               const phase = phases[phaseAt++]!;
               now = await advanceTo(c, now, eventClock + phase.age);
-              const frame = await c.frame(), file = `${board}-${label}-${phase.name}.jpg`;
+              const frame = await c.frame(), file = `3d-${label}-${phase.name}.jpg`;
               writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 90 }));
-              shots.push({ file, board, viewport: [width, height], ageMs: phase.age, frame });
+              shots.push({ file, viewport: [width, height], ageMs: phase.age, frame });
             }
             now = await advanceTo(c, now, nextClock);
             const frame = await c.frame();
@@ -206,19 +194,19 @@ async function main() {
               ctx.fillText(`ants ${encounter.attacker} ↔ ${encounter.target}`, x + 4, y + thumbH + 24);
             }
           }, { sheet, thumbW, thumbH, encounter });
-          const file = `${board}-${label}-contact-sheet.png`;
+          const file = `3d-${label}-contact-sheet.png`;
           writeFileSync(join(out, file), await page.screenshot({ type: "png" }));
-          shots.push({ file, board, sourceVideo: video, frames: sheet.map(({ frame, ageMs }) => ({ frame, ageMs })) });
+          shots.push({ file, sourceVideo: video, frames: sheet.map(({ frame, ageMs }) => ({ frame, ageMs })) });
         } finally { await page.close(); }
-        clips.push({ file: video, board, viewport: [width, height], focus: encounter, renderer: c.info, decoded, leadMs, startClock, frames });
+        clips.push({ file: video, viewport: [width, height], focus: encounter, renderer: c.info, decoded, leadMs, startClock, frames });
         errors.push(...c.errors);
       } finally { await c.close(); }
       const whole = await openClient(browser, options);
       try {
         await advanceTo(whole, 0, eventClock + visualPhases(encounter)[1]!.age);
-        const frame = await whole.frame(), file = `${board}-${label}-whole-board-contact.jpg`;
+        const frame = await whole.frame(), file = `3d-${label}-whole-board-contact.jpg`;
         writeFileSync(join(out, file), await whole.page.screenshot({ type: "jpeg", quality: 90 }));
-        shots.push({ file, board, viewport: [width, height], ageMs: visualPhases(encounter)[1]!.age, frame }); errors.push(...whole.errors);
+        shots.push({ file, viewport: [width, height], ageMs: visualPhases(encounter)[1]!.age, frame }); errors.push(...whole.errors);
       } finally { await whole.close(); }
     }
     writeFileSync(join(out, "bites.json"), `${JSON.stringify({ task: "bites", provenance: prov, recording, encounter, cadence, leadMs, measuredFinalTick: finalState.tick, phases: visualPhases(encounter), shots, clips, errors }, null, 2)}\n`);

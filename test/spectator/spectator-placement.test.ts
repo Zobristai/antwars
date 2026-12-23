@@ -24,7 +24,7 @@ describe("ordinary spectator placement geometry", () => {
       evaluate: async (callback: (arg: unknown) => unknown, arg: unknown) => callback(arg),
     } as unknown as Parameters<typeof measureSpectatorPlacement>[0];
     try {
-      await expect(measureSpectatorPlacement(page)).rejects.toThrow("Expected one visible .d2-status, .d1-legend, found 0");
+      await expect(measureSpectatorPlacement(page)).rejects.toThrow("Expected one visible .d1-legend, found 0");
     } finally {
       vi.unstubAllGlobals();
     }

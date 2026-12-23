@@ -89,7 +89,7 @@ describe("saved frame clock", () => {
   it("refuses a non-capture board rather than silently painting it", async () => {
     vi.stubGlobal("window", { __antwar: {} as Antwar3dApi });
     const page = { evaluate: (fn: (final: boolean) => unknown) => fn(true) };
-    await expect(stepClipFrame(page as unknown as Page, 0, 0)).rejects.toThrow("capture-mode 3D replay");
+    await expect(stepClipFrame(page as unknown as Page, 0, 0)).rejects.toThrow("capture-mode replay");
   });
 });
 

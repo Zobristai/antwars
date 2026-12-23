@@ -48,7 +48,7 @@ try {
     const bytes = packMessages([initial, attack, finish, ...Array.from({length:30},(_,i)=>({...recorder.initial(),tick:4102+i,full:null,events:[]}))].map(m => encodePublicMessage(m as any)));
     const fixtureName = `${scenario}.bin`; writeFileSync(join(output, fixtureName), bytes);
     for (const width of [1280, 390]) {
-      const served = await servePage(browser, { recording: '', replay: true, stored: { id: '2026-11-17T03-00-00-000Z-1', bytes, lastTick: 4131 }, board: '3d', width, height: width === 1280 ? 900 : 844, tilt: false, phone: width === 390, webDir: variant === 'before' ? resolve('out/result-baseline') : undefined });
+      const served = await servePage(browser, { recording: '', replay: true, stored: { id: '2026-11-17T03-00-00-000Z-1', bytes, lastTick: 4131 }, width, height: width === 1280 ? 900 : 844, phone: width === 390, webDir: variant === 'before' ? resolve('out/result-baseline') : undefined });
       const missing: string[] = [];
       served.page.on('response', response => { if(response.status()===404) missing.push(new URL(response.url()).pathname); });
       await served.page.context().route('**/*', route => new URL(route.request().url()).origin === 'http://localhost:4718' ? route.fallback() : route.abort());
@@ -57,6 +57,7 @@ try {
       await served.page.waitForFunction(() => !!window.__antwar);
       const info = await served.page.evaluate(() => window.__antwar.ready);
       if(!info.webgl2 || checkRenderer(info.rendererString)) throw new Error('WebGL2/SwiftShader not established');
+      if(!info.rendererName.startsWith('babylon')) throw new Error(`capture is not on Babylon: ${info.rendererName}`);
       const c = { ...served, info, advance:(ms:number)=>served.page.clock.runFor(ms), frame:()=>served.page.evaluate(()=>window.__antwar.frame()), close:()=>served.page.context().close() };
       try {
         // All remote traffic is refused, including analytics. The local route serves only fixture bytes/assets.

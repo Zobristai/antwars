@@ -20,9 +20,9 @@ npx playwright-core install chromium
 From the checkout, run `node --import ./src/ts-resolve.mjs path/to/driver.ts`. The driver imports the helpers below from this same checkout. Use the recorded-match view of the *public* match, not the live board. Fetch `/replays/<id>`, `/matches/<id>` and `/watch/ratings/<id>` from the public origin; record their digests, serve the recording and metadata to the page and use the match ID in the `replay` parameter. Do not put private filesystem paths in published clip metadata.
 
 1. `npm ci` has already built `web/dist`; after source changes rebuild with `prepare()` from `capture.ts`. Call `launchBrowser({ clip: true })` from `browser.ts`. A confirmed hardware WebGL2 adapter is preferred. A missing, masked, software or unrecognized adapter selects the existing SwiftShader launch. Do not add flags forcing a renderer. Other capture and render checks still use their original policy.
-2. Call `servePage` with `replay: true`, `board: "3d"`, `tilt: false`, the stored recording and the requested viewport (normally 1920×1080). Install the metadata routes before navigation. Wait for `window.__antwar` and its `ready` result (`info`), with bounded waits. In clip mode `ready` waits for the icon textures and mounted SVG masks, including their two paint callbacks, before the first clock advance. New masks settle at their frame clock too; neither operation advances playback. Throw on `checkRenderer(info.rendererString, undefined, browser)` returning an error. Require WebGL2, Babylon, the 3D URL, the quality API and the recording legend. Do not substitute a 2D board or a requested renderer name for the observed one.
-3. Reach the clip's starting clock as usual: step the paused page clock by at most 250 ms, calling `frame(false)` to catch up. Draw and wait at that clock until the board is painted. Record its quality tier. Do not apply the helper below to long seek/warmup intervals or the 2D board.
-4. For each saved frame, use `stepClipFrame(page, previousClock, targetClock)` from `browser.ts`; on the first frame pass the settled starting clock twice. `targetClock = startClock + Math.round(k * speed * 1000 / fps)`. Use its returned frame in the usual checks: clock, playback time/tick (or last tick after the recording), unchanged tier and 3D URL. The helper keeps every rounded substep and quality sample but normally paints just the last state. No quality thresholds change. Fail on drift or fallback; never retime the video to cover it.
+2. Call `servePage` with `replay: true`, the stored recording and the requested viewport (normally 1920×1080). Install the metadata routes before navigation. Wait for `window.__antwar` and its `ready` result (`info`), with bounded waits. In clip mode `ready` waits for the icon textures and mounted SVG masks, including their two paint callbacks, before the first clock advance. New masks settle at their frame clock too; neither operation advances playback. Throw on `checkRenderer(info.rendererString, undefined, browser)` returning an error. Require WebGL2, Babylon, the quality API and the recording legend. Do not substitute a requested renderer name for the observed one.
+3. Reach the clip's starting clock as usual: step the paused page clock by at most 250 ms, calling `frame(false)` to catch up. Draw and wait at that clock until the board is painted. Record its quality tier. Do not apply the helper below to long seek/warmup intervals.
+4. For each saved frame, use `stepClipFrame(page, previousClock, targetClock)` from `browser.ts`; on the first frame pass the settled starting clock twice. `targetClock = startClock + Math.round(k * speed * 1000 / fps)`. Use its returned frame in the usual checks: clock, playback time/tick (or last tick after the recording), unchanged tier. The helper keeps every rounded substep and quality sample but normally paints just the last state. No quality thresholds change. Fail on drift; never retime the video to cover it.
 5. Capture the requested rectangle (default: full width above `.d1-lane`, even height), encode JPEG frames at the requested fps with `Mp4Encoder`, and verify H.264, dimensions, frame count and the 12 MiB clip limit with `decodeVideo` and file size. Preserve the last PNG. Keep `provenance(browser)`, the actual `info.rendererString`, `rendererName`, WebGL2, board, tier, clock/ticks, input digests and output checks with the clip. `SwiftShader` means **software**, even on a Mac with a GPU.
 
 ### Minimal public-replay driver
@@ -63,7 +63,7 @@ await new Promise<void>((ok, fail) => server.once('error', fail).listen(4718, '1
 try {
   const browser = await launchBrowser({ clip: true });
   try {
-    const { page, url, errors } = await servePage(browser, { recording: '', replay: true, board: '3d', tilt: false,
+    const { page, url, errors } = await servePage(browser, { recording: '', replay: true,
       width: 1920, height: 1080, stored: { id, bytes: rec, lastTick: last } });
     await page.context().route(origin + route, r => r.continue());
     for (const [path, file] of [[`/matches/${id}`, 'match'], [`/watch/ratings/${id}`, 'ratings']]) {
@@ -72,7 +72,7 @@ try {
     const u = new URL(url); u.searchParams.set('replay', id); await page.goto(u.href);
     await page.waitForFunction(() => !!window.__antwar, null, { timeout: 60000 });
     const info = await Promise.race([page.evaluate(() => window.__antwar.ready), new Promise<never>((_, fail) =>
-      setTimeout(() => fail(new Error('3D board not ready')), 60000).unref())]);
+      setTimeout(() => fail(new Error('board not ready')), 60000).unref())]);
     const refusal = checkRenderer(info.rendererString, undefined, browser); if (refusal) throw refusal;
     assert(info.webgl2 && info.rendererName.startsWith('babylon'));
     console.log(provenance(browser), info.rendererString);
@@ -95,7 +95,7 @@ try {
         const f = await stepClipFrame(page, prev, to); prev = to;
         const ms = first * TICK_MS + to - RENDER_DELAY_MS;
         assert.equal(f.clockMs, to); assert.equal(f.playbackMs, ms); assert.equal(f.playbackTick, Math.floor(ms / TICK_MS));
-        assert.equal(await tier(), initialTier); assert.equal(new URL(page.url()).searchParams.get('board'), '3d');
+        assert.equal(await tier(), initialTier);
         assert.match(await page.locator('.d1-legend').innerText(), /recording/i);
         await encoder.write(await page.screenshot({ type: 'jpeg', quality: 95, clip: { x: 0, y: 0, width: 1920, height } }));
       }

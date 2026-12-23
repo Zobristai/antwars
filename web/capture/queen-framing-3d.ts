@@ -109,7 +109,7 @@ async function main() {
   let failed = false;
   try {
     for (const [index, [width, height]] of FRAMING_VIEWPORTS.entries()) {
-      const client = await servePage(browser, { recording: "queen-framing-3d", width, height, tilt: true, board: "3d", phone: width < 900 });
+      const client = await servePage(browser, { recording: "queen-framing-3d", width, height, phone: width < 900 });
       const { page, errors } = client;
       try {
         await page.context().route("**/*", route => new URL(route.request().url()).origin === "http://localhost:4718" ? route.fallback() : route.abort());
