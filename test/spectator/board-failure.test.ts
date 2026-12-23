@@ -9,6 +9,7 @@ import { sseFrame } from "../../src/live/hub.ts";
 import { boardReadiness, FREE_FOR_ALL_REPLAY, GROUPED_SEATS_REPLAY, viewport } from "../../web/render-check/check.ts";
 import { ORIGIN, readFixtures, readSnapshot, serveSite } from "../../web/render-check/serve.ts";
 import { retry3dUrl, withoutBoardUrl } from "../../web/src/3d-recovery.ts";
+import { REPLAY_POSITION_KEY } from "../../web/src/source.ts";
 import { PAGE_COPY } from "../../web/src/story.ts";
 import { BOARD_FAILED_TEXT, CONTEXT_LOST_KEY, NEEDS_WEBGL_HEADING, NEEDS_WEBGL_TEXT } from "../../web/src/webgl2.ts";
 
@@ -32,15 +33,16 @@ async function open(browser: Browser, width: number, prepare: (page: Page) => Pr
   await context.clock.setFixedTime(NOW);
   await serveSite(context, { dist: resolve(web, "dist"), snapshot: await readSnapshot(), fixtures: await readFixtures([resolve(web, "render-check/fixtures.json")]), rulesPage: () => "" });
   const page = await context.newPage();
-  // The animation clock runs a second into each document and stops, so a position can only change by seeking or resuming.
+  // Run the animation clock for a second on first load. Freeze it from the start on recovery:
+  // playback can now move past the saved position before the slider knows the length and can show it.
   // A slow clock is still running, for seconds more, when the slider first works, as on a busy machine.
-  await page.addInitScript(([selector, slow]) => {
-    let t = 0;
+  await page.addInitScript(([selector, slow, positionKey]) => {
+    let t = sessionStorage.getItem(positionKey) ? 1000 : 0;
     Object.defineProperty(performance, "now", { value: () => t, configurable: true });
     const works = () => Number(document.querySelector<HTMLInputElement>(selector)?.max) > 0;
     const run = () => { if (t < 1000) { t += !slow || t < 500 ? 50 : works() ? 2 : 0; requestAnimationFrame(run); } };
     requestAnimationFrame(run);
-  }, [SLIDER, slowClock] as const);
+  }, [SLIDER, slowClock, REPLAY_POSITION_KEY] as const);
   const documents: string[] = [];
   page.on("request", request => { if (request.isNavigationRequest()) documents.push(request.url()); });
   await prepare(page);
@@ -178,6 +180,56 @@ it("a lost graphics context reloads on 3D at the same position, and is remembere
     expect(documents).toEqual([address, address]);
     expect(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), CONTEXT_LOST_KEY)).toEqual([loss(FREE_FOR_ALL_REPLAY, NOW.getTime())]);
   } finally { await close(); }
+}, TIMEOUT);
+
+it("a loss while the replay length loads shows no earlier frame before resuming", async () => {
+  // Let each document play the recording, but hold its independent read for the length.
+  const length = Promise.withResolvers<void>();
+  const { page, documents, close } = await open(withWebgl, 390, async page => {
+    let playback = true;
+    page.on("framenavigated", () => { playback = true; });
+    await page.route("**/replays/*", async route => {
+      if (playback) playback = false;
+      else await length.promise;
+      await route.fallback();
+    });
+  }, `?replay=${FREE_FOR_ALL_REPLAY}&capture=1`);
+  const fullBatch = () => page.waitForFunction(() => window.__antwar.recording()?.stats.bufferedMessages === 20);
+  const step = () => page.evaluate(() => window.__antwar.frame().playbackTick);
+  try {
+    expect(await renderer(page)).toMatch(/^babylon /);
+    await fullBatch();
+    // Play past one batch with the animation clock; the slider cannot seek yet.
+    const start = await step();
+    for (let i = 0; i < 10; i++) {
+      await fullBatch();
+      await page.evaluate(() => {
+        const next = performance.now() + 250;
+        Object.defineProperty(performance, "now", { value: () => next });
+        window.__antwar.frame(false);
+      });
+    }
+    const before = await step();
+    expect(before).toBeGreaterThan(start + 20);
+    expect(await page.locator(SLIDER).isDisabled()).toBe(true);
+    const address = page.url();
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    expect(await renderer(page)).toMatch(/^babylon /);
+    expect(documents).toEqual([address, address]);
+    await stopped(page);
+    await fullBatch();
+    await step();
+    expect(await page.evaluate(() => window.__antwar.board()?.tick)).toBeUndefined();
+    expect(await page.locator("#aw-waiting").isVisible()).toBe(true);
+    await fullBatch();
+    expect(await step()).toBe(before);
+    expect(await page.locator("#aw-waiting").isVisible()).toBe(false);
+    expect(await page.locator(SLIDER).isDisabled()).toBe(true);
+    length.resolve();
+    await page.waitForFunction(() => window.__antwar.recording()!.lastTick < Infinity);
+    expect(await step()).toBe(before);
+    expect(await page.locator(SLIDER).isEnabled()).toBe(true);
+  } finally { length.resolve(); await close(); }
 }, TIMEOUT);
 
 it("a graphics context lost again within a minute is not reloaded on 3D: the board's area says it couldn't start, at the same position", async () => {

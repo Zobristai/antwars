@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { decodeMessage, encodeMessage } from "../../src/live/format.ts";
 import { packMessages, unpackMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
+import { ReplayFrames } from "../../web/src/replay-frame.ts";
+import { RESUME_RETRY_MS } from "../../web/src/recording.ts";
 import { Ants } from "../../web/src/ants.ts";
 import { Texture, type Particle, type Renderer } from "pixi.js";
 import { Waiting } from "../../web/src/waiting.ts";
@@ -737,30 +739,87 @@ it.each(["recovery reload", "ordinary refresh"])("a bare replay link keeps its m
 });
 
 it.each([
-  ["ahead of", 200, 3000], ["behind", 1500, 800],
-] as const)("when the replay length cannot load, hand over playback %s the unapplied target", async (where, target, playMs) => {
+  ["still loading", false], ["unavailable", true],
+] as const)("a recovery reload starts rebuilding while the length is %s and hands on the actual position after landing", async (_, failed) => {
   const t = replayTab();
-  let downloads = 0;
+  let playback = true;
   vi.stubGlobal("fetch", async (input: string) => {
     if (input !== `/replays/${t.id}`) return new Response(null, { status: 404 });
-    if (downloads++ > 0) return new Response(null, { status: 500 });
-    // Keep playback open so its download cannot supply the end tick when the independent scan fails.
+    if (!playback && failed) return new Response(null, { status: 500 });
+    playback = false;
+    // Keep both downloads open so neither playback nor the scan can supply the length.
     return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(packMessages(packets))); } }));
   });
-  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, positionMs: target, at: Date.now() }));
-  const page = await t.page({ replay: t.id }, RECOVERY);
-  const r = page.source.recording!;
+  const first = await t.page({ replay: t.id }, RECOVERY);
+  await vi.waitFor(() => expect(first.source.recording!.stats.bufferedMessages).toBe(packets.length));
+  for (let ms = 0; ms <= 1250; ms += 250) first.source.take(ms);
+  expect(first.source.recording!.duration).toBeNull();
+  expect(first.source.recording!.position).toBe(1000);
+  first.leave();
+  playback = true;
+  const second = await t.page({ replay: t.id }, RECOVERY);
+  const r = second.source.recording!;
   try {
-    await vi.waitFor(() => expect(r.durationError).not.toBeNull());
-    for (let ms = 0; ms <= playMs; ms += 50) page.source.take(ms);
+    await vi.waitFor(() => expect(r.stats.bufferedMessages).toBe(packets.length));
+    if (failed) await vi.waitFor(() => expect(r.durationError).not.toBeNull());
     expect(r.duration).toBeNull();
-    expect(r.generation).toBe(0);
-    const reached = r.position;
-    expect(reached).toBeGreaterThan(0);
-    if (where === "ahead of") expect(reached).toBeGreaterThan(target);
-    else expect(reached).toBeLessThan(target);
+    r.seek(500); // Ordinary seeks still require a known length.
+    expect(r.seekTarget).toBe(1000);
+    second.source.take(0);
+    expect(r.position).toBe(1000);
+    expect(r.seeking).toBe(false);
+    second.source.take(250);
+    expect(r.position).toBe(1250);
+    second.leave();
+    expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(1250);
+  } finally { second.source.close(); }
+});
+
+it("a clean cut before the saved position shows no frame while discovery reopens playback", async () => {
+  const t = replayTab();
+  const scan = Promise.withResolvers<Response>();
+  const full = () => new Response(new Uint8Array(packMessages(packets)));
+  let reads = 0;
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (input !== `/replays/${t.id}`) return new Response(null, { status: 404 });
+    if (++reads === 1) return new Response(new Uint8Array(packMessages(packets.slice(0, 6))));
+    return reads === 2 ? scan.promise : full();
+  });
+  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, positionMs: 1000, at: Date.now() }));
+  const page = await t.page({ replay: t.id }, RECOVERY);
+  const r = page.source.recording!, frames = new ReplayFrames(), playback = new Playback();
+  const draw = () => {
+    for (const a of page.source.take(0)) {
+      frames.restart(r.generation);
+      playback.push(a.m, a.at);
+    }
+    return frames.sample(playback, r.time, r.seeking);
+  };
+  try {
+    await vi.waitFor(() => expect(r.complete).toBe(true));
+    expect(draw()).toBe(false);
+    expect(r.seekTarget).toBe(1000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    scan.resolve(full());
+    await vi.waitFor(() => expect(r.complete).toBe(false));
+    expect(draw()).toBe(false);
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS[0]!);
+    await vi.waitFor(() => expect(r.complete).toBe(true));
+    expect(draw()).toBe(true);
+    expect(frames.frame.tick).toBe(messages[10]!.tick);
+    expect(r.position).toBe(1000);
+  } finally { page.source.close(); }
+});
+
+it("a resume beyond the actual end hands on the position reached, not the larger target", async () => {
+  const t = replayTab();
+  t.saved.set(REPLAY_POSITION_KEY, JSON.stringify({ route: `/?replay=${t.id}`, positionMs: 3000, at: Date.now() }));
+  const page = await t.page({ replay: t.id }, RECOVERY);
+  try {
+    await t.settle(page.source);
+    expect(page.source.recording!.position).toBe(1900);
     page.leave();
-    expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(reached);
+    expect(JSON.parse(t.saved.get(REPLAY_POSITION_KEY)!).positionMs).toBe(1900);
   } finally { page.source.close(); }
 });
 

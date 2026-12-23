@@ -109,6 +109,8 @@ export interface Recording {
 export interface RecordingOptions {
   /** Only explicit replay pages opt in; live stand-ins keep their original stream and clocks. */
   controls?: boolean;
+  /** The position handed over by a replay page on a recovery reload. */
+  resumeAtMs?: number;
   /** Recorded terminal tick, not setup.matchTicks (which is only the time limit). */
   endTick?: (signal: AbortSignal) => Promise<number | null>;
   /** Applied to every played message in order, once settled; null plays the recording as it is. */
@@ -306,8 +308,11 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   let real: number | null = null;
   let deliveredAt = 0;
   let rate: PlaybackRate = 1;
-  let generation = 0;
-  let seekTo: number | null = null;
+  // Rebuild on the initial download, before the length is known. As on a scrubber seek, a new
+  // generation keeps intermediate frames off screen and take() stops at the target or a confirmed end.
+  const resume = options.controls ? options.resumeAtMs ?? 0 : 0;
+  let seekTo = resume > 0 && Number.isFinite(resume) ? resume + RENDER_DELAY_MS : null;
+  let generation = seekTo === null ? 0 : 1;
   const notify = () => { changed?.(); changed = null; };
   const duration = () => firstTick === null || endTick === null ? null : (endTick - firstTick) * TICK_MS;
   let recordedEnd: Promise<number | null> | null = null;
@@ -437,7 +442,10 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           // Some hops end a cut response cleanly. Check the evidence already available, never wait for it.
           if (previous < newestTick || previous < minimumEnd) throw new RecordingCutShort(CUT_SHORT);
           done = true;
-          minimumEnd = endTick = newestTick;
+          minimumEnd = newestTick;
+          // A clean EOF short of the handed-over position might be a cut between packets.
+          // Keep seeking until another read confirms this end or proves playback must reopen.
+          if (seekTo === null || (newestTick - firstTick!) * TICK_MS + RENDER_DELAY_MS >= seekTo) endTick = newestTick;
           startScan();
           break;
         }
@@ -473,7 +481,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
           // Asked for once, beside playback, so a short download can be checked against it without waiting on it.
           if (options.endTick) void readRecordedEnd().then(known => {
             if (known === null || closed) return;
-            if (endTick === null && !scanned) noteProgress(known); // Publish duration at backpressure or EOF.
+            if (endTick === null && !scanned && seekTo === null) noteProgress(known); // Non-seeking playback publishes at backpressure or EOF.
             else noteEnd(known);
           });
         }
@@ -572,7 +580,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
         deliveredAt = item.at;
         stats.bufferedBytes -= item.bytes;
       }
-      if (seekTo !== null && (available >= seekTo || done)) {
+      if (seekTo !== null && (available >= seekTo || (done && endTick !== null))) {
         time = Math.min(seekTo, available + RENDER_DELAY_MS);
         seekTo = null;
       }
