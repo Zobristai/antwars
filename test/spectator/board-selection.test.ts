@@ -83,18 +83,6 @@ describe("public board selection", () => {
     url.searchParams.delete("board");
     expect(url.toString()).toBe(original.toString());
   });
-
-  it("the slow-board fallback also leaves the next load on 2D", async () => {
-    const p = page(origin);
-    await p.start();
-    const quality = new QualityController(TIERS.length - 1);
-    for (let i = 0; i <= WINDOW; i++) {
-      if (quality.frame(i * 60) === "fallback") p.starters.fallback2d();
-    }
-    await p.start();
-    expect(p.starts).toEqual(["3d", "2d"]);
-    expect(p.state.reloads).toBe(1);
-  });
 });
 
 describe("reconnect catch-up quality sampling", () => {
@@ -113,14 +101,14 @@ describe("reconnect catch-up quality sampling", () => {
     expect(q.tier).toBe(0);
   });
 
-  it("preserves ordinary slow samples across reconnects and still falls back on a slow device", () => {
+  it("preserves ordinary slow samples across reconnects and still lowers the quality on a slow device", () => {
     const q = new QualityController(0), sample = createQualitySampler(q);
     let now = 0;
     sample(now, false);
     for (let i = 1; i <= WINDOW; i++) {
       if (i % 10 === 0) { now += 1000; expect(sample(now, true)).toBe('hold'); }
       now += 429;
-      expect(sample(now, false)).toBe(i === WINDOW ? 'fallback' : 'hold');
+      expect(sample(now, false)).toBe(i === WINDOW ? 'step' : 'hold');
     }
     expect(q.lastMedian).toBe(429);
   });
@@ -196,7 +184,7 @@ describe("entrypoint wiring", () => {
     expect(stills).toContain("the Agents panel is not shown");
   });
 
-  it("context loss and a slow or failed 3D board use the explicit-2D fallback", () => {
+  it("context loss and a failed 3D board use the explicit-2D fallback; a slow one only lowers its quality", () => {
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
     const three = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
     expect(main).toContain("location.replace(fallbackUrl(location.href))");
@@ -204,12 +192,11 @@ describe("entrypoint wiring", () => {
     expect(main).toContain("fallback2d: fallbackTo2d");
     expect(three).toContain("engine.onContextLostObservable.add(() => giveUp(");
     expect(three).toContain("addEventListener(\"webglcontextlost\", () => giveUp(");
-    expect(three).toContain("decision === \"fallback\"");
     expect(three).toContain("if (gaveUp) return");
     expect(three).toContain("client.fallback(why)");
     expect(main).toContain('console.warn(`3D board: ${reason}; reloading as the 2D board`)');
     expect(main).toContain('const fallbackTo2d = (reason = "it failed to start")');
     expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
-    expect(three).toContain('sampleQuality(clock.now(), reconnectCatchUp)');
+    expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');
   });
 });

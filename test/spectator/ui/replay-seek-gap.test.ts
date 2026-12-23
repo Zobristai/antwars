@@ -5,7 +5,7 @@ import { chromium, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { decodeMessage, encodeMessage } from "../../../src/live/format.ts";
 import { packMessages, unpackMessages } from "../../../src/live/snapshot.ts";
-import { boardReadiness, GROUPED_SEATS_REPLAY, longClockExcerpt, viewport, WIDTHS } from "../../../web/render-check/check.ts";
+import { boardReadiness, GROUPED_SEATS_REPLAY, longClockExcerpt, rendererProblem, viewport, WIDTHS } from "../../../web/render-check/check.ts";
 import { applyTextSize, drawnFonts, fontconfigFor, fontProblem, rootFontSize, TEXT_SIZES, TYPEFACES } from "../../../web/render-check/fonts.ts";
 import { ORIGIN, readFixtures, readSnapshot, serveSite } from "../../../web/render-check/serve.ts";
 
@@ -16,7 +16,7 @@ const step = (page: Page) => page.evaluate(() => window.__antwar.frame().playbac
 const fullBatch = (page: Page) => page.waitForFunction(() => window.__antwar.recording()?.stats.bufferedMessages === 20);
 const visible = (page: Page, selector: string) => page.locator(selector).evaluate(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
 
-// Keep the same ten-minute recording for both boards. For the single-mark case only, the last
+// Keep the same ten-minute recording for both marks. For the single-mark case only, the last
 // message reports one lost nest instead of three; the real scanner and controls produce the button.
 function oneNest(replay: Buffer): Buffer {
   const packets = unpackMessages(replay);
@@ -25,7 +25,7 @@ function oneNest(replay: Buffer): Buffer {
   return Buffer.from(packMessages([...packets, encodeMessage({ ...last, events: [nest, ...last.events.filter(e => e.kind !== "queenLost")] })]));
 }
 
-it.each(TYPEFACES)("holds the replay through a mark and a superseding slider seek in %s", async typeface => {
+it.each(TYPEFACES.flatMap(typeface => [[typeface, "grouped"], [typeface, "single"]] as const))("holds the replay through a mark and a superseding slider seek in %s, %s marks", async (typeface, marks) => {
   const snapshot = await readSnapshot();
   const fixtures = await readFixtures(["web/render-check/fixtures.json", "web/render-check/result-standings-fixture.json"]);
   const replay = longClockExcerpt(fixtures[path]!.bytes!);
@@ -36,13 +36,13 @@ it.each(TYPEFACES)("holds the replay through a mark and a superseding slider see
     args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
     env: { ...process.env, FONTCONFIG_FILE: await fontconfigFor(typeface, fonts) } });
   try {
-    for (const board of ["3d", "2d"]) for (const width of WIDTHS) for (const size of TEXT_SIZES) {
-      const cell = `${board}-${width}-${size}-${typeface.replaceAll(" ", "-")}`;
+    for (const width of WIDTHS) for (const size of TEXT_SIZES) {
+      const cell = `${marks}-${width}-${size}-${typeface.replaceAll(" ", "-")}`;
       const view = viewport(width);
       if (width === 320) view.viewport.height = 568;
       const context = await browser.newContext({ ...view, reducedMotion: "reduce" });
       try {
-        const grouped = board === "3d";
+        const grouped = marks === "grouped";
         const served = await serveSite(context, { fixtures: { ...fixtures, [path]: { ...fixtures[path]!, bytes: grouped ? replay : single } },
           snapshot, dist: "web/dist", rulesPage: () => "" });
         const page = await context.newPage();
@@ -53,14 +53,13 @@ it.each(TYPEFACES)("holds the replay through a mark and a superseding slider see
         let unblock!: () => void;
         let hold = new Promise<void>(resolve => { unblock = resolve; });
         await page.route(`**${path}`, async route => { await hold; await route.fallback(); });
-        await page.goto(`${ORIGIN}/?replay=${GROUPED_SEATS_REPLAY}&capture=1&board=${board}`);
+        await page.goto(`${ORIGIN}/?replay=${GROUPED_SEATS_REPLAY}&capture=1`);
         expect(await visible(page, "#aw-waiting")).toBe(true);
         unblock();
         // The board API appears only once the board script has loaded; a slow start must not read it early.
         await page.waitForFunction(() => !!window.__antwar);
         expect(await boardReadiness(page)).toEqual({ state: "ready" });
-        const renderer = await page.evaluate(async () => (await window.__antwar.ready).rendererName);
-        expect(renderer.toLowerCase().includes("babylon")).toBe(grouped);
+        expect(await rendererProblem(page)).toBeNull();
         await fullBatch(page);
         const start = await step(page);
         // Establish a visible position different from both the opening snapshot and either target.

@@ -104,8 +104,8 @@ export interface Antwar3dApi extends AntwarApi {
 
 /**
  * Start the 3D board. fallback reloads the page as the 2D board; it is called, once, when the
- * board loses its WebGL context (Babylon's or the overlay's), throws while running, or stays too
- * slow at the lowest quality tier (quality.ts). A failed start rejects, and web/src/main.ts falls back.
+ * board loses its WebGL context (Babylon's or the overlay's) or throws while running. A board that is
+ * too slow stays, at the lowest quality tier (quality.ts). A failed start rejects, and web/src/main.ts falls back.
  */
 export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady: (i: ClientInfo) => void; rejectReady: (error: Error) => void; fallback: (reason: string) => void }): Promise<void> {
   const params = new URLSearchParams(location.search);
@@ -794,9 +794,7 @@ export async function start3d(client: { ready: Promise<ClientInfo>; resolveReady
     if (render || frames.landed || clipSubstep) {
       const reconnectCatchUp = !input.recorded && playback.resets > 1 && playback.resets !== qualityResets;
       qualityResets = playback.resets;
-      const decision = sampleQuality(clock.now(), reconnectCatchUp);
-      if (decision === "step") applyTier();
-      else if (decision === "fallback") giveUp(`too slow at quality tier ${quality.tier} of ${TIERS.length - 1} (median frame ${quality.lastMedian!.toFixed(1)} ms)`);
+      if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();
       if (frameTimesOn) frameTimes = frameTimeLine();
     }
     const t3 = realNow?.() ?? 0;

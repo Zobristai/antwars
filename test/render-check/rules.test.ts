@@ -13,7 +13,7 @@ import { rulesConfig } from "../../src/sim/config.ts";
 import { newMatchConfig } from "../../src/sim/gridScale.ts";
 import { ruleSections } from "../../web/rules.ts";
 import { RESULTS_KEY } from "../../web/src/pages/top-matches.ts";
-import { SURFACES, TEXT_SIZES, WIDTHS, boardProblem, boardReadiness, captureClipState, createGate, hudOnScreen, playRecording, rulesSectionsProblem, saveInvalidEvidence, scrollHome, shoot, viewport, watchReadiness, type BoardReadiness, type Playback, type RenderEvidence } from "../../web/render-check/check.ts";
+import { SURFACES, TEXT_SIZES, WIDTHS, boardProblem, boardReadiness, captureClipState, createGate, hudOnScreen, playRecording, rendererProblem, rulesSectionsProblem, saveInvalidEvidence, scrollHome, shoot, viewport, watchReadiness, type BoardReadiness, type Playback, type RenderEvidence } from "../../web/render-check/check.ts";
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", headless: true, args: ["--no-sandbox"] }); });
@@ -746,7 +746,7 @@ describe("render check widths and doubled text", () => {
     } finally { await page.close(); }
   });
 
-  it("renders standard surfaces at 1280, 390 and 320 px at 16 and 32 px text, and zoom surfaces at 1280 px default text (144 standard/zoom/mark-list, 60 Users and 18 comparison sample renders)", () => {
+  it("renders standard surfaces at 1280, 390 and 320 px at 16 and 32 px text, and zoom surfaces at 1280 px default text (140 standard/zoom/mark-list, 60 Users and 18 comparison sample renders)", () => {
     expect([...WIDTHS]).toEqual([1280, 390, 320]);
     expect([...TEXT_SIZES]).toEqual([16, 32]);
     expect(viewport(320)).toEqual({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
@@ -762,7 +762,7 @@ describe("render check widths and doubled text", () => {
         counts[surface.comparisonOnly ? "comparisonSample" : surface.id.startsWith("users-") ? "users" : "existing"]++;
       }
     }
-    expect(counts).toEqual({ existing: 144, users: 60, comparisonSample: 18 });
+    expect(counts).toEqual({ existing: 140, users: 60, comparisonSample: 18 });
     expect(SURFACES.filter(s => s.expectedKills).map(s => [s.fixtures, s.widths, s.textSizes, s.expectedKills])).toEqual([
       ["comparison-crowded-fixture.json", [320], [32], ["0", "0", "512", "1,000"]],
       ["comparison-leading-total-fixture.json", [320], [32], ["1,000", "0", "0", "0"]],
@@ -772,9 +772,9 @@ describe("render check widths and doubled text", () => {
       .toEqual([["landing label", [320], [64]], [true, [320], [40, 64]], ["hud", [320], [64]], ["pages", [320], [64]]]);
     expect(SURFACES.filter(s => s.textSizes?.includes(24)).map(s => [s.url, s.widths, s.textSizes]))
       .toEqual([["/", [320], [24]], ["/rules", [320], [24]]]);
-    const markLists = SURFACES.filter(surface => surface.markList);
-    expect(markLists.map(({ markList, widths, textSizes, url }) => [markList, widths, textSizes, new URL(url, "http://localhost").searchParams.get("board")]))
-      .toEqual([["3d", [320, 390], [32], null], ["2d", [320, 390], [32], "2d"]]);
+    expect(SURFACES.filter(s => s.markList).map(s => [s.id, s.widths, s.textSizes])).toEqual([["replay-mark-list", [320, 390], [32]]]);
+    // One board: no surface asks for another.
+    expect(SURFACES.filter(s => new URL(s.url, "http://localhost").searchParams.has("board"))).toEqual([]);
   });
 
   it("renders phones at 2x device scale so subpixel glyph wrapping in Liberation Sans at 320 px doubled text is caught", async () => {
@@ -994,6 +994,19 @@ describe("render check replay readiness", () => {
     const stuck = await readiness("new Promise(() => {})");
     expect(stuck).toEqual({ state: "timed out", ms: 300 });
     expect(boardProblem(replay, stuck, null)).toMatch(/never reached a ready, playing HUD.*not ready after 0.3 s/);
+  });
+
+  it("makes a ready replay invalid when its board is not the 3D one, as after a fallback", async () => {
+    const page = await browser.newPage();
+    const problem = async (ready: string) => {
+      await page.setContent(`<!doctype html><script>window.__antwar = { ready: ${ready} };</script>`);
+      return rendererProblem(page, 300);
+    };
+    try {
+      expect(await problem('Promise.resolve({ rendererName: "babylon 8.0.0 webgl2" })')).toBeNull();
+      expect(await problem('Promise.resolve({ rendererName: "webgl" })')).toBe("expected the 3D board, got webgl");
+      expect(await problem("new Promise(() => {})")).toBe("its board was no longer ready when it was judged");
+    } finally { await page.close(); }
   });
 
   it("makes a ready replay invalid unless its recording plays and its HUD is shown", async () => {
