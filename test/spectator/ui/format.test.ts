@@ -1,7 +1,7 @@
 // The spectator HUD's and pages' pure rules (web/src/ui/format.ts). Unit evidence only, never visual evidence.
 import { describe, expect, it } from "vitest";
 import {
-  CLOSED, boardHref, drawers, holdProgress, isShown, keep, leadLine, liveQueens, liveRow, liveState,
+  CLOSED, drawers, holdProgress, isShown, keep, leadLine, liveQueens, liveRow, liveState,
   listedNames, neverJoined, recordedColonies, recordingModels, recordingResult, recordingRow, recordingRows, recordingsState, recordingType, resultHeadline, shares, spawnFill, stepped, territoryShares, utcStamp, withUnits, withoutCasteGlyph, type Drawers,
 } from "../../../web/src/ui/format.ts";
 import { COLONY_NAMES, EARLY_WIN_RULES } from "../../../src/sim/config.ts";
@@ -103,12 +103,6 @@ describe("links", () => {
     expect(keep("/?page=matches", "?invite=x&board=2d&state=lead")).toBe("/?page=matches");
     expect(keep("/?replay=a#mark", "?board=3d")).toBe("/?replay=a#mark");
     expect(keep("/", "")).toBe("/");
-  });
-  it("switches the board both ways and keeps every other parameter", () => {
-    const three = new URL(boardHref("3d", "http://h/?board=2d&lobby=L1&replay=x"));
-    expect([three.searchParams.get("board"), three.searchParams.get("lobby"), three.searchParams.get("replay"), three.searchParams.get("aw-3d-manual")]).toEqual(["3d", "L1", "x", "1"]);
-    const two = new URL(boardHref("2d", "http://h/?lobby=L1&aw-3d-manual=1&aw-3d-retry=1"));
-    expect([two.searchParams.get("board"), two.searchParams.get("lobby"), two.searchParams.has("aw-3d-manual"), two.searchParams.has("aw-3d-retry")]).toEqual(["2d", "L1", false, false]);
   });
 });
 

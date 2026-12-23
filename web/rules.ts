@@ -69,7 +69,7 @@ function quadrantMapLines(config: SimConfig, context: { readonly undrawn?: boole
     distinct.length === 1 ? `The playable board is ${tiles(distinct[0]!.width)} wide and ${tiles(distinct[0]!.height)} high.`
       : `The map the seed selects sets the playable board: ${distinct.map(size => `${size.width}x${size.height}`).join(" or ")} tiles, width by height.`,
     `${count(maps.length, "map")} mirrored left to right and top to bottom into four quadrants, one colony starting in each, around a contested centre. ${terrain?.mapId === undefined ? "The match seed selects the map." : `Selected map: ${maps.find((map) => map.id === terrain.mapId)?.name}.`} Water is impassable to ants and marks; ants route around it.`,
-    `The match seed also places rocks, each with a mirror image in every quadrant. Both boards show faceted grey boulders. Rocks are impassable to ants and marks, and queens cannot be founded on them. Ants route around rocks the same way as water. Rocks never overlap water, food or a nest, never lie in the centre, and keep the four nests, the centre and every start area connected by land.`,
+    `The match seed also places rocks, each with a mirror image in every quadrant. The board shows faceted grey boulders. Rocks are impassable to ants and marks, and queens cannot be founded on them. Ants route around rocks the same way as water. Rocks never overlap water, food or a nest, never lie in the centre, and keep the four nests, the centre and every start area connected by land.`,
     ...boards.map(({ map, board }) => `${map.name}: ${mapLayoutDescription(map, terrain!.referenceWidth, terrain!.referenceHeight)}. Its board is ${tiles(fine(board.width))} wide and ${tiles(fine(board.height))} high. ${waterLine(board.nativeWater ?? board.water.map(r => ({ x: fine(r.x), y: fine(r.y), width: fine(r.width), height: fine(r.height) })), tiles)}.`),
   ];
 }
@@ -189,7 +189,7 @@ export function ruleSections(config: SimConfig, context: { readonly undrawn?: bo
         ...(config.terrain === undefined ? ["Open land, with no water."] : [
           `${count(config.terrain.maps.length, "map")} mirrored left to right. ${config.terrain.mapId === undefined ? "The match seed selects the map." : `Selected map: ${config.terrain.maps.find((map) => map.id === config.terrain!.mapId)?.name}.`} Water is impassable to ants and marks; ants route around it.`,
           ...(config.terrain.rocks === undefined ? [] : [
-            `The match seed also places ${config.terrain.rocks.minPairs} to ${count(config.terrain.rocks.maxPairs, "mirrored rock pair")}, each rock a cluster of ${config.terrain.rocks.minClusterTiles} to ${config.terrain.rocks.maxClusterTiles} original-size cells each; a cell covers ${scale}x${scale} fine tiles. The seed varies their size and rotation; both boards show faceted grey boulders. Rocks are impassable to ants and marks, and queens cannot be founded on them. Ants route around rocks the same way as water. Rocks never overlap starting nests, food or water, and never disconnect the land.`,
+            `The match seed also places ${config.terrain.rocks.minPairs} to ${count(config.terrain.rocks.maxPairs, "mirrored rock pair")}, each rock a cluster of ${config.terrain.rocks.minClusterTiles} to ${config.terrain.rocks.maxClusterTiles} original-size cells each; a cell covers ${scale}x${scale} fine tiles. The seed varies their size and rotation; the board shows faceted grey boulders. Rocks are impassable to ants and marks, and queens cannot be founded on them. Ants route around rocks the same way as water. Rocks never overlap starting nests, food or water, and never disconnect the land.`,
           ]),
           ...config.terrain.maps.map((map) => {
             // Maps without a board play at the rotation's size, also during a board map's match.
@@ -199,7 +199,7 @@ export function ruleSections(config: SimConfig, context: { readonly undrawn?: bo
           }),
         ]),
       ]),
-      "On the 3D board, darkened mirrored terrain beyond the edge is scenery only, not playable ground. The 2D board softens the playable boundary.",
+      "On the 3D board, darkened mirrored terrain beyond the edge is scenery only, not playable ground.",
     ] },
     { title: "Territory", lines: [
       `An ant claims its aligned ${scale}x${scale} tile cell, excluding water and rocks. Territory totals count original-size tile areas, not fine tiles. A tile returns to neutral ${seconds(config.territoryDecayTicks)} after its owner's last visit. It cannot change owner or become neutral while an ant on it has an enemy within combat reach.`,

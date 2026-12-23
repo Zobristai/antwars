@@ -6,7 +6,6 @@ import { SUPERCOLONY_NAMES } from "../../../src/sim/colonyNames.ts";
 import type { StreamResult } from "../../../src/live/format.ts";
 import { resultHow } from "../story.ts";
 import { replayDate } from "../replay.ts";
-import { returnTo3dUrl, clear3dRetryUrl } from "../3d-recovery.ts";
 import type { LiveMatch, MatchesView, Recording } from "../matches-page/data.ts";
 
 // ---------------------------------------------------------------- colony details: two drawers
@@ -132,14 +131,6 @@ export function keep(href: string, search: string): string {
 
 export const PAGES = [["watch", "Watch", "/?watch=1"], ["matches", "Matches", "/?page=matches"], ["leaderboard", "Leaderboard", "/?page=leaderboard"], ["users", "Users", "/?page=users"]] as const;
 export type PageName = (typeof PAGES)[number][0];
-
-/** The board choice, both ways: 3D keeps the existing manual-attempt marker, 2D drops it. Every other parameter stays. */
-export function boardHref(board: "2d" | "3d", href: string): string {
-  if (board === "3d") return returnTo3dUrl(href);
-  const url = new URL(clear3dRetryUrl(href));
-  url.searchParams.set("board", "2d");
-  return url.toString();
-}
 
 /** The visible live/replay HUD headline, separate from its reason and rating lines. */
 export function resultHeadline(result: Pick<StreamResult, "winner" | "reason">, names: readonly string[] = COLONY_NAMES): string {

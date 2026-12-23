@@ -48,6 +48,9 @@ const DRAWN = matchConfigForMap(SEED, ROTATION);
 const TWO_COLONY_PHRASES = ["opponent", "times the opponent's territory", "the two colonies add to 100%", "two ant colonies",
   "both colonies", "either colony", "Warm or cool = colony", "mirrored left to right.", "mirrored rock pair", "Frontline food"];
 
+/** The site has one board, the 3D one: the page names no other, and never two. */
+const SECOND_BOARD = /\b2D board|\b(both|two|either) boards?\b/i;
+
 /** The page's own sections: everything but Battle balance, whose lines come from the agent briefing. */
 function ownText(config: SimConfig, context: { readonly undrawn?: boolean } = {}): string {
   return ruleSections(config, context).filter(section => section.title !== "Battle balance").flatMap(section => section.lines).join("\n");
@@ -97,6 +100,8 @@ describe("the public rules page in a four-colony match", () => {
       // Founding spacing counts every colony's nests (src/sim/agents.ts tooCloseToNest).
       expect(text).toContain("from every standing nest of any colony;");
       for (const phrase of TWO_COLONY_PHRASES) expect(text).not.toContain(phrase);
+      expect(text).toContain("The board shows faceted grey boulders.");
+      expect(text).not.toMatch(SECOND_BOARD);
       expect(text).not.toMatch(/flyer/i);
     });
 
@@ -146,6 +151,8 @@ describe("the public rules page in a four-colony match", () => {
       const own = outsideBalance(html);
       expect(own).toContain("<h2>Winning</h2>");
       for (const phrase of TWO_COLONY_PHRASES) expect(own).not.toContain(phrase.replace(/'/g, "&#39;"));
+      expect(html).toContain("The board shows faceted grey boulders.");
+      expect(html).not.toMatch(SECOND_BOARD);
     }
   });
 });
@@ -221,6 +228,7 @@ describe("GET /rules on a server playing four colonies", () => {
     expect(before).toBe(renderRules(ROTATION, { undrawn: true, assets }));
     expect(before).toContain("AI agents command four ant colonies, each against the other three.");
     for (const phrase of TWO_COLONY_PHRASES) expect(outsideBalance(before)).not.toContain(phrase.replace(/'/g, "&#39;"));
+    expect(before).not.toMatch(SECOND_BOARD);
     await startComparisonMatch(server, 0);
     const running = server.game.match!.state;
     expect(running.colonies).toHaveLength(4);
@@ -228,5 +236,6 @@ describe("GET /rules on a server playing four colonies", () => {
     expect(during).toBe(renderRules(running.config, { assets }));
     expect(during).toContain("At time-up the surviving colonies rank by kills;");
     for (const phrase of TWO_COLONY_PHRASES) expect(outsideBalance(during)).not.toContain(phrase.replace(/'/g, "&#39;"));
+    expect(during).not.toMatch(SECOND_BOARD);
   });
 });
