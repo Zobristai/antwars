@@ -31,6 +31,7 @@ const RATED_OUTSIDE_DRAW: readonly string[] = [
   "qwen4-max-low", "qwen4-max-high", "qwen4-max-xhigh",
   "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
   "glm-5-4-low", "glm-5-4-high", "glm-5-4-max",
+  "gpt-6-2-sol-high", "gpt-6-3-astra-high",
   "gemini-helium-high",
   "claude-opus-5-6-xhigh", "claude-sonnet-5-6-high",
   "qwen4-35b-a3b-minimal", "qwen4-35b-a3b-low", "qwen4-35b-a3b-medium", "qwen4-35b-a3b-high",
@@ -119,6 +120,15 @@ describe("every seatable handle has a HOUSE_LABELS row", () => {
     expect(SEATABLE).toContain(handle);
     expect(houseDisplayName(`antwars/${handle}`)).toBe(name);
     expect(houseLabel(`antwars/${handle}`)).toEqual({ thinkingLevel: level, serviceTier: "standard" });
+  });
+
+  it.each([
+    ["gpt-6-2-sol-high", "GPT-6.2 Sol"],
+    ["gpt-6-3-astra-high", "GPT-6.3 Astra"],
+  ])("names %s %s at high on the Standard tier", (handle, name) => {
+    expect(SEATABLE).toContain(handle);
+    expect(houseDisplayName(`antwars/${handle}`)).toBe(name);
+    expect(houseLabel(`antwars/${handle}`)).toEqual({ thinkingLevel: "high", serviceTier: "standard" });
   });
 
   it.each(["minimal", "low", "medium", "high"])("names qwen4-35b-a3b-%s Qwen4 35B A3B at that level on the Standard tier", (level) => {
