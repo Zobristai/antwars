@@ -467,6 +467,9 @@ describe("unrated lobby: create-lobby, join-lobby", () => {
   it("join-lobby --detach runs in the background and status follows it to joined in the nest window", async () => {
     const s = await seat();
     await s.cli("create-lobby");
+    // create-lobby saved its call time on the fake clock. The detached process runs on the real clock
+    // and would wait until that time, so it starts without one.
+    rmSync(join(s.dir, "state", "last-call"));
     s.env.ANTWARS_MIN_CALL_MS = "50";
     expect(await s.cli("join-lobby", "lobby-1", "--detach")).toBe(0);
     expect(s.printed.join("")).toContain("join-lobby started detached");
