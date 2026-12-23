@@ -31,7 +31,8 @@ import { unpackMessages } from "../../src/live/snapshot.ts";
 import { RENDER_DELAY_MS } from "../src/buffer.ts";
 import { RECONNECTING_LINE } from "../src/compose.ts";
 import { FALLBACK_LABEL } from "../src/replay.ts";
-import { WEB_DIR, defaultStoredRecording, enginePrefix, openClient, type ClientPage } from "./browser.ts";
+import { WEB_DIR, defaultStoredRecording, enginePrefix, type ClientPage } from "./browser.ts";
+import { boardStill, openBoard, requireBoard } from "./board-page.ts";
 import { scale2Packets, storedHistory } from "./scale2-recording.ts";
 
 type Viewport = readonly [string, readonly [number, number], boolean];
@@ -145,15 +146,15 @@ export async function captureEmptyServer(browser: Browser, viewports: readonly V
     try {
       // The idle state. The page's clock stays paused until advanced (browser.ts), so a page that is ready here left
       // Connecting on the idle status, not on its time limit.
-      c = await openClient(browser, { recording: "", emptyServer: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], webDir, phone });
+      c = await openBoard(browser, { recording: "", emptyServer: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], webDir, phone });
       const cold = await pageState(c);
-      writeFileSync(join(out, `${name}-cold.jpg`), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      writeFileSync(join(out, `${name}-cold.jpg`), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       await c.advance(RENDER_DELAY_MS);
       const frame = await c.frame();
       const playing = await pageState(c);
       const idleRows = await statusRows(c);
       await settle(c);
-      writeFileSync(join(out, `${name}.jpg`), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      writeFileSync(join(out, `${name}.jpg`), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       // Ten seconds on, the rows hold: the status keeps its place all through.
       await advanceFor(c, 10_000);
       const idleLater = await statusRows(c);
@@ -172,12 +173,12 @@ export async function captureEmptyServer(browser: Browser, viewports: readonly V
       await c.close();
       c = undefined;
       // The recording state: the viewer opens a finished match's recording (?replay), with its date and Back to live.
-      c = await openClient(browser, { recording: "", replay: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], webDir, phone });
+      c = await openBoard(browser, { recording: "", replay: true, replays: STORED_REPLAYS, width: vp[0], height: vp[1], webDir, phone });
       await c.advance(RENDER_DELAY_MS);
       await c.frame();
       const recordingRows = await statusRows(c);
       await settle(c);
-      writeFileSync(join(out, `${name}-recording.jpg`), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      writeFileSync(join(out, `${name}-recording.jpg`), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       await advanceFor(c, 10_000);
       const recordingLater = await statusRows(c);
       found.push(...statusRowProblems(recordingRows, true).map((p) => `recording: ${p}`), ...held(recordingRows, recordingLater).map((p) => `recording: ${p}`));
@@ -316,13 +317,13 @@ export async function captureFeedDrop(browser: Browser, viewports: readonly View
       const page = await context.newPage();
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(`${server.origin}/index.html?capture=1`);
-      const live = await within(page.evaluate(() => window.__antwar.ready), `${name}: the live page`);
+      const live = await within(requireBoard(page), `${name}: the live page`);
       server.state.live = false;
       if (live.source !== "/live/current") found.push(`the page did not open live (source ${live.source})`);
       await page.waitForTimeout(RENDER_DELAY_MS + 1500);
       await page.evaluate(() => window.__antwar.frame());
       const drop = await dropState(page);
-      writeFileSync(join(out, `${name}.jpg`), await page.screenshot({ type: "jpeg", quality: 82 }));
+      writeFileSync(join(out, `${name}.jpg`), await boardStill(page, { type: "jpeg", quality: 82 }));
       if (!drop.link?.includes(RECONNECTING_LINE) || !drop.linkShown) found.push(`the dropped feed's line is ${JSON.stringify(drop.link)} (shown: ${drop.linkShown}), not ${RECONNECTING_LINE}`);
       if (drop.contrast < 4.5) found.push(`the ${RECONNECTING_LINE} line's contrast is ${drop.contrast.toFixed(2)}:1, under 4.5:1`);
       if (drop.waiting || drop.notice || drop.recording) found.push(`the last live frame is covered or replaced (waiting ${drop.waiting}, notice ${drop.notice}, recording ${drop.recording})`);
@@ -330,11 +331,11 @@ export async function captureFeedDrop(browser: Browser, viewports: readonly View
       const reloaded = page.waitForEvent("load", { timeout: 10_000 });
       server.state.status = { kind: "idle", match: null };
       await reloaded;
-      const after = await within(page.evaluate(() => window.__antwar.ready), `${name}: the recording`);
+      const after = await within(requireBoard(page), `${name}: the recording`);
       await page.waitForTimeout(500);
       await page.evaluate(() => window.__antwar.frame());
       const line = await page.evaluate(() => document.querySelector(".d2-status, .d1-legend")?.textContent?.replace(/\s+/g, " ").trim() ?? null);
-      writeFileSync(join(out, `${name}-no-match.jpg`), await page.screenshot({ type: "jpeg", quality: 82 }));
+      writeFileSync(join(out, `${name}-no-match.jpg`), await boardStill(page, { type: "jpeg", quality: 82 }));
       if (!after.source.startsWith(`replay /replays/${defaultStoredRecording().id}`)) found.push(`with no match running, the page did not play the recording (source ${after.source})`);
       if (!line?.includes(FALLBACK_LABEL.idle)) found.push(`with no match running, the line is ${JSON.stringify(line)}`);
       results.push({ name, viewport: vp, drop, recording: { source: after.source, line } });

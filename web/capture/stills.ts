@@ -2,7 +2,7 @@
  * Stills of the redesign (its stills contract): the recording's
  * own moments (web/capture/moments.ts), a mark with its owner, the colonies in action, a queen
  * under attack, a colony's fall and the result that follows it, rendered by this checkout's client
- * (or --dist, an older build, refused unless it starts on the 3D board) on Playwright's stepped
+ * (or --dist, an older build, whose pages must be on the 3D board: board-page.ts) on Playwright's stepped
  * clock at 1920x1080, 390x844, 844x390 and 360x800, on the board in its default tilted view. At
  * the mark moment the pointer (1080p) or a touch tap (the phones) also shows the newest marker's
  * tooltip: the mark's words, its gloss and who laid it; on the phones the newest marker clear of
@@ -107,7 +107,8 @@ import { PASS_MS, STEP_WINDOWS, TIERS, WINDOW } from "../src/board3d/quality.ts"
 import { RETRY_3D_DELAY_MS } from "../src/3d-recovery.ts";
 import { BOARD_FAILED_TEXT } from "../src/webgl2.ts";
 import type { FrameResult } from "../src/main.ts";
-import { RECORDING_DIR, WEBKIT_DEVICE, enginePrefix, isWebKit, launchBrowser, launchWebKit, openClient, servePage, type ClientPage } from "./browser.ts";
+import { RECORDING_DIR, WEBKIT_DEVICE, enginePrefix, isWebKit, launchBrowser, launchWebKit, servePage, type ClientPage, type OpenOptions } from "./browser.ts";
+import { boardStill, openBoard, requireBoard } from "./board-page.ts";
 import { prepare, provenance } from "./capture.ts";
 import { captureLeaderboardStills } from "./leaderboard-stills.ts";
 import { captureEmptyServer, captureFeedDrop } from "./empty-server.ts";
@@ -351,14 +352,6 @@ export function territoryRecording() {
   return { recording, first, tick: still, start };
 }
 
-/** Every still is labelled 3d, so an older build (--dist) that starts on anything else ends the run before its first still. */
-export async function requireBoard(browser: Browser, recording: string, webDir: string): Promise<void> {
-  const c = await openClient(browser, { recording, width: 390, height: 844, webDir });
-  try {
-    if (!/babylon/i.test(c.info.rendererName)) throw new Error(`stills needs a build that starts on the 3D board; ${webDir} starts on ${c.info.rendererName}`);
-  } finally { await c.close(); }
-}
-
 async function main() {
   const { values } = parseArgs({ options: { "leaderboard-scenes": { type: "boolean", default: false }, recording: { type: "string" }, "fall-recording": { type: "string" }, "early-recording": { type: "string" }, out: { type: "string" }, dist: { type: "string" }, "first-impression-fixture": { type: "boolean", default: false }, "queens-fixture": { type: "boolean", default: false }, "motion-check": { type: "boolean", default: false }, "model-label-fixture": { type: "boolean", default: false }, "board-area": { type: "boolean", default: false }, "webkit-phone": { type: "boolean", default: false }, shard: { type: "string" } } });
   if (values["leaderboard-scenes"]) {
@@ -498,7 +491,6 @@ async function main() {
   };
   const prov = provenance(browser);
   try {
-    if (webDir) await requireBoard(browser, mainRecording, webDir);
     /**
      * A viewport's scenes: in Chromium, and with --webkit-phone each phone's
      * again in WebKit as the iPhone 15, whose stills and checks carry the webkit- prefix.
@@ -510,7 +502,7 @@ async function main() {
         if (entries.length === 0) continue;
         let c: ClientPage;
         try {
-          c = closeChecked(await openClient(browser, { recording, width: vp[0], height: vp[1], webDir, phone, rules }), `${pre}${recording} 3d ${label}`, problems);
+          c = closeChecked(await openBoard(browser, { recording, width: vp[0], height: vp[1], webDir, phone, rules }), `${pre}${recording} 3d ${label}`, problems);
         } catch (e) {
           failed(`${pre}${recording} 3d ${label}: the client did not open`, e);
           continue;
@@ -533,7 +525,7 @@ async function main() {
           await c.page.waitForTimeout(1000);
           await c.frame();
           const file = `${pre}3d-${label}-${moment}${fixtureSuffix ? `-${fixtureSuffix}` : ""}.jpg`;
-          writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+          writeFileSync(join(out, file), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
           const wraps = await statusWraps(c);
           const emptyCorners = await stageCornersOffBoard(c);
           const tooltip = await tooltipBox(c);
@@ -1017,13 +1009,13 @@ export async function boardPass(browser: Browser, out: string, o: { recording: s
         if (now !== last) fail(`the board stands at quality tier ${now} after ${drawn} frames 60 ms apart, expected the last, ${last}`);
         if (!(await page.evaluate(() => document.documentElement.dataset.sameDocument === "1"))) fail("the page reloaded");
       }
-      if (!/babylon/i.test(renderer)) fail(`the page is not on the board (${renderer})`);
       const after = errors.slice(errorsBefore.length);
       if (after.length > 0) fail(`errors on the page: ${JSON.stringify(after)}`);
     }
     const search = new URL(page.url()).search;
     if (search !== new URL(url).search) fail(`the parameters changed: ${search}, expected ${new URL(url).search}`);
-    writeFileSync(join(out, file), await page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+    const shot = { type: "jpeg", quality: 82, scale: "css" } as const;
+    writeFileSync(join(out, file), abort ? await page.screenshot(shot) : await boardStill(page, shot));
     console.log(`${file}: ended ${renderer === null ? "without a board" : `on ${renderer}`} at ${search}${drawn ? ` after ${drawn} frames` : ""}`);
     return { name: o.name, file, viewport: o.viewport, renderer, url: search, frames: drawn || null, errorsBefore };
   } catch (e) {
@@ -1041,7 +1033,7 @@ export async function boardPass(browser: Browser, out: string, o: { recording: s
  */
 async function emulatedPhone(browser: Browser, recording: string, fromTick: number, firstTick: number, webDir: string | undefined, problems: string[]) {
   const PHONE: [number, number] = [390, 844];
-  const c = closeChecked(await openClient(browser, { recording, width: PHONE[0], height: PHONE[1], webDir, phone: true }), `3D board at ${PHONE[0]}x${PHONE[1]} (emulated phone)`, problems);
+  const c = closeChecked(await openBoard(browser, { recording, width: PHONE[0], height: PHONE[1], webDir, phone: true }), `3D board at ${PHONE[0]}x${PHONE[1]} (emulated phone)`, problems);
   const renderer = `${c.info.rendererName} on ${c.info.rendererString}`;
   let now = 0;
   const target = clockAt(fromTick, RENDER_DELAY_MS, firstTick);
@@ -1071,6 +1063,7 @@ async function emulatedPhone(browser: Browser, recording: string, fromTick: numb
     }
   }
   q = await quality();
+  await requireBoard(c.page);
   const tiers = events.map((e) => e.tier);
   const steppedDown = tiers.length > 1 && tiers.every((t, i) => i === 0 || t > tiers[i - 1]!) && q.tier === TIERS.length - 1;
   const heldSmooth = q.median !== null && q.median <= PASS_MS;
@@ -1172,7 +1165,7 @@ export async function captureHouseModels(browser: Browser, viewports: readonly (
     const file = `${enginePrefix(browser)}3d-${label}-house-models.jpg`;
     let c: ClientPage | undefined;
     try {
-      c = closeChecked(await openClient(browser, { recording: "", replay: true, width: viewport[0], height: viewport[1], webDir, phone }), `${file}`, problems);
+      c = closeChecked(await openBoard(browser, { recording: "", replay: true, width: viewport[0], height: viewport[1], webDir, phone }), `${file}`, problems);
       for (let ms = 0; ms < HOUSE_MODELS_AT_MS; ms += 1000) {
         await c.advance(1000);
         await c.frame(false);
@@ -1182,7 +1175,7 @@ export async function captureHouseModels(browser: Browser, viewports: readonly (
       // CSS transitions settle in real time, as for every scene.
       await c.page.waitForTimeout(1000);
       const frame = await c.frame();
-      writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      writeFileSync(join(out, file), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       const scene: Scene = { file, moment: "house-models", recording: "replay", viewport, tick: frame.playbackTick, playbackTick: frame.playbackTick, frame, wraps: await statusWraps(c), emptyCorners: await stageCornersOffBoard(c), boardShare: await boardShareOf(c) };
       scenes.push(scene);
       // Its own check, the asked one; the scene's other measurements are on the record (stills.json) with every scene's.
@@ -1251,12 +1244,12 @@ async function captureQueensRow(browser: Browser, out: string, webDir: string | 
       const file = `${pre}3d-${label}-queens-${n}.jpg`;
       let c: ClientPage | undefined;
       try {
-        c = closeChecked(await openClient(browser, { recording: `queens-fixture-${n}`, width: vp[0], height: vp[1], webDir, phone }), `queens ${file}`, problems);
+        c = closeChecked(await openBoard(browser, { recording: `queens-fixture-${n}`, width: vp[0], height: vp[1], webDir, phone }), `queens ${file}`, problems);
         await c.advance(RENDER_DELAY_MS + 200);
         await c.frame();
         await settleFirstImpression(c);
         await c.frame();
-        writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+        writeFileSync(join(out, file), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
         const stage = await c.page.evaluate(() => JSON.stringify(window.__antwarCapture.boardArea()));
         seen.push({ n, stage });
         console.log(`${file}: board area ${stage}`);
@@ -1301,7 +1294,7 @@ export async function resultScreenWhole(browser: Browser, o: { recording: string
   const pre = enginePrefix(browser);
   const name = `${pre}3d-phone360x800-result`;
   const read = async (width: number, height: number, shot: string | null) => {
-    const c = await openClient(browser, { recording: o.recording, width, height, webDir: o.webDir, phone: true });
+    const c = await openBoard(browser, { recording: o.recording, width, height, webDir: o.webDir, phone: true });
     try {
       let now = 0;
       const at = clockAt(o.tick, RENDER_DELAY_MS, o.first);
@@ -1318,7 +1311,8 @@ export async function resultScreenWhole(browser: Browser, o: { recording: string
       await c.frame(false);
       await c.page.waitForTimeout(1000);
       await c.frame();
-      if (shot !== null) writeFileSync(join(out, shot), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      if (shot === null) await requireBoard(c.page);
+      else writeFileSync(join(out, shot), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       return await c.page.evaluate(() => {
         const step = (n: Element) => `${n.tagName.toLowerCase()}${[...n.classList].filter((k) => k.startsWith("aw-")).slice(0, 2).map((k) => `.${k}`).join("")}:${n.parentElement ? [...n.parentElement.children].indexOf(n) + 1 : 1}`;
         const path = (e: Element) => {
@@ -1389,20 +1383,20 @@ async function captureFirstImpression(browser: Browser, out: string, webDir: str
     if (isWebKit(browser) && !phone) continue;
     let c: ClientPage | undefined;
     try {
-      c = closeChecked(await openClient(browser, { recording: "first-impression-fixture", width: vp[0], height: vp[1], webDir, phone }), `first impression 3d ${label}`, problems);
+      c = closeChecked(await openBoard(browser, { recording: "first-impression-fixture", width: vp[0], height: vp[1], webDir, phone }), `first impression 3d ${label}`, problems);
       const loading = await c.page.evaluate(() => {
         const panel = document.getElementById("aw-waiting")!;
         return { words: panel.textContent?.replace(/\s+/g, " ").trim() ?? "", shown: !panel.hidden };
       });
       const loadingFile = `3d-${label}-loading.jpg`;
-      writeFileSync(join(out, loadingFile), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      writeFileSync(join(out, loadingFile), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       if (loading.words !== "Antwars Connecting…" || !loading.shown) problems.push(`${loadingFile}: first frame is not wordmark and Connecting… only (${JSON.stringify(loading)})`);
       await c.advance(RENDER_DELAY_MS);
       await c.frame();
       await settleFirstImpression(c);
       const frame = await c.frame();
       const file = `3d-${label}-no-agents.jpg`;
-      writeFileSync(join(out, file), await c.page.screenshot({ type: "jpeg", quality: 82, scale: "css" }));
+      writeFileSync(join(out, file), await boardStill(c.page, { type: "jpeg", quality: 82, scale: "css" }));
       const measurement = await c.page.evaluate(() => ({
         stage: window.__antwarCapture.boardArea(),
         gutter: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--aw-gutter")),
@@ -1489,10 +1483,10 @@ const AREA_VIEWPORTS = [[1920, 1080, false], [1366, 768, false], [390, 844, true
  * The board's on-screen area at each of the report's sizes: the board area's width and height at playback tick
  * `tick` of the recording, as rendered by this checkout's client or by --dist's older build.
  */
-async function boardAreas(browser: Browser, o: { recording: string; tick: number; first: number; webDir: string | undefined; rules: Parameters<typeof openClient>[1]["rules"] }, problems: string[]) {
+async function boardAreas(browser: Browser, o: { recording: string; tick: number; first: number; webDir: string | undefined; rules: OpenOptions["rules"] }, problems: string[]) {
   const areas: { viewport: [number, number]; stage: { width: number; height: number; area: number } }[] = [];
   for (const [width, height, phone] of AREA_VIEWPORTS) {
-    const c = closeChecked(await openClient(browser, { recording: o.recording, width, height, webDir: o.webDir, phone, rules: o.rules }), `board area 3d ${width}x${height}`, problems);
+    const c = closeChecked(await openBoard(browser, { recording: o.recording, width, height, webDir: o.webDir, phone, rules: o.rules }), `board area 3d ${width}x${height}`, problems);
     try {
       const target = clockAt(o.tick, RENDER_DELAY_MS, o.first);
       for (let now = 0; now < target;) {
@@ -1507,6 +1501,7 @@ async function boardAreas(browser: Browser, o: { recording: string; tick: number
         return { width: a.x1 - a.x0, height: a.y1 - a.y0 };
       });
       const stage = { width: Math.round(s.width), height: Math.round(s.height), area: Math.round(s.width * s.height) };
+      await requireBoard(c.page);
       areas.push({ viewport: [width, height], stage });
       console.log(`board area 3d ${width}x${height}: stage ${stage.width}x${stage.height} = ${stage.area} px²`);
     } finally {

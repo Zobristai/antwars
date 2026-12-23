@@ -26,7 +26,8 @@ import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { TICK_MS } from "../../src/live/snapshot.ts";
 import { RENDER_DELAY_MS } from "../src/buffer.ts";
-import { enginePrefix, openClient, type ClientPage } from "./browser.ts";
+import { enginePrefix, type ClientPage } from "./browser.ts";
+import { openBoard, requireBoard } from "./board-page.ts";
 import { clockAt } from "./moments.ts";
 
 /** A size to check. */
@@ -244,7 +245,7 @@ export async function motionCheck(browser: Browser, recording: string, first: nu
     const name = `motion ${pre}3d-${label}`;
     let c: ClientPage | undefined;
     try {
-      c = await openClient(browser, { recording, width: vp[0], height: vp[1], webDir, phone });
+      c = await openBoard(browser, { recording, width: vp[0], height: vp[1], webDir, phone });
       let now = 0;
       const at = clockAt(from, RENDER_DELAY_MS, first);
       while (now < at) {
@@ -263,6 +264,7 @@ export async function motionCheck(browser: Browser, recording: string, first: nu
         }
         samples.push({ at: t, sample: await motionSample(c) });
       }
+      await requireBoard(c.page);
       const { max, changes } = motionChanges(samples);
       const elements = [...max].map(([element, delta]) => ({ element, maxDelta: { x: delta[0], y: delta[1], width: delta[2], height: delta[3] } }));
       report.push({ viewport: label, size: vp, fromTick: from, samples: samples.length, elements, changes });
