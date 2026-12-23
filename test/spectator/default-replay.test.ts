@@ -25,7 +25,7 @@ function documentPort() {
   const listeners = new Map<string, () => void>();
   const links: { textContent: string; href: string }[] = [];
   const paragraphs = [{ textContent: "Antwars" }, state, { remove: vi.fn() }];
-  const panel = { querySelectorAll: () => paragraphs, querySelector: () => ({ remove() {} }), append: (link: typeof links[number]) => links.push(link) };
+  const panel = { dataset: {}, querySelectorAll: () => paragraphs, querySelector: () => ({ remove() {} }), append: (link: typeof links[number]) => links.push(link) };
   const doc = {
     title: "", getElementById: (id: string) => id === "aw-waiting" ? panel : id === "aw-recording-error" ? error : null,
     querySelector: (selector: string) => selector === ".aw-wait-state" ? state : null,
