@@ -71,7 +71,7 @@ export async function runBoard(params: URLSearchParams, s: Starters): Promise<vo
 export const CONTEXT_LOST_KEY = "antwar-context-lost";
 /** A match's context lost again this soon is not worth another reload. */
 export const LOST_AGAIN_MS = 60_000;
-/** The match on the board (null before its source opened, or when it has no id), the page's address, and the wall clock. */
+/** The match on the board (null while it is not yet known, or when it has no id), the page's address, and the wall clock. */
 interface ContextLoss { match: string | null; address: string; at: number }
 
 /** The recorded losses within LOST_AGAIN_MS, whatever their match; throws without storage. */

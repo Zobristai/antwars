@@ -234,9 +234,11 @@ it("retains legacy recording tick timestamps and direct clock without constructi
   const paths: string[] = [];
   vi.stubGlobal("fetch", async (path: string) => { paths.push(path); return new Response(new Uint8Array(packMessages(packets))); });
   const reject = vi.fn();
-  const source = (await openSource(new URLSearchParams({ recording: "bench" }), { now: () => 999 }, documentPort().doc, reject))!;
+  const onMatch = vi.fn();
+  const source = (await openSource(new URLSearchParams({ recording: "bench" }), { now: () => 999 }, documentPort().doc, reject, { onMatch }))!;
   try {
-    expect([source.recorded, source.matchId]).toEqual([true, null]);
+    expect(source.recorded).toBe(true);
+    expect(onMatch).not.toHaveBeenCalled();
     expect(source.feed).toBeNull();
     expect(source.take(750).map(({ kind, m, at }) => [kind, m.tick, at])).toEqual(messages.slice(0, 8).map((m, i) => ["recorded", m.tick, i * 100]));
     expect(source.now(750)).toBe(750);
@@ -345,15 +347,16 @@ it("a public replay shares its own replay link; a lobby's recording shares none,
   ] as const) {
     const { doc } = documentPort();
     Object.assign(doc.defaultView!, { location: { hash: "", origin: "https://antwars.example" } });
-    const source = (await openSource(new URLSearchParams(params), { now: () => 0 }, doc, vi.fn()))!;
-    try { expect([source.share, source.matchId]).toEqual([share, id]); } finally { source.close(); }
+    const known: string[] = [];
+    const source = (await openSource(new URLSearchParams(params), { now: () => 0 }, doc, vi.fn(), { onMatch: match => known.push(match) }))!;
+    try { expect([source.share, new Set(known)]).toEqual([share, new Set([id])]); } finally { source.close(); }
   }
 });
 
 
 /** Real source/worker, with external storage, catalog and transport ports controlled by the test. */
 const FINISHED_REPLAY = "2026-11-17T11-19-28-720Z-151356484549026";
-function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, defaultScreens = false) {
+function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, defaultScreens = false, onMatch?: (id: string) => void) {
   vi.stubGlobal("Worker", BrowserWorker);
   const { doc, listeners } = documentPort();
   Object.assign(doc, { querySelector: () => null });
@@ -374,7 +377,7 @@ function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, default
   });
   const leaderboard = vi.fn(), replay = vi.fn(), topMatches = vi.fn(() => vi.fn()), reject = vi.fn();
   const open = (isRecoveryReload = () => false) => openSource(new URLSearchParams(automatic ? {} : { lobby: "selected" }), { now: () => 0 }, doc, reject, {
-    isRecoveryReload,
+    isRecoveryReload, onMatch,
     source: path => {
       paths.push(path);
       const es = new Source(), m = structuredClone(messages[0]!);
@@ -393,7 +396,7 @@ it.each([false, true])("preserves a finishing selected lobby through fallback, c
   const h = handoverClient(automatic);
   try {
     const first = (await h.open())!;
-    expect([first.recorded, first.matchId]).toEqual([false, "selected"]);
+    expect(first.recorded).toBe(false);
     first.prepareFallback(); first.close(); h.finish();
     expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(true);
     const resumed = (await h.open())!;
@@ -435,6 +438,30 @@ it("a page whose board fails again before its source opens hands the same live m
     if (recovery) expect(JSON.parse(h.saved.get(FALLBACK_HANDOVER_KEY)!)).toEqual(JSON.parse(record));
     await second;
   }
+});
+
+it("tells the page its live match before the match's first frame: Watch's once chosen, a link's or a handed-over one at once", async () => {
+  const events: string[] = [];
+  const h = handoverClient(true, 0, false, id => events.push(id));
+  try {
+    const opening = h.open();
+    expect(events).toEqual([]);
+    await vi.waitFor(() => expect(h.paths).toHaveLength(1));
+    expect(events).toEqual(["selected"]);
+    const first = (await opening)!;
+    first.prepareFallback(); first.close();
+    // The reloaded page knows it without waiting for the list of matches.
+    const resumed = h.open();
+    expect(events).toEqual(["selected", "selected"]);
+    (await resumed)!.close();
+  } finally { h.cleanup(); }
+  events.length = 0;
+  const link = handoverClient(false, 0, false, id => events.push(id));
+  try {
+    const opening = link.open();
+    expect(new Set(events)).toEqual(new Set(["selected"]));
+    (await opening)!.close();
+  } finally { link.cleanup(); }
 });
 
 it("waits for an explicit-lobby handover's final snapshot arriving after the normal connection timeout", async () => {
@@ -499,7 +526,8 @@ it("a local match's page plays /watch/live/local without the catalog, saying the
   const es = new Source(), paths: string[] = [], reject = vi.fn();
   // No agent has joined yet: the stream sends nothing past the connection wait.
   setTimeout(() => es.emit(packets[0]!), 2500);
-  const opening = openSource(new URLSearchParams(), { now: () => 0 }, doc, reject, { source: path => { paths.push(path); return es; } });
+  const onMatch = vi.fn();
+  const opening = openSource(new URLSearchParams(), { now: () => 0 }, doc, reject, { onMatch, source: path => { paths.push(path); return es; } });
   await new Promise(resolve => setTimeout(resolve, 2200));
   expect(line.textContent).toBe("Live match starting");
   const source = (await opening)!;
@@ -508,7 +536,8 @@ it("a local match's page plays /watch/live/local without the catalog, saying the
     expect(source.recorded).toBe(false);
     expect(source.head.full).not.toBeNull();
     expect(source.head.full!.result).toBeNull();
-    expect([source.share, source.matchId]).toEqual([null, null]);
+    expect(source.share).toBeNull();
+    expect(onMatch).not.toHaveBeenCalled();
     // The one local match stays on screen: no move to another match.
     source.nextMatch();
     expect(location.reload).not.toHaveBeenCalled();
@@ -572,7 +601,7 @@ function replayTab(latest?: () => string) {
       removeItem: (key: string) => saved.delete(key),
     },
   };
-  const page = async (params: Record<string, string>, options: { isRecoveryReload?: () => boolean } = {}) => {
+  const page = async (params: Record<string, string>, options: { isRecoveryReload?: () => boolean; onMatch?: (id: string) => void } = {}) => {
     const { doc, listeners } = documentPort();
     Object.assign(doc.defaultView!, tab);
     const source = (await openSource(new URLSearchParams(params), { now: () => 0 }, doc, vi.fn(), options))!;
@@ -678,8 +707,9 @@ it.each(["recovery reload", "ordinary refresh"])("a bare replay link keeps its m
   const older = "2026-10-18T12-34-56-789Z-1", newer = "2026-10-18T12-35-56-789Z-2";
   let newest = older;
   const t = replayTab(() => newest);
-  const first = await t.page({ replay: "" }, { isRecoveryReload: () => !refresh });
-  expect([first.source.storedId, first.source.matchId]).toEqual([older, older]);
+  const known: string[] = [];
+  const first = await t.page({ replay: "" }, { isRecoveryReload: () => !refresh, onMatch: id => known.push(id) });
+  expect([first.source.storedId, known]).toEqual([older, [older]]);
   await vi.waitFor(() => expect(first.source.recording!.duration).toBe(1900));
   first.source.recording!.seek(1000);
   await t.settle(first.source);

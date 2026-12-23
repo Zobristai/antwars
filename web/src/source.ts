@@ -94,8 +94,6 @@ export type SourceArrival = Arrival & (
 export interface SpectatorSource {
   readonly replay: boolean;
   readonly storedId: string | null;
-  /** The match on the page: the replay's stored id, else the live lobby's; null for a bundled recording or a local match. */
-  readonly matchId: string | null;
   /** Immutable delay from the selected catalog entry or explicit lobby status. */
   readonly delaySeconds?: number;
   readonly head: StreamMessage;
@@ -261,9 +259,12 @@ export const LOBBY_SCREENS: LobbyScreens = {
 type SourceOptions = NonNullable<Parameters<typeof openPreparedFeed>[3]> & {
   /** The failed board is replacing this document, even if discovery is still pending. */
   isRecoveryReload?: () => boolean;
+  /** Told the page's match as soon as it is known, which for a live match is before its first frame: the replay's stored
+   * id, else the live lobby's. Never called for a bundled recording or a local match. */
+  onMatch?: (id: string) => void;
 };
 
-export async function openSource(params: URLSearchParams, clock: { now(): number }, doc: Document, reject: (error: Error) => void, { isRecoveryReload, ...liveOptions }: SourceOptions = {}, screens: LobbyScreens = LOBBY_SCREENS): Promise<SpectatorSource | null> {
+export async function openSource(params: URLSearchParams, clock: { now(): number }, doc: Document, reject: (error: Error) => void, { isRecoveryReload, onMatch, ...liveOptions }: SourceOptions = {}, screens: LobbyScreens = LOBBY_SCREENS): Promise<SpectatorSource | null> {
   const replay = params.has("replay");
   let storedId = replay ? params.get("replay") || null : null;
   const name = replay ? null : params.get("recording");
@@ -323,6 +324,10 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     abort.signal.addEventListener("abort", () => resolve(null), { once: true });
   });
   const fail = (error: Error) => { if (!abort.signal.aborted) { recordingError(doc, error); reject(error); } };
+  const tellMatch = () => {
+    const id = replay || fallback !== null ? storedId : name ? null : rendererHandover?.lobbyId ?? selected?.lobbyId ?? params.get("lobby");
+    if (id) onMatch?.(id);
+  };
   // Only startup is timed out, not a large recording's paced, backpressured download.
   const standIn = async (path: string, replayId: string | null) => {
     const startup = new AbortController();
@@ -351,6 +356,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     }
     if (abort.signal.aborted) return null;
     if (storedId === null) { noStoredReplays(doc); return null; }
+    tellMatch();
     try { return await standIn(replayPath(new URLSearchParams({ replay: storedId })), storedId); }
     catch (error) {
       closeRecording(); storedId = null;
@@ -376,6 +382,8 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     close();
   }, { once: true });
   setFallback(null);
+  // A link names its match, and a recovery reload was handed one; Watch and a bare replay link choose theirs below.
+  tellMatch();
   try {
     const invite = new URLSearchParams(view?.location?.hash.slice(1)).get("invite");
     const lobbyRecording = replay && params.has("lobby") && storedId !== null;
@@ -419,6 +427,7 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
       } catch { /* Optional. */ }
     }
     if (abort.signal.aborted) return null;
+    tellMatch();
     const replayParams = storedId ? new URLSearchParams({ replay: storedId }) : params;
     const liveLobbyId = rendererHandover?.lobbyId ?? (automatic ? selected?.lobbyId : params.get("lobby"));
     const path = replay ? (lobbyRecording ? lobbyRecordingPath(params) : replayPath(replayParams))
@@ -542,7 +551,6 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     return {
       get delaySeconds() { return delaySeconds; },
       replay: replay || fallback !== null, storedId, head,
-      matchId: (replay || fallback !== null ? storedId : liveLobbyId) ?? null,
       source: replay ? `replay ${path}` : fallback ? `replay ${replayPath(new URLSearchParams({ replay: storedId! }))} (no live match: ${fallback})` : name ? `recording ${name}` : path!,
       recorded: replay || legacy !== null || fallback !== null,
       recording, feed: fallback ? null : feed,

@@ -318,6 +318,53 @@ it("a live match Watch chose stays the match when the board fails after its stre
   } finally { await close(); }
 }, TIMEOUT);
 
+it("a context lost before Watch's match sends its first frame counts against that match, not the next one Watch opens", async () => {
+  const recording = (await readFixtures([resolve(web, "render-check/fixtures.json")]))[`/replays/${FREE_FOR_ALL_REPLAY}`]!.bytes!;
+  const body = unpackMessages(recording).slice(0, 5).map(sseFrame).join("");
+  let listed = "silent";
+  const streams: string[] = [];
+  const { page, documents, close } = await open(withWebgl, 390, async page => {
+    await page.route("**/watch/catalog", route => route.fulfill(json({ matches: [{ lobbyId: listed, startedAt: 0, rated: false, delaySeconds: 0 }], lobbies: [] })));
+    await page.route("**/watch/live/*", route => {
+      const lobby = new URL(route.request().url()).pathname.split("/").at(-1)!;
+      streams.push(lobby);
+      // The silent match's stream opens and sends nothing.
+      return lobby === "silent" ? undefined : route.fulfill({ status: 200, contentType: "text/event-stream", body });
+    });
+  }, "?watch=1");
+  const address = `${ORIGIN}/?watch=1`;
+  /** Watch has chosen the match and asked for its stream; one that sends frames is on the board. */
+  const watching = async (lobby: string) => {
+    await expect.poll(() => streams, { timeout: 60_000 }).toContain(lobby);
+    if (lobby !== "silent") expect(await renderer(page)).toMatch(/^babylon /);
+  };
+  const lose = async () => {
+    documents.length = streams.length = 0;
+    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+  };
+  const openWatch = async (lobby: string) => {
+    listed = lobby; streams.length = 0;
+    await page.goto(address);
+    await watching(lobby);
+  };
+  try {
+    await watching("silent");
+    await lose();
+    await watching("silent");
+    expect(documents).toEqual([address]);
+
+    await openWatch("playing");
+    await lose();
+    await watching("playing");
+    expect(documents).toEqual([address]);
+
+    await openWatch("silent");
+    await lose();
+    await failedPanel(page);
+    expect(documents).toEqual([withoutBoardUrl(address)]);
+  } finally { await close(); }
+}, TIMEOUT);
+
 it("a board that fails to start says so in its area", async () => {
   // The WebGL2 probe passes; the board's own context is refused.
   const { page, close } = await open(withWebgl, 390, page => page.addInitScript(() => {

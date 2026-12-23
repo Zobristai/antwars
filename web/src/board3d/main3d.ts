@@ -111,8 +111,10 @@ export interface Client3d {
   contextLost: (why: string) => void;
   /** The board threw while running: replaces this document with the page without a board. */
   failed: (why: string) => void;
-  /** Takes the opened match's id (source.ts matchId) and how to hand a live match to the document that replaces this one. */
-  keepMatch: (matchId: string | null, keep: () => void) => void;
+  /** Told the match's id as soon as it is known, before its first frame (source.ts onMatch). */
+  matchKnown: (id: string) => void;
+  /** Takes how to hand a live match to the document that replaces this one, once its source has opened. */
+  keepMatch: (keep: () => void) => void;
   /** Whether this document is being replaced because its board failed, so its place is kept (source.ts). */
   isRecoveryReload: () => boolean;
 }
@@ -161,10 +163,10 @@ export async function start3d(client: Client3d): Promise<void> {
   const rendererString = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
   await loadFonts();
 
-  const input = await openSource(params, clock, document, client.rejectReady, { isRecoveryReload: client.isRecoveryReload });
+  const input = await openSource(params, clock, document, client.rejectReady, { isRecoveryReload: client.isRecoveryReload, onMatch: client.matchKnown });
   if (!input) return;
   // Before anything else can fail: a start that fails from here keeps the match too.
-  client.keepMatch(input.matchId, () => input.prepareFallback());
+  client.keepMatch(() => input.prepareFallback());
   const { replay, feed, head, source, linkState } = input;
   let playback = new Playback({ live: !input.recorded });
   const frames = new ReplayFrames();

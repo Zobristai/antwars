@@ -901,7 +901,7 @@ function blockedLike(r: Rect, blocked: readonly Rect[]): boolean {
 let recovering = false;
 /** Hands a live match to the next document, once the 3D board's source has opened one. */
 let handOver: (() => void) | undefined;
-/** The match the 3D board shows, once its source has opened it. */
+/** The match the 3D board shows or waits for, once it is known. */
 let shownMatch: string | null = null;
 const clean3dMarkers = () => {
   const href = clear3dMarkersUrl(location.href);
@@ -933,7 +933,7 @@ runBoard(new URLSearchParams(location.search), {
     load: () => import("./board3d/main3d.ts"),
     start: (module) => {
       begun = true;
-      return module.start3d({ ready, resolveReady, rejectReady, contextLost, failed: reloadWithoutBoard, keepMatch: (matchId, keep) => { shownMatch = matchId; handOver = keep; }, isRecoveryReload: () => recovering });
+      return module.start3d({ ready, resolveReady, rejectReady, contextLost, failed: reloadWithoutBoard, matchKnown: id => { shownMatch = id; }, keepMatch: keep => { handOver = keep; }, isRecoveryReload: () => recovering });
     },
     href: () => location.href,
     replace: (href) => location.replace(href),
