@@ -26,7 +26,7 @@ import { renderRules, rulesAssets, type RulesAssets } from "../web/rules.js";
 import type { ReplayStore } from "./replays/store.js";
 import type { ReplaySource } from "./replays/access.js";
 import type { HistorySource } from "./replays/history-source.js";
-import { historyRoutes, type HistoryRouteOptions } from "./replays/history-routes.js";
+import { historyRoutes, type HistoryRouteOptions, type HistoryRoutes } from "./replays/history-routes.js";
 import { replayRoutes } from "./replays/replay-routes.js";
 import type { PrivateArchive } from "./replays/private-archive.js";
 import type { RecordHandoff } from "./records/handoff.js";
@@ -148,6 +148,7 @@ export async function startSpectatedServer(options: SpectatedServerOptions, live
   if (options.accounts && options.watchRegistry) server.mount("/watch", watchRoutes({ accounts: options.accounts, registry: options.watchRegistry,
     hub, publicVisibility: options.publicVisibility, origin: options.slot?.publicUrl, archive: options.privateArchive, replays: options.replaySource, relayKey: options.relayKey }));
   if (options.replaySource !== undefined) server.mount("/replays", replayRoutes(options.replaySource, options.publicVisibility));
+  let history: HistoryRoutes | undefined;
   if (options.historySource !== undefined) {
     // Older recordings carry no seat handle: each one's lobby supplies its colonies' handles.
     const lobbies = options.accounts?.lobbies, registry = options.watchRegistry;
@@ -159,9 +160,10 @@ export async function startSpectatedServer(options: SpectatedServerOptions, live
       if (found.state !== "found") return found.state === "pending" ? "pending" as const : null;
       return lobbyById(found.lobbyId, signal);
     } : undefined;
-    server.mount("/matches", historyRoutes(options.historySource, lookup, { lobbyById, currentRosterSeats: options.currentRosterSeats,
+    history = historyRoutes(options.historySource, lookup, { lobbyById, currentRosterSeats: options.currentRosterSeats,
       warmUsersOnStart: entryPoint && !!options.historySource.scan && !!lookup && !!options.currentRosterSeats,
-      usersPolicy: options.usersPolicy, ratings: options.accounts?.ratings, publicVisibility: options.publicVisibility, testRecordings: options.testRecordings }));
+      usersPolicy: options.usersPolicy, ratings: options.accounts?.ratings, publicVisibility: options.publicVisibility, testRecordings: options.testRecordings });
+    server.mount("/matches", history);
   }
   server.mount("/rules", (req, res, game) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -194,8 +196,14 @@ export async function startSpectatedServer(options: SpectatedServerOptions, live
     hub,
     async close() {
       controller?.close();
-      await server.close();
+      // A Users listing build still running, such as the startup warm build, stops alongside the server,
+      // so a running match stops ticking at once rather than after the listing's reads have ended.
+      await Promise.all([history?.close(), server.close()]);
       hub.close();
+    },
+    async shutdown(saveWithinMs) {
+      // The shutdown signal closes the underlying server directly: stop the Users listing build alongside its save.
+      await Promise.all([history?.close(), server.shutdown(saveWithinMs)]);
     },
   };
 }

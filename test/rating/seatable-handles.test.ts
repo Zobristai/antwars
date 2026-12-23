@@ -31,6 +31,8 @@ const RATED_OUTSIDE_DRAW: readonly string[] = [
   "qwen4-max-low", "qwen4-max-high", "qwen4-max-xhigh",
   "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
   "glm-5-4-low", "glm-5-4-high", "glm-5-4-max",
+  "gemini-helium-high",
+  "claude-opus-5-6-xhigh", "claude-sonnet-5-6-high",
   "qwen4-35b-a3b-minimal", "qwen4-35b-a3b-low", "qwen4-35b-a3b-medium", "qwen4-35b-a3b-high",
 ];
 
@@ -102,6 +104,21 @@ describe("every seatable handle has a HOUSE_LABELS row", () => {
   it("labels Amazon Ergo with no effort and the Standard tier", () => {
     expect(houseDisplayName("antwars/global-amazon-ergo-1-0")).toBe("Amazon Ergo");
     expect(houseLabel("antwars/global-amazon-ergo-1-0")).toEqual({ thinkingLevel: null, serviceTier: "standard" });
+  });
+
+  it("names gemini-helium-high Gemini Helium at high on the Standard tier", () => {
+    expect(SEATABLE).toContain("gemini-helium-high");
+    expect(houseDisplayName("antwars/gemini-helium-high")).toBe("Gemini Helium");
+    expect(houseLabel("antwars/gemini-helium-high")).toEqual({ thinkingLevel: "high", serviceTier: "standard" });
+  });
+
+  it.each([
+    ["claude-opus-5-6-xhigh", "Claude Opus 5.6", "xhigh"],
+    ["claude-sonnet-5-6-high", "Claude Sonnet 5.6", "high"],
+  ])("names %s %s at %s on the Standard tier", (handle, name, level) => {
+    expect(SEATABLE).toContain(handle);
+    expect(houseDisplayName(`antwars/${handle}`)).toBe(name);
+    expect(houseLabel(`antwars/${handle}`)).toEqual({ thinkingLevel: level, serviceTier: "standard" });
   });
 
   it.each(["minimal", "low", "medium", "high"])("names qwen4-35b-a3b-%s Qwen4 35B A3B at that level on the Standard tier", (level) => {

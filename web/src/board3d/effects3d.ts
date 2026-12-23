@@ -14,7 +14,10 @@ import type { Frame } from "../buffer.ts";
 import type { Ground } from "./ground.ts";
 import { airFights, fightPairKey, renderedBiteContactPairs, renderedBiteContacts, renderedFightLift } from "../bite.ts";
 
-/** Above the ground at a contact, in tiles: where a ground fight's spark sits. An air fight's sits AIR_LIFT_3D_TILES higher. */
+/**
+ * Above the ground at a contact, in tiles: where a ground fight's spark sits. A fight's spark and ring are raised further by
+ * its fighters' drawn lift (renderedFightLift): a nest mound's rise under them, and AIR_LIFT_3D_TILES for an air fight.
+ */
 const SPARK_HEIGHT = 0.09;
 /** An air fight's ring on the 3D board: a flat pale ring around the fight at its flyers' height, radius in tiles. */
 export const AIR_RING_3D = { r: 0.32, rgb: [0.88, 0.95, 1], alpha: 0.85 } as const;

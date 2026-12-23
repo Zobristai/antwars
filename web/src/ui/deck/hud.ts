@@ -50,6 +50,11 @@ export function fitLegendLine({ legend, mode, rest, metadata, back, wait, full, 
   const overflows = () => rest.scrollWidth > rest.clientWidth || rest.offsetHeight > mode.offsetHeight;
   legend.classList.remove("is-compact");
   if (rest.textContent !== full) rest.textContent = full;
+  // The two cases try their steps in different orders on purpose. Beside another connection word
+  // ("Reconnecting…"), "Waiting for new data" moves to metadata first: the line still shows the
+  // connection, so normal spacing is kept and tighter spacing is tried only if it still overflows.
+  // Alone, it is the line's only state word, so tighter spacing is tried first and it moves
+  // only if the line still overflows, which also restores normal spacing on the emptied line.
   const separate = wait !== null && withoutWaiting !== "" && overflows();
   if (separate) rest.textContent = withoutWaiting;
   if (overflows()) legend.classList.add("is-compact");

@@ -9,6 +9,8 @@
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import type { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
@@ -28,6 +30,7 @@ import { colonyRgb } from "../colony-palette.ts";
 import { heightAt, soilAt } from "./noise.ts";
 import { COLONY_LEVEL, NEUTRAL_LEVEL, laterColonies } from "./owner-levels.ts";
 import { WATER_GLSL, WaterMask, mirrorAxis } from "../terrain.ts";
+import type { Clip } from "../words.ts";
 
 /** The rated names' colours (colony-palette.ts gives the match's own). */
 export const COLONY_RGB = [
@@ -278,6 +281,21 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
   }
 }
 
+/**
+ * The projection toScreen applies through Vector3.ProjectToRef(point, identity, vp, viewport), as the rows of a LINE
+ * mark's groundSpan (words.ts Clip): ProjectToRef multiplies vp by the viewport's matrix and divides the point's X and Y
+ * rows by its w row, so the same multiplication here gives the very sums it divides.
+ */
+export function screenClip(vp: Matrix, viewport: Viewport): Clip {
+  const cw = viewport.width, ch = viewport.height, cx = viewport.x, cy = viewport.y;
+  const toViewport = Matrix.FromValues(cw / 2.0, 0, 0, 0, 0, -ch / 2.0, 0, 0, 0, 0, 0.5, 0, cx + cw / 2.0, ch / 2.0 + cy, 0.5, 1);
+  const m = new Matrix();
+  Matrix.IdentityReadOnly.multiplyToRef(vp, m);
+  m.multiplyToRef(toViewport, m);
+  const a = m.m;
+  return [[a[0]!, a[4]!, a[8]!, a[12]!], [a[1]!, a[5]!, a[9]!, a[13]!], [a[3]!, a[7]!, a[11]!, a[15]!]];
+}
+
 /** A nest mound as drawn: a half-ellipsoid centred at x, y (tiles) on base (world y), radius and height in world units. */
 export interface Mound { x: number; y: number; base: number; radius: number; height: number }
 
@@ -304,6 +322,16 @@ export class Ground {
   private ys: number[];
   private gw: number;
   private gh: number;
+  /**
+   * The steepest the relief rises, world y per tile, in any direction anywhere (heightAt): a bound on how far the ground
+   * between two points can stray from their heights, as a LINE mark's dots are bounded on screen (words.ts groundSpan).
+   */
+  readonly slope: number;
+  /**
+   * How far heightAt's own rounding reaches, in tiles, past u (|tx| + |ty|) at a tile point on the board (words.ts
+   * Relief): within 4u |h| + u slope (|tx| + |ty| + reach) of the relief's height h there.
+   */
+  readonly reach: number;
   readonly margin: number;
   readonly mapW: number;
   readonly mapH: number;
@@ -332,6 +360,32 @@ export class Ground {
     for (let j = 0; j < this.gh; j++) for (let i = 0; i < this.gw; i++) {
       this.heights[j * this.gw + i] = heightAt(mirrorAxis(this.xs[i]!, mapW) / physicalScale, mirrorAxis(this.ys[j]!, mapH) / physicalScale) * physicalScale;
     }
+    // Within a cell heightAt is bilinear, so its rise along x is at most its steeper edge along x, and likewise along y.
+    let slope = 0;
+    for (let j = 0; j + 1 < this.gh; j++) for (let i = 0; i + 1 < this.gw; i++) {
+      const k = j * this.gw + i, h = this.heights;
+      const a = h[k]!, b = h[k + 1]!, c = h[k + this.gw]!, d = h[k + this.gw + 1]!;
+      const sx = Math.max(Math.abs(b - a), Math.abs(d - c)) / (this.xs[i + 1]! - this.xs[i]!);
+      const sy = Math.max(Math.abs(c - a), Math.abs(d - b)) / (this.ys[j + 1]! - this.ys[j]!);
+      slope = Math.max(slope, Math.hypot(sx, sy));
+    }
+    this.slope = slope;
+    // At a point in cell k of an axis, gridIndex's k + f is rounded within u (k + 1) cells and f within 3u of a cell, so
+    // heightAt reads a point within u cell (k + 4) of it along that axis, which past the point's own coordinate (at least
+    // the cell's start, and 0, on the board) is the most below over the cells the board covers. Its bilinear sum is within
+    // 4u |h| + 5u slope cell, the widest such cell.
+    let reach = 0, widest = 0;
+    for (const [axis, side] of [[this.xs, mapW], [this.ys, mapH]] as const) {
+      let most = 0;
+      for (let k = 0; k + 1 < axis.length; k++) {
+        const a = axis[k]!, b = axis[k + 1]!;
+        if (b <= 0 || a > side) continue;
+        widest = Math.max(widest, b - a);
+        most = Math.max(most, (b - a) * (k + 4) - Math.max(0, a));
+      }
+      reach += most;
+    }
+    this.reach = reach + 5 * widest;
 
     const xs = groundAxis(mapW / physicalScale, per, denseMargin / physicalScale, margin / physicalScale).map(x => x * physicalScale);
     const ys = groundAxis(mapH / physicalScale, per, denseMargin / physicalScale, margin / physicalScale).map(y => y * physicalScale);
@@ -486,6 +540,31 @@ export class Ground {
     const c = h[(j + 1) * w + i]!;
     const d = h[(j + 1) * w + i + 1]!;
     return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+  }
+
+  /**
+   * Where the straight tile segment (ax, ay) to (bx, by) crosses a line of the relief's query grid, as fractions of the way
+   * along it in order: between two of them heightAt is bilinear in tile x and y, as words.ts groundSpan follows it. Null
+   * where it crosses more than most.
+   */
+  cuts(ax: number, ay: number, bx: number, by: number, most: number): number[] | null {
+    const out: number[] = [];
+    for (const [axis, a, b] of [[this.xs, ax, bx], [this.ys, ay, by]] as const) {
+      if (a === b) continue;
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      // The first grid line past lo.
+      let k = 0, k2 = axis.length;
+      while (k < k2) {
+        const mid = (k + k2) >>> 1;
+        if (axis[mid]! <= lo) k = mid + 1;
+        else k2 = mid;
+      }
+      for (; k < axis.length && axis[k]! < hi; k++) {
+        if (out.length >= most) return null;
+        out.push((axis[k]! - a) / (b - a));
+      }
+    }
+    return out.sort((p, q) => p - q);
   }
 
   /** Record (or move) a nest mound the ants stand on; nests.ts keeps it in step with the mound it draws. */

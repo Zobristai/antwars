@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
-import { applyTextSize, fontconfigFor } from "../../../web/render-check/fonts.ts";
+import { applyTextSize, fontconfigFor, TYPEFACES } from "../../../web/render-check/fonts.ts";
 import { judgePage, RULE_LIMITS } from "../../../web/render-check/rules.ts";
 import { measureLabels } from "../../../web/capture/match-label-fit.ts";
 import { D1_ICON } from "../../../web/src/ui/deck/icons.ts";
@@ -85,9 +85,11 @@ describe("scrolling HUD fit evidence", () => {
   it("keeps zoom-narrow score groups readable with the browser default font setting", async () => {
     const tokens = readFileSync(new URL("../../../web/src/design-system/tokens.css", import.meta.url), "utf8");
     const css = readFileSync(new URL("../../../web/src/ui/deck/deck.css", import.meta.url), "utf8");
-    for (const font of ["Roboto", "Liberation Sans", "system-ui"] as const) for (const defaultFontSize of [16, 32]) {
+    // Only the pinned typefaces: each one's fontconfig also binds system-ui and sans-serif to it, so the site's
+    // system-ui stack is covered here without depending on the fonts a machine happens to have installed.
+    for (const font of TYPEFACES) for (const defaultFontSize of [16, 32]) {
       const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", args: ["--no-sandbox", `--blink-settings=defaultFontSize=${defaultFontSize}`],
-        env: font === "system-ui" ? process.env : { ...process.env, FONTCONFIG_FILE: await fontconfigFor(font) } });
+        env: { ...process.env, FONTCONFIG_FILE: await fontconfigFor(font) } });
       try {
         const page = await browser.newPage();
         await page.setContent("<span>Browser default</span>");
@@ -567,6 +569,25 @@ describe("scrolling HUD fit evidence", () => {
                 check.every(r => r.right <= box.right + 0.5 && r.left >= box.left - 0.5 && r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5);
             }));
             expect(fits, `${width}px ${font}: mark words and time inside their own row`).toBe(true);
+          }
+          // At default text the ant-card title keeps its own default size (.d1-sel-title: var(--aw-text-lead)) at every
+          // width the fitter serves: fitting only ever shrinks it where enlarged text leaves too little room.
+          await applyTextSize(page, 16);
+          for (const width of [320, 390, 393, 412, 430, 559, 560, 639]) {
+            await page.setViewportSize({ width, height: 844 });
+            await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+            const t = await title.evaluate(el => {
+              const probe = document.createElement("span");
+              probe.style.fontSize = "var(--aw-text-lead)";
+              el.closest(".d1-sel")!.append(probe);
+              const base = parseFloat(getComputedStyle(probe).fontSize);
+              probe.remove();
+              return { text: el.textContent, visible: el.checkVisibility(), fontSize: parseFloat(getComputedStyle(el).fontSize), base,
+                root: getComputedStyle(document.documentElement).fontSize };
+            });
+            expect(t.root, "default text").toBe("16px");
+            expect(t, `${width}px ${font}, default text`).toMatchObject({ text: "Ant 123456 · Very Large Colony", visible: true });
+            expect(t.fontSize, `${width}px ${font}, default text: ant title size`).toBeGreaterThanOrEqual(t.base);
           }
           for (const size of [16, 32] as const) {
             await applyTextSize(page, size);

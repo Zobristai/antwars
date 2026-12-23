@@ -39,8 +39,7 @@ import { FONT_LICENCE, Words, loadFonts, nestRects, nestZoneRect, type MarkStats
 import { Camera, FALL_MOVE_MS, LOCATE_ZOOM, easeInOut, fightLane, foundingEnvelope, lerpView, queensBox, reducedMotion, type View } from "./camera.ts";
 import { Squads, agentHues } from "./squads.ts";
 import { Overlays } from "./overlays.ts";
-import { openSource } from "./source.ts";
-import { carryReplayPositionToFallback } from "./source.ts";
+import { carryReplayPositionToFallback, openSource } from "./source.ts";
 import { TeamView, teamViewControl } from "./team-view.ts";
 import { Fog2D } from "./fog2d.ts";
 import { mountReplayControls } from "./replay-controls.ts";

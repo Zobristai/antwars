@@ -115,6 +115,14 @@ function transientFailure(error) {
   return [error?.cause, ...(error?.cause?.errors ?? [])].some((cause) => TRANSIENT_CONNECTION_CODES.has(cause?.code));
 }
 
+/**
+ * True for an error a call reports after a send that failed the way a handover fails: a transient HTTP status
+ * (429, 500, 502, 503, 504), a timeout, or a refused or cut connection. A tool's own refusal and any other answer are not.
+ */
+export function isTransientError(error) {
+  return (error instanceof McpHttpError && TRANSIENT_STATUSES.has(error.status)) || transientFailure(error);
+}
+
 /** The error fetch rejects with when an attempt's timeout fires: what a send the deadline stops reports. */
 function deadlineTimeout() {
   return new DOMException("The operation was aborted due to timeout", "TimeoutError");
