@@ -78,6 +78,10 @@ describe("configured maps", () => {
     expect(text).toContain("6 to 8 mirrored rock pairs");
     expect(text).toContain("1 to 3 original-size cells each; a cell covers 2x2 fine tiles");
     expect(text).toContain("faceted grey boulders"); expect(text).toContain("queens cannot be founded on them");
+    // The site has one board, the 3D one: no section of the page speaks of a 2D board or of two.
+    const page = ruleSections(base).flatMap(s => s.lines).join(" ");
+    expect(page).toContain("the board shows faceted grey boulders");
+    expect(page).not.toMatch(/\b2D board|\b(both|two|either) boards?\b/i);
     const altered = { ...base, terrain: { ...base.terrain!, rocks: { ...base.terrain!.rocks!, minPairs: 2, maxPairs: 4, maxClusterTiles: 2 } } };
     const changed = ruleSections(altered).find(s => s.title === "Maps")!.lines.join(" ");
     expect(changed).toContain("2 to 4 mirrored rock pairs"); expect(changed).toContain("1 to 2 original-size cells each");
