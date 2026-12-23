@@ -373,7 +373,8 @@ function handoverClient(automatic: boolean, finishedSnapshotDelayMs = 0, default
     throw new Error(`Unexpected request ${path}`);
   });
   const leaderboard = vi.fn(), replay = vi.fn(), topMatches = vi.fn(() => vi.fn()), reject = vi.fn();
-  const open = (extra: Record<string, string> = {}) => openSource(new URLSearchParams({ ...(automatic ? {} : { lobby: "selected" }), ...extra }), { now: () => 0 }, doc, reject, {
+  const open = (extra: Record<string, string> = {}, isRecoveryReload = () => false) => openSource(new URLSearchParams({ ...(automatic ? {} : { lobby: "selected" }), ...extra }), { now: () => 0 }, doc, reject, {
+    isRecoveryReload,
     source: path => {
       paths.push(path);
       const es = new Source(), m = structuredClone(messages[0]!);
@@ -420,6 +421,22 @@ it.each([false, true])("preserves a finishing selected lobby through fallback, c
   } finally { h.cleanup(); }
 });
 
+it("a page whose board fails again before its source opens hands the same live match on; an ordinary departure does not", async () => {
+  for (const recovery of [true, false]) {
+    const h = handoverClient(true);
+    const first = (await h.open())!;
+    first.prepareFallback(); first.close();
+    const record = h.saved.get(FALLBACK_HANDOVER_KEY)!;
+    expect(JSON.parse(record).lobbyId).toBe("selected");
+    const second = h.open({ board: "2d" }, () => recovery);
+    expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(false);
+    h.cleanup();
+    expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(recovery);
+    if (recovery) expect(JSON.parse(h.saved.get(FALLBACK_HANDOVER_KEY)!)).toEqual(JSON.parse(record));
+    await second;
+  }
+});
+
 it("waits for an explicit-lobby handover's final snapshot arriving after the normal connection timeout", async () => {
   const h = handoverClient(false, 3000);
   try {
@@ -452,7 +469,7 @@ it("waits for an explicit-lobby handover's final snapshot arriving after the nor
   } finally { h.cleanup(); }
 });
 
-it.each(["expired", "future", "wrong route", "wrong board", "malformed"])("refuses a %s renderer handover without changing a normal finished-lobby visit", async invalid => {
+it.each(["expired", "future", "wrong route", "malformed"])("refuses a %s renderer handover without changing a normal finished-lobby visit", async invalid => {
   const h = handoverClient(false);
   try {
     const first = (await h.open())!;
@@ -462,7 +479,7 @@ it.each(["expired", "future", "wrong route", "wrong board", "malformed"])("refus
     if (invalid === "future") saved.at = Date.now() + 60_000;
     if (invalid === "wrong route") saved.route = "/?lobby=another";
     h.saved.set(FALLBACK_HANDOVER_KEY, invalid === "malformed" ? "{" : JSON.stringify(saved));
-    expect(await h.open({ board: invalid === "wrong board" ? "3d" : "2d" })).toBeNull();
+    expect(await h.open({ board: "2d" })).toBeNull();
     expect(h.replay).toHaveBeenCalledExactlyOnceWith(expect.anything(), FINISHED_REPLAY);
     expect(h.leaderboard).not.toHaveBeenCalled();
     expect(h.saved.has(FALLBACK_HANDOVER_KEY)).toBe(false);
