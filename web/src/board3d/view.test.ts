@@ -124,6 +124,22 @@ describe("a lost graphics context", () => {
     expect(lostContextLately(view)).toBe(true);
   });
 
+  it("remembers a match's loss through losses on other matches, and forgets each a minute after it", () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const { view, saved } = tab();
+      expect(reloadAfterContextLoss(view, "one")).toBe(true);
+      vi.advanceTimersByTime(20_000);
+      expect(reloadAfterContextLoss(view, "two")).toBe(true);
+      vi.advanceTimersByTime(20_000);
+      expect(reloadAfterContextLoss(view, "one")).toBe(false);
+      expect(reloadAfterContextLoss(view, "two")).toBe(false);
+      vi.advanceTimersByTime(LOST_AGAIN_MS);
+      expect(reloadAfterContextLoss(view, "two")).toBe(true);
+      expect(JSON.parse(saved.get(CONTEXT_LOST_KEY)!)).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("knows the same match at another address", () => {
     const { view, location } = tab();
     expect(reloadAfterContextLoss(view, "one")).toBe(true);
@@ -140,7 +156,7 @@ describe("a lost graphics context", () => {
     expect(reloadAfterContextLoss(elsewhere.view, second)).toBe(true);
   });
 
-  it.each(["not a record", "1000000", "null", '{"at":1}'])("reloads over a malformed record: %s", record => {
+  it.each(["not a record", "1000000", "null", '{"at":1}', '[null,1,{"at":1}]'])("reloads over a malformed record: %s", record => {
     const { view, saved } = tab();
     saved.set(CONTEXT_LOST_KEY, record);
     expect(reloadAfterContextLoss(view, "one")).toBe(true);

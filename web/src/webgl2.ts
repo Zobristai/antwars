@@ -67,43 +67,44 @@ export async function runBoard(params: URLSearchParams, s: Starters): Promise<vo
   }
 }
 
-/** This tab's last lost graphics context (ContextLoss). */
+/** The graphics contexts this tab's boards lost within LOST_AGAIN_MS (ContextLoss[]). */
 export const CONTEXT_LOST_KEY = "antwar-context-lost";
 /** A match's context lost again this soon is not worth another reload. */
 export const LOST_AGAIN_MS = 60_000;
 /** The match on the board (null before its source opened, or when it has no id), the page's address, and the wall clock. */
 interface ContextLoss { match: string | null; address: string; at: number }
 
-/** The last recorded loss, if it was within LOST_AGAIN_MS; throws without storage. */
-function lastLoss(storage: Storage, now: number): ContextLoss | null {
+/** The recorded losses within LOST_AGAIN_MS, whatever their match; throws without storage. */
+function recentLosses(storage: Storage, now: number): ContextLoss[] {
   const raw = storage.getItem(CONTEXT_LOST_KEY);
-  if (raw === null) return null;
+  if (raw === null) return [];
   let value: unknown;
-  try { value = JSON.parse(raw); } catch { return null; }
-  if (typeof value !== "object" || value === null || !("match" in value) || (value.match !== null && typeof value.match !== "string") ||
-    !("address" in value) || typeof value.address !== "string" || !("at" in value) || typeof value.at !== "number" ||
-    !(Math.abs(now - value.at) < LOST_AGAIN_MS)) return null;
-  return { match: value.match, address: value.address, at: value.at };
+  try { value = JSON.parse(raw); } catch { return []; }
+  if (!Array.isArray(value)) return [];
+  return value.filter((loss: unknown): loss is ContextLoss => typeof loss === "object" && loss !== null &&
+    "match" in loss && (loss.match === null || typeof loss.match === "string") &&
+    "address" in loss && typeof loss.address === "string" &&
+    "at" in loss && typeof loss.at === "number" && Math.abs(now - loss.at) < LOST_AGAIN_MS);
 }
 
 /** Whether this tab's board lost its graphics context within LOST_AGAIN_MS, whatever the match: WebGL worked until then.
  * False when storage cannot say. */
 export function lostContextLately(view: Pick<Window, "sessionStorage">): boolean {
-  try { return lastLoss(view.sessionStorage, wallClockNow()) !== null; } catch { return false; }
+  try { return recentLosses(view.sessionStorage, wallClockNow()).length > 0; } catch { return false; }
 }
 
 /**
  * Note a lost graphics context; whether to reload the board for it: not when the same match's was lost within
- * LOST_AGAIN_MS. A loss before the match was known is told by the page's address: were it never the same as a loss on
- * the opened match, losses that alternate between the two would reload for ever. Without storage nothing can tell a
- * second loss from the first, so it never reloads.
+ * LOST_AGAIN_MS, even with other matches' losses in between. A loss before the match was known is told by the page's
+ * address: were it never the same as a loss on the opened match, losses before and after the match opens would each get
+ * a reload. Without storage nothing can tell a second loss from the first, so it never reloads.
  */
 export function reloadAfterContextLoss(view: Pick<Window, "sessionStorage" | "location">, match: string | null): boolean {
   try {
     const at = wallClockNow(), address = view.location.pathname + view.location.search;
-    const last = lastLoss(view.sessionStorage, at);
-    const again = last !== null && (last.match !== null && match !== null ? last.match === match : last.address === address);
-    view.sessionStorage.setItem(CONTEXT_LOST_KEY, JSON.stringify({ match, address, at } satisfies ContextLoss));
+    const losses = recentLosses(view.sessionStorage, at);
+    const again = losses.some(loss => loss.match !== null && match !== null ? loss.match === match : loss.address === address);
+    view.sessionStorage.setItem(CONTEXT_LOST_KEY, JSON.stringify([...losses, { match, address, at }] satisfies ContextLoss[]));
     return !again;
   } catch { return false; }
 }
