@@ -9,11 +9,12 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import { COLONY_NAMES } from "../../src/sim/config.ts";
 import { Frame, TRAIL_RES, type Board } from "../../web/src/buffer.ts";
 import { Ground } from "../../web/src/board3d/ground.ts";
 import { COLONY_LEVEL, NEUTRAL_LEVEL, laterColonies } from "../../web/src/board3d/owner-levels.ts";
 import { setBoardLook } from "../../web/src/board-look.ts";
-import { colonyRgb, colonyWash } from "../../web/src/colony-palette.ts";
+import { colonyRgb, colonyWash, setMatchColonies } from "../../web/src/colony-palette.ts";
 import { STEPPE_LOOK } from "../../web/src/ui/steppe-look.ts";
 
 const W = 6;
@@ -32,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   setBoardLook(null);
+  setMatchColonies(COLONY_NAMES);
   scene.dispose();
   engine.dispose();
 });
@@ -46,13 +48,14 @@ function frame(colonies: number, owners: readonly number[]): Frame {
   return f;
 }
 
-/** The territory bytes the ground uploads for this frame. */
+/** The territory bytes the ground uploads for this frame, as they were when it sent them: it refills the same array. */
 function upload(f: Frame): Uint8Array {
-  const spy = vi.spyOn(ground.plugin.textures.a as RawTexture, "update");
+  const sent: Uint8Array[] = [];
+  const spy = vi.spyOn(ground.plugin.textures.a as RawTexture, "update").mockImplementation(data => { sent.push(Uint8Array.from(data as Uint8Array)); });
   ground.update(f, 0);
-  const bytes = spy.mock.calls.at(-1)![0] as Uint8Array;
   spy.mockRestore();
-  return bytes;
+  expect(sent).toHaveLength(1);
+  return sent[0]!;
 }
 
 const NEUTRAL: readonly number[] = Array.from({ length: W * H }, () => 0);
@@ -136,7 +139,12 @@ describe("four colonies' 3D ground shader", () => {
     expect(defines.AW_COLONIES).toBe(2);
   });
 
+  // Four names, each away from its place in the shared table: every colony's colour and wash is its own, and none is the
+  // one it has without them (colonies 2 and 3 then read as colony 0).
+  const FOUR_NAMES = ["Lake Hodges Colony", "Very Large Colony", "Lake Skinner Colony", "Sweetwater Colony"];
+
   it("colours colonies 2 and 3 from their own colours, ahead of colony 0's and 1's", () => {
+    setMatchColonies(FOUR_NAMES);
     ground.update(frame(4, FOUR), 0);
     const defs = ground.plugin.getCustomCode("fragment")!.CUSTOM_FRAGMENT_DEFINITIONS!;
     expect(defs).toContain(`vec3 awColony(vec4 s) {\n${laterColonies("uC2", "uC3")}  return mix(uC1, uC0 * 0.85, step(0.75, s.r));\n}`);
@@ -149,15 +157,19 @@ describe("four colonies' 3D ground shader", () => {
     vi.spyOn(ubo, "setTexture").mockImplementation(() => {});
     const colours = vi.spyOn(ubo, "updateFloat3").mockImplementation(() => {});
     ground.plugin.bindForSubMesh(ubo, scene, engine, ground.mesh.subMeshes![0]!);
-    for (const c of [0, 1, 2, 3]) expect(colours).toHaveBeenCalledWith(`uC${c}`, ...colonyRgb(c), "");
+    const own = [0, 1, 2, 3].map(c => colonyRgb(c));
+    expect(new Set(own.map(String)).size).toBe(4);
+    expect(colours.mock.calls.filter(([name]) => /^uC\d$/.test(name))).toEqual(own.map((rgb, c) => [`uC${c}`, ...rgb, ""]));
     ubo.dispose();
   });
 
   it("washes colonies 2 and 3 in their own washes on the steppe look", () => {
+    setMatchColonies(FOUR_NAMES);
     setBoardLook(STEPPE_LOOK);
     ground.update(frame(4, FOUR), 0);
     const defs = ground.plugin.getCustomCode("fragment")!.CUSTOM_FRAGMENT_DEFINITIONS!;
-    const hue = (c: number) => vec3(colonyWash(c).hue);
+    const hue = (c: number) => vec3(colonyWash(c));
+    expect(new Set([0, 1, 2, 3].map(hue)).size).toBe(4);
     expect(defs).toContain(`vec3 d1Hue(vec4 s) {\n${laterColonies(hue(2), hue(3))}  return mix(${hue(1)}, ${hue(0)}, step(0.75, s.r));\n}`);
   });
 

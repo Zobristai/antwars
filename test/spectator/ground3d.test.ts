@@ -2,8 +2,6 @@
  * The 3D ground's albedo, upload data and shader wiring. NullEngine does not
  * compile/render GLSL: browser stills and timing remain the pixel/performance proof.
  */
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
@@ -17,7 +15,6 @@ import { mirrorAxis } from "../../web/src/terrain.ts";
 import { Frame, TRAIL_RES } from "../../web/src/buffer.ts";
 import { CLEAR_RGB, COLONY_RGB, EDGE_FADE_START_TILES, FRONT_HALF_WIDTH, Ground, OFFBOARD_BRIGHTNESS, OFFBOARD_FLATTEN_TILES, TRAIL_CELL_WIDTH } from "../../web/src/board3d/ground.ts";
 import { heightAt, soilAt } from "../../web/src/board3d/noise.ts";
-import { encodeTerritory } from "../../web/src/territory.ts";
 
 describe("even 3D soil", () => {
   it("has only bounded fine grain, not broad or height-dependent colour patches", () => {
@@ -118,35 +115,29 @@ function textureSpy(texture: Ground["plugin"]["textures"]["a"]) {
 }
 
 describe("3D ownership and trail uploads", () => {
-  it("marks both colonies as owned and neutral as unowned without mutating shared 2D encodings", () => {
+  it("marks both colonies as owned and neutral as unowned, each owner at its own level", () => {
     const f = frame();
     f.territoryA.set([1, 2, 0, 1]);
     f.territoryB.set([0, 1, 2, 0]);
-    const sharedA = encodeTerritory(f.territoryA, W, H);
-    const sharedB = encodeTerritory(f.territoryB, W, H);
-    const baselineA = sharedA.slice();
-    const baselineB = sharedB.slice();
     const a = textureSpy(ground.plugin.textures.a);
     const b = textureSpy(ground.plugin.textures.b);
     f.blend = 0.375;
     ground.update(f, 2500);
-    for (const [owners, encoded, upload] of [
-      [f.territoryA, baselineA, a.mock.calls[0]![0]],
-      [f.territoryB, baselineB, b.mock.calls[0]![0]],
+    for (const [owners, upload] of [
+      [f.territoryA, a.mock.calls[0]![0]],
+      [f.territoryB, b.mock.calls[0]![0]],
     ] as const) {
       const bytes = upload as Uint8Array;
       for (let i = 0; i < W * H; i++) {
         expect(bytes[i * 4 + 2]).toBe(owners[i] === 0 ? 0 : 255);
-        // G is now 3D-only opponent-edge flags, not the 2D front-distance field.
-        for (const channel of [0, 3]) expect(bytes[i * 4 + channel]).toBe(encoded[i * 4 + channel]);
+        // R: 255 colony 0, 0 colony 1, 128 neutral; A always 255; G holds the opponent-edge flags below.
+        expect([bytes[i * 4], bytes[i * 4 + 3]]).toEqual([[128, 255, 0][owners[i]!], 255]);
       }
     }
     expect((a.mock.calls[0]![0] as Uint8Array)[1]).toBe(2); // colony 0's right edge
     expect((a.mock.calls[0]![0] as Uint8Array)[5]).toBe(1); // colony 1's left edge
     expect((b.mock.calls[0]![0] as Uint8Array)[5]).toBe(2);
     expect((b.mock.calls[0]![0] as Uint8Array)[9]).toBe(1);
-    expect(sharedA).toEqual(baselineA);
-    expect(sharedB).toEqual(baselineB);
     expect(ground.plugin.values.blend).toBe(0.375);
     expect(ground.plugin.values.time).toBe(2.5);
     ground.update(f, 3000);
@@ -494,43 +485,5 @@ describe("3D ground shader wiring (not rendered pixels)", () => {
     ground.plugin.bindForSubMesh(ubo, scene, engine, ground.mesh.subMeshes![0]!);
     expect(floats).toHaveBeenLastCalledWith("uFrontOn", 0);
     ubo.dispose();
-  });
-});
-
-describe("2D dry-interior regression locks", () => {
-  // Locked ALL territory.ts bytes against ae32634ffe1fc4dfa0b38f88b5babceb12c24ecf.
-  // Must add exact water shading/front exclusion and the inner boundary band.
-  // Only that plumbing and those guarded branches are unlocked, not land ownership,
-  // trails, temporal blending, front colour/shape, viewport geometry or encodings.
-  // These hashes were measured before editing, on main 1eb159791a01dfefd4999024a8970ebe1305d1b7.
-  // Four-colony matches moved the fill's land and the front into templates shared with their four-colony passes, and
-  // widened the front search to any two colonies: the ownership and land hashes still match those bytes where they now
-  // sit; the front, encodings and uploads were re-measured then. A two-colony match's encoding and both passes' whole
-  // shader text are pinned against the baseline in territory-four.test.ts.
-  const source = readFileSync(new URL("../../web/src/territory.ts", import.meta.url), "utf8");
-  const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-  it("preserves ownership noise and the complete dry interior fill/trails/blend calculation", () => {
-    expect(hash(source.slice(source.indexOf("// Ownership at uv"), source.indexOf("/** The ground pass's dry land in a two-colony match")))).toBe("c6bccbe988a6f6712159cc6e0e76ec28d1ae1f4077d1b0bd680c6110e1d412fb");
-    const land = source.slice(source.indexOf("  vec4 s;", source.indexOf("const LAND_TWO")), source.indexOf("`;", source.indexOf("const LAND_TWO")));
-    expect(hash(land)).toBe("05e4110ad1ad497509a367463e112b02ce8cbecefbb35fcd6d82b1c5ebfba4c9");
-  });
-  it("preserves the complete front shader apart from water discard and boundary fade", () => {
-    const front = source.slice(source.indexOf("const frontFragment"), source.indexOf("/**\n * The prelude of a four-colony match's passes"))
-      .replace("  if (awWaterAt(vUV) > 0.5) discard;\n", "")
-      .replace("  finalColor *= awBoundaryWeight(vUV);\n", "");
-    // Compared with main ff2979e629abff609b521ddd3502623dfc3c5562.
-    // Exactly one rock-discard line changes the complete front; all other front bytes stay locked.
-    expect(hash(front)).toBe("4e6ecaad164bd27e9f31852d08d170e83b4782bc8f8c9267960936986108f15f");
-  });
-  it("preserves encodings, front bounds, viewport geometry, controls and uploads apart from the water mask and trail packing", () => {
-    expect(hash(source.slice(source.indexOf("export function frontBounds")))).toBe("558152add55b86995f8f47b496637fc185455dd1ff87e4e336d416cd739396e3");
-    expect(hash(source.slice(source.indexOf("  setView(view:"), source.indexOf("  update(frame:")))).toBe("a55fac54e0f66a0dfef300451a587e1ce9866d169420a6bcb2c0f2958ae8ea31");
-    // Trails gained a channel per colony: the packing call stands in for the two-colony loop, whose bytes it keeps
-    // (trails-four-colonies.test.ts); every other upload byte stays locked.
-    const uploads = source.slice(source.indexOf("  update(frame:"), source.indexOf("/**\n * The tile rectangle"))
-      .replace("    if (this.water.update(frame.board?.setup.terrain)) this.waterTex.source.update();\n", "")
-      .replace("      trailTexels(t, frame.board?.setup.queens.length ?? 2, d);\n",
-        "      for (let i = 0, n = t.length / 2; i < n; i++) {\n        d[i * 4] = t[i * 2]! * 255;\n        d[i * 4 + 1] = t[i * 2 + 1]! * 255;\n      }\n");
-    expect(hash(uploads)).toBe("6359b84d701bde11b0be407cbd0980e1afa19b767fc1ddf5e3ae1bdf997e6ca6");
   });
 });

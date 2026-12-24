@@ -5,8 +5,7 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { COLONY_NAMES } from "../../src/sim/config.ts";
 import { SUPERCOLONY_NAMES, colonyNamesOf, colourCss } from "../../src/sim/colonyNames.ts";
-import { COLONY_TINT } from "../../web/src/ants.ts";
-import { COLONY_RGB } from "../../web/src/territory.ts";
+import { COLONY_RGB } from "../../web/src/board3d/ground.ts";
 import { colonyRgb, colonyRgbs, colonyTint, colonyWash, setMatchColonies } from "../../web/src/colony-palette.ts";
 import { agentShade } from "../../web/src/squads.ts";
 import { STEPPE_LOOK } from "../../web/src/ui/steppe-look.ts";
@@ -33,13 +32,11 @@ const COLONIES = [0, 1, 2, 3];
 
 describe("the page's colony colours", () => {
   it("are the rated colours and steppe shaders, byte for byte, while the match carries no names, with every agent in its colony's colour", () => {
-    expect([colonyTint(0), colonyTint(1)]).toEqual([...COLONY_TINT]);
+    expect([colonyTint(0), colonyTint(1)]).toEqual([0xffb000, 0x00c2ff]);
     expect([colonyRgb(0), colonyRgb(1)]).toEqual(COLONY_RGB);
     const team = ([0, 1, 1, 0, 0, 1, 0, 1] as const).map(colony => ({ colony }));
     expect(team.map((a, i) => agentShade(a.colony, i, team))).toEqual(team.map(a => (a.colony === 0 ? 0xffb000 : 0x00c2ff)));
     // The steppe look's shader text as main built it before colonies had their own colours.
-    expect(sha(STEPPE_LOOK.board2d.fill(""))).toBe("89f71ab4be54fbf492617fd7245bca4718af5ee2c86f524c76206e7ff3db3d3c");
-    expect(sha(STEPPE_LOOK.board2d.front(""))).toBe("b6a2a071eafda1373aa22fef5f45b31aaa51437599f0c193f104163ff20ddb52");
     expect(sha(STEPPE_LOOK.board3d.ground("definitions", ""))).toBe("ee225474b2c4d3682e29071001918cce01ff4281e27b87c8d16d884ddbc44949");
   });
 
@@ -51,9 +48,9 @@ describe("the page's colony colours", () => {
     // Colony colours are set without a text backing.
     expect(props).toEqual(new Map([["--aw-k0", colourCss(SWEETWATER)], ["--aw-k1", "#ffb000"]]));
     expect(attrs.size).toBe(0);
-    expect(colonyWash(0).hue).not.toEqual(colonyWash(1).hue);
+    expect(colonyWash(0)).not.toEqual(colonyWash(1));
     // Its wash is its own colour, slightly darkened.
-    expect(STEPPE_LOOK.board2d.fill("")).toContain(`vec3(${channels(SWEETWATER).map(c => (c * 0.92).toFixed(4)).join(", ")})`);
+    expect(STEPPE_LOOK.board3d.ground("definitions", "")).toContain(`vec3(${channels(SWEETWATER).map(c => (c * 0.92).toFixed(4)).join(", ")})`);
     // Every agent shows its colony's one colour: Sweetwater's on colony 0, Very Large's on colony 1.
     const agents = [{ colony: 0 }, { colony: 1 }, { colony: 0 }, { colony: 1 }] as const;
     expect(agents.map((a, i) => agentShade(a.colony, i, agents))).toEqual([SWEETWATER, 0xffb000, SWEETWATER, 0xffb000]);
@@ -78,18 +75,11 @@ describe("the page's colony colours", () => {
   });
 
   it("keep the classic colours, wash and steppe shaders for a name that is an inherited member, such as constructor", () => {
-    const classic = { tint: [colonyTint(0), colonyTint(1)], wash: [colonyWash(0), colonyWash(1)], fill: STEPPE_LOOK.board2d.fill(""),
-      front: STEPPE_LOOK.board2d.front(""), ground: STEPPE_LOOK.board3d.ground("definitions", "") };
+    const classic = { tint: [colonyTint(0), colonyTint(1)], wash: [colonyWash(0), colonyWash(1)], ground: STEPPE_LOOK.board3d.ground("definitions", "") };
     setMatchColonies(["constructor", "toString"]);
     expect([colonyTint(0), colonyTint(1)]).toEqual(classic.tint);
     expect([colonyWash(0), colonyWash(1)]).toEqual(classic.wash);
-    for (const colony of [0, 1]) {
-      const { hue, depth } = colonyWash(colony);
-      expect(hue.every(c => Number.isFinite(c))).toBe(true);
-      expect(Number.isFinite(depth)).toBe(true);
-    }
-    expect(STEPPE_LOOK.board2d.fill("")).toBe(classic.fill);
-    expect(STEPPE_LOOK.board2d.front("")).toBe(classic.front);
+    for (const colony of [0, 1]) expect(colonyWash(colony).every(c => Number.isFinite(c))).toBe(true);
     expect(STEPPE_LOOK.board3d.ground("definitions", "")).toBe(classic.ground);
   });
 
@@ -103,7 +93,7 @@ describe("the page's colony colours", () => {
     expect(colonyRgbs()).toEqual(table.map(channels));
     // Very Large and Lake Hodges keep the rated washes; Sweetwater and Lake Skinner wash in their own colour, darkened.
     expect([colonyWash(0), colonyWash(1)]).toEqual(classicWash);
-    for (const c of [2, 3]) expect(colonyWash(c)).toEqual({ hue: channels(table[c]!).map(v => v * 0.92), depth: 1.2 });
+    for (const c of [2, 3]) expect(colonyWash(c)).toEqual(channels(table[c]!).map(v => v * 0.92));
     // One CSS colour per colony; no colony-specific backing.
     expect(props).toEqual(new Map([
       ["--aw-k0", "#ffb000"], ["--aw-k1", "#00c2ff"], ["--aw-k2", colourCss(SWEETWATER)], ["--aw-k3", colourCss(LAKE_SKINNER)],

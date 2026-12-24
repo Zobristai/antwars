@@ -1,16 +1,14 @@
 /**
  * Ant-traffic trails in a four-colony match: every trail cell holds one channel per colony (setup.queens.length), so
  * each colony's trail stays in its own cell and its own channel through tick preparation, a colony's point of view
- * and both boards' texture uploads (colony c in channel c), and both boards' four-colony passes draw all four channels.
- * A two-colony match's trails, the bytes both boards upload for them and the code that draws them are as they were
- * (the two-colony shader text is pinned in territory-four.test.ts, ground3d-four-colonies.test.ts and
- * colony-palette.test.ts). The quadrant map here is a test-only fixture.
+ * and the ground's texture upload (colony c in channel c), and the ground's four-colony code draws all four channels.
+ * A two-colony match's trails, the bytes the ground uploads for them and the code that draws them are as they were
+ * (the two-colony shader text is pinned in ground3d-four-colonies.test.ts and colony-palette.test.ts). The quadrant map here is a test-only fixture.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { DOMAdapter, RenderTexture } from "pixi.js";
 import { decodeMessage, encodeMessage, SUB_TILE, type StreamAnts, type StreamMessage } from "../../src/live/format.ts";
 import { SpectatorRecorder } from "../../src/live/model.ts";
 import { rulesConfig, type MapDefinition, type SimConfig } from "../../src/sim/config.ts";
@@ -21,9 +19,7 @@ import type { SimInput } from "../../src/sim/types.ts";
 import { Frame, TickPreparation, TRAIL_DECAY_PER_TICK, TRAIL_DEPOSIT, TRAIL_RES, trailTexels, type Board } from "../../web/src/buffer.ts";
 import { Ground } from "../../web/src/board3d/ground.ts";
 import { setBoardLook } from "../../web/src/board-look.ts";
-import { colonyRgb } from "../../web/src/colony-palette.ts";
 import { STEPPE_LOOK } from "../../web/src/ui/steppe-look.ts";
-import { Territory } from "../../web/src/territory.ts";
 import { TeamView } from "../../web/src/team-view.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 
@@ -89,7 +85,7 @@ function expectedTrails(messages: readonly StreamMessage[], colonies: number): F
   });
 }
 
-/** The boards' upload loop before trails had a channel per colony: colonies 0 and 1 into red and green. */
+/** The upload loop before trails had a channel per colony: colonies 0 and 1 into red and green. */
 function twoColonyTexels(trails: Float32Array, out: Uint8Array): void {
   for (let i = 0, n = trails.length / 2; i < n; i++) {
     out[i * 4] = trails[i * 2]! * 255;
@@ -187,17 +183,14 @@ describe("trail texels", () => {
   });
 });
 
-describe("both boards upload and draw a four-colony match's trails one colony per channel", () => {
+describe("the ground uploads and draws a four-colony match's trails one colony per channel", () => {
   let engine: NullEngine;
   let scene: Scene;
-  const browserAdapter = DOMAdapter.get();
   beforeEach(() => {
-    // Only Pixi's external precision probe is substituted: no browser/GPU is claimed here.
-    DOMAdapter.set({ ...browserAdapter, createCanvas: () => ({ getContext: () => null }) as unknown as ReturnType<typeof browserAdapter.createCanvas> });
     engine = new NullEngine();
     scene = new Scene(engine);
   });
-  afterEach(() => { vi.restoreAllMocks(); setBoardLook(null); DOMAdapter.set(browserAdapter); scene.dispose(); engine.dispose(); });
+  afterEach(() => { vi.restoreAllMocks(); setBoardLook(null); scene.dispose(); engine.dispose(); });
 
   /** A W x H frame whose board has `colonies` queens, every trail cell's every channel a different value. */
   function frame(W: number, H: number, colonies: number): Frame {
@@ -212,77 +205,37 @@ describe("both boards upload and draw a four-colony match's trails one colony pe
     return f;
   }
 
-  it("on the 3D ground and the 2D board, colonies 0 to 3 in red, green, blue and alpha", () => {
+  it("colonies 0 to 3 in red, green, blue and alpha", () => {
     const W = 8, H = 4, f = frame(W, H, 4);
     const ground = new Ground(scene, W, H);
-    const upload3d = vi.spyOn(ground.plugin.textures.trail as RawTexture, "update");
+    const upload = vi.spyOn(ground.plugin.textures.trail as RawTexture, "update");
     ground.update(f, 0);
-    const territory = new Territory(W, H, RenderTexture.create({ width: 10, height: 10 }), { w: 100, h: 100, ox: 0, oy: 0, tilePx: 1 });
-    const source2d = territory.fill.shader!.resources.uTrail;
-    const upload2d = vi.spyOn(source2d, "update");
-    territory.update(f, 0);
-    expect(upload3d).toHaveBeenCalledTimes(1);
-    expect(upload2d).toHaveBeenCalledTimes(1);
-    const bytes3d = upload3d.mock.calls[0]![0] as Uint8Array, bytes2d = source2d.resource as Uint8Array;
+    expect(upload).toHaveBeenCalledTimes(1);
+    const bytes = upload.mock.calls[0]![0] as Uint8Array;
     const cells = W * TRAIL_RES * H * TRAIL_RES;
-    for (const bytes of [bytes3d, bytes2d]) {
-      expect(bytes.length).toBe(cells * 4);
-      for (const cell of [0, 1, 2, 3, cells - 1]) {
-        expect([...bytes.subarray(cell * 4, cell * 4 + 4)]).toEqual([0, 1, 2, 3].map(c => Math.trunc(f.trails[cell * 4 + c]! * 255)));
-        // Four different values, so no channel holds another colony's.
-        expect(new Set(bytes.subarray(cell * 4, cell * 4 + 4)).size).toBe(4);
-      }
+    expect(bytes.length).toBe(cells * 4);
+    for (const cell of [0, 1, 2, 3, cells - 1]) {
+      expect([...bytes.subarray(cell * 4, cell * 4 + 4)]).toEqual([0, 1, 2, 3].map(c => Math.trunc(f.trails[cell * 4 + c]! * 255)));
+      // Four different values, so no channel holds another colony's.
+      expect(new Set(bytes.subarray(cell * 4, cell * 4 + 4)).size).toBe(4);
     }
   });
 
   it("and a two-colony match's trails in red and green only, as before", () => {
     const W = 8, H = 4, f = frame(W, H, 2);
     const ground = new Ground(scene, W, H);
-    const upload3d = vi.spyOn(ground.plugin.textures.trail as RawTexture, "update");
+    const upload = vi.spyOn(ground.plugin.textures.trail as RawTexture, "update");
     ground.update(f, 0);
-    const territory = new Territory(W, H, RenderTexture.create({ width: 10, height: 10 }), { w: 100, h: 100, ox: 0, oy: 0, tilePx: 1 });
-    territory.update(f, 0);
     const before = new Uint8Array(W * TRAIL_RES * H * TRAIL_RES * 4);
     twoColonyTexels(f.trails, before);
-    expect(firstDifference(upload3d.mock.calls[0]![0] as Uint8Array, before)).toBe(-1);
-    expect(firstDifference(territory.fill.shader!.resources.uTrail.resource as Uint8Array, before)).toBe(-1);
+    expect(firstDifference(upload.mock.calls[0]![0] as Uint8Array, before)).toBe(-1);
   });
 
-  const board2d = () => new Territory(8, 4, RenderTexture.create({ width: 10, height: 10 }), { w: 100, h: 100, ox: 0, oy: 0, tilePx: 1 });
-  type Shaded = { shader: { glProgram: { fragment: string }; resources: Record<string, unknown> } };
-  const fill2d = (t: Territory) => (t.fill as unknown as Shaded).shader;
   const diffuse3d = (g: Ground) => g.plugin.getCustomCode("fragment")!.CUSTOM_FRAGMENT_UPDATE_DIFFUSE!;
-  const TWO_2D_PLAIN = ["  vec2 tr = texture(uTrail, vUV).rg * uTrails;", "  col += (uC0 * 0.85 * tr.x + uC1 * tr.y) * 0.2;"];
-  const TWO_2D_STEPPE = ["  vec2 tr = texture(uTrail, vUV).rg * uTrails;", "  col *= 1.0 - 0.18 * clamp(tr.x + tr.y, 0.0, 1.0);"];
   const TWO_3D_INK = "max(awTrail.r, awTrail.g)) * awStroke * uTrails;";
   const FOUR_3D_INK = "max(max(awTrail.r, awTrail.g), max(awTrail.b, awTrail.a))) * awStroke * uTrails;";
 
-  it("on the plain 2D board: each colony's trail lightens the ground in its own colour, colonies 2 and 3 from blue and alpha", () => {
-    const four = board2d();
-    four.update(frame(8, 4, 4), 0);
-    const shader = fill2d(four);
-    expect(shader.glProgram.fragment).toContain("  vec4 tr = texture(uTrail, vUV) * uTrails;\n  col += (uC0 * 0.85 * tr.r + uC1 * tr.g + uC2 * tr.b + uC3 * tr.a) * 0.2;\n");
-    const terr = shader.resources.terr as { uniforms: Record<string, number[]> };
-    expect(terr.uniforms.uC2).toEqual([...colonyRgb(2)]);
-    expect(terr.uniforms.uC3).toEqual([...colonyRgb(3)]);
-    const two = board2d();
-    two.update(frame(8, 4, 2), 0);
-    for (const line of TWO_2D_PLAIN) expect(fill2d(two).glProgram.fragment).toContain(line);
-    expect(fill2d(two).glProgram.fragment).not.toContain("tr.b");
-  });
-
-  it("on the steppe 2D board: every colony's traffic darkens the ground, all four channels", () => {
-    setBoardLook(STEPPE_LOOK);
-    const four = board2d();
-    four.update(frame(8, 4, 4), 0);
-    expect(fill2d(four).glProgram.fragment).toContain("  vec4 tr = texture(uTrail, vUV) * uTrails;\n  col *= 1.0 - 0.18 * clamp(tr.r + tr.g + tr.b + tr.a, 0.0, 1.0);\n");
-    const two = board2d();
-    two.update(frame(8, 4, 2), 0);
-    for (const line of TWO_2D_STEPPE) expect(fill2d(two).glProgram.fragment).toContain(line);
-    expect(fill2d(two).glProgram.fragment).not.toContain("tr.b");
-  });
-
-  it("on the 3D ground, plain and steppe: the trail ink takes the strongest of all four colonies' channels", () => {
+  it("plain and steppe: the trail ink takes the strongest of all four colonies' channels", () => {
     for (const look of [null, STEPPE_LOOK]) {
       setBoardLook(look);
       const ground = new Ground(scene, 8, 4);

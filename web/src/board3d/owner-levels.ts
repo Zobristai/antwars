@@ -1,11 +1,11 @@
 /**
  * How the 3D ground's territory textures (ground.ts) tell owners apart, shared with a board look's ground code
- * (board-look.ts) and free of Babylon, so the 2D HUD's look can read it too.
+ * (board-look.ts) and free of Babylon, so the HUD's look can read it without loading the board.
  */
 
 /**
- * Each colony's level in the territory textures' red channel, index = colony id. Colonies 0 and 1 keep the levels the 2D
- * encoding gives them (territory.ts); colonies 2 and 3, only in a four-colony match, sit halfway between those and a
+ * Each colony's level in the territory textures' red channel, index = colony id. Colonies 0 and 1 hold
+ * the ends; colonies 2 and 3, only in a four-colony match, sit halfway between those and a
  * neutral tile's NEUTRAL_LEVEL. The ground samples tile centres, so a level is never blended with another.
  */
 export const COLONY_LEVEL = [255, 0, 64, 192] as const;

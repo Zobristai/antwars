@@ -59,27 +59,6 @@ export class WaterMask {
   }
 }
 
-/** Quiet grey faceted stone, not colony tint, food or a moving effect. */
-export const ROCK_GLSL = /* glsl */ `
-vec3 awRockColour(vec2 tile, vec4 mask) {
-  float dimensions = floor(mask.g * 255.0 + 0.5);
-  float offsets = floor(mask.b * 255.0 + 0.5);
-  vec2 size = vec2(mod(dimensions, 16.0), floor(dimensions / 16.0));
-  vec2 offset = vec2(mod(offsets, 16.0), floor(offsets / 16.0));
-  float appearance = floor(mask.a * 255.0 + 0.5);
-  float angle = mod(appearance, 32.0) * 6.28318530718 / 32.0;
-  float scale = 0.86 + mod(floor(appearance / 32.0), 4.0) * 0.14 / 3.0;
-  vec2 p = ((fract(tile) + offset) / max(size, vec2(1.0)) - 0.5) / scale;
-  if (appearance >= 128.0) p.x = -p.x;
-  p = mat2(cos(angle), -sin(angle), sin(angle), cos(angle)) * p;
-  float rim = max(max(abs(p.x), abs(p.y)), (abs(p.x) + abs(p.y)) * 0.75);
-  float shape = 1.0 - smoothstep(0.34, 0.37, rim);
-  float facet = p.x + p.y * 0.7 > 0.0 ? 0.22 : 0.34;
-  if (p.y > 0.12 && p.x < 0.12) facet = 0.17;
-  return mix(vec3(0.08, 0.075, 0.065), vec3(facet * 0.96, facet, facet * 1.02), shape);
-}
-`;
-
 /** Static, quiet blue water: distinct from earth and colony cyan, with no moving camera or waves. */
 export const WATER_GLSL = /* glsl */ `
 vec3 awWaterColour(vec2 tile) {
@@ -87,6 +66,3 @@ vec3 awWaterColour(vec2 tile) {
   return mix(vec3(0.09, 0.24, 0.30), vec3(0.14, 0.34, 0.41), ripple * 0.35);
 }
 `;
-
-/** 2D's inner boundary band, in tiles. Outside it dry land shading stays unchanged. */
-export const BOUNDARY_TILES = 1.25;

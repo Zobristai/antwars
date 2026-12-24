@@ -1,6 +1,6 @@
 /**
- * The board-look hook (board-look.ts, set by the spectator HUD): with no look set both boards keep their plain code,
- * a set look replaces it, and clearing the look gives the plain code back. NullEngine and Pixi's program objects compile
+ * The board-look hook (board-look.ts, set by the spectator HUD): with no look set the board keeps its plain code,
+ * a set look replaces it, and clearing the look gives the plain code back. NullEngine compiles
  * no GLSL: the served build's captures are the pixel proof.
  */
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,7 +11,6 @@ import { Ground } from "../../../web/src/board3d/ground.ts";
 
 const LOOK: BoardLook = {
   id: 7,
-  board2d: { soil: "/* look soil */", fill: prelude => `${prelude}/* look fill */`, front: prelude => `${prelude}/* look front */` },
   board3d: {
     soil: (_x, _y, out) => { out[0] = 1; out[1] = 0; out[2] = 0; },
     ground: (point, current) => `${current}/* look ${point} */`,
@@ -57,31 +56,5 @@ describe("board look", () => {
     ground.relook();
     ground.plugin.prepareDefines(defines as never);
     expect(defines.AW_LOOK).toBe(0);
-  });
-
-  it("gives the 2D ground passes the look's code and Current's back when it clears", async () => {
-    const saved = (globalThis as { document?: unknown }).document;
-    // Pixi reaches for a canvas when it makes a texture; no drawing happens here.
-    (globalThis as { document?: unknown }).document ??= { createElement: () => ({ getContext: () => null, style: {}, addEventListener() {} }), baseURI: "http://localhost/" };
-    try {
-      const { RenderTexture } = await import("pixi.js");
-      const { Territory } = await import("../../../web/src/territory.ts");
-      const make = () => new Territory(16, 12, RenderTexture.create({ width: 8, height: 6 }), { w: 80, h: 60, ox: 0, oy: 0, tilePx: 5 });
-      const source = (t: InstanceType<typeof Territory>) => [t.fill, t.front].map(m => (m.shader as unknown as { glProgram: { fragment: string } }).glProgram.fragment);
-      const territory = make();
-      const [fill, front] = source(territory);
-      expect(fill).not.toContain("look fill");
-      setBoardLook(LOOK);
-      territory.relook();
-      expect(source(territory)[0]).toContain("/* look fill */");
-      expect(source(territory)[1]).toContain("/* look front */");
-      setBoardLook(null);
-      territory.relook();
-      expect(source(territory)).toEqual([fill, front]);
-      expect(source(make())).toEqual([fill, front]);
-    } finally {
-      if (saved === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = saved;
-    }
   });
 });
