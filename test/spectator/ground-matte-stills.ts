@@ -12,7 +12,8 @@ import { packMessages } from "../../src/live/snapshot.ts";
 import { rulesConfig } from "../../src/sim/config.ts";
 import { terrainFixture, assertTerrainScene } from "../../web/capture/terrain.ts";
 import { BlankPrimaryBoardError, boundedCapture, settle3DBoard } from "../../web/capture/colony-scale.ts";
-import { launchBrowser, openClient, RECORDING_DIR, type ClientPage } from "../../web/capture/browser.ts";
+import { boardStill, openBoard, requireBoard } from "../../web/capture/board-page.ts";
+import { launchBrowser, RECORDING_DIR, type ClientPage } from "../../web/capture/browser.ts";
 import type { Antwar3dApi } from "../../web/src/board3d/main3d.ts";
 import { median, PASS_MS } from "../../web/src/board3d/quality.ts";
 
@@ -34,6 +35,8 @@ async function phoneTiming(client: ClientPage) {
     rawMs.push(frame.ingestMs + frame.updateMs + frame.renderMs);
   }
   const finalPaint = await settle3DBoard(client, tick, "phone timing final");
+  // --dist can serve an older build, which can reload onto its 2D board mid-run.
+  await requireBoard(client.page);
   return { method: "60 frozen-tick real ingest + update + readPixels-finished render samples after 10 warmups; SwiftShader touch emulation, not a phone GPU or real frame cadence", rawMs, medianMs: median(rawMs), budgetMs: PASS_MS, withinSoftwareBudget: median(rawMs) <= PASS_MS, finalPaint };
 }
 mkdirSync(out, { recursive: true }); mkdirSync(RECORDING_DIR, { recursive: true });
@@ -60,7 +63,7 @@ try {
       for (const [index, side] of ["before", "after", "after", "before", "before", "after"].entries()) {
         const startedAt = new Date().toISOString();
         const webDir = side === "before" ? resolve("out/ground-matte-baseline") : dist;
-        const client = await boundedCapture(openClient(browser, { recording, width: 390, height: 844, phone: true, tilt: false, board: "3d", webDir, rules: config }), `${map.id} ${side} ready`, 30_000);
+        const client = await boundedCapture(openBoard(browser, { recording, width: 390, height: 844, phone: true, webDir, rules: config }), `${map.id} ${side} ready`, 30_000);
         try {
           await client.advance(2000);
           await settle3DBoard(client, tick, `${map.id} ${side} interleaved`);
@@ -77,7 +80,7 @@ try {
       continue;
     }
     for (const [width, height] of [[1920, 1080], [390, 844]] as const) {
-      const client = await boundedCapture(openClient(browser, { recording, width, height, phone: width === 390, tilt: false, board: "3d", webDir: dist, rules: config }), `${map.id} ready`, 30_000);
+      const client = await boundedCapture(openBoard(browser, { recording, width, height, phone: width === 390, webDir: dist, rules: config }), `${map.id} ready`, 30_000);
       try {
         await client.advance(2000);
         for (const view of ["default", "tilted", "boundary"] as const) {
@@ -105,7 +108,8 @@ try {
           });
           assertTerrainScene(scene, tick);
           const file = `${map.id}-${width}x${height}-${view}-${phase}.png`;
-          const png = await client.page.screenshot({ path: join(out, file) });
+          const png = await boardStill(client.page, {});
+          writeFileSync(join(out, file), png);
           shots.push({ map: map.id, viewport: [width, height], view, file, sha256: sha(png), status: paint ? "rendered" : "unrendered", paint, blankAttempts, scene,
             fixture: { tick, seed: 7001, agents: 0, ants: fixture.ants.count, sha256: sha(packed) }, renderer: client.info.rendererString });
           console.log(`${phase} ${map.id} ${width} ${view}: ${paint ? "rendered" : "unrendered"}`);

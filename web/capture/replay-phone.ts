@@ -22,14 +22,15 @@ import { packMessages } from "../../src/live/snapshot.ts";
 import { rulesConfig } from "../../src/sim/config.ts";
 import { withGridScale } from "../../src/sim/gridScale.ts";
 import { createMatch } from "../../src/sim/map.ts";
+import type { Page } from "playwright-core";
 import { launchBrowser, OUT_DIR, WEB_DIR } from "./browser.ts";
+import { storedHistory } from "./scale2-recording.ts";
 
 declare global { interface Window { __replayTime: number } }
 const quick = process.argv.includes("--quick");
 const dir = join(OUT_DIR, "replay-phone");
 await mkdir(dir, { recursive: true });
 const id = "2026-10-18T13-58-00-000Z-12";
-const listed = "2026-10-18T13-00-00-000Z-11";
 const gzipPath = join(dir, "full.bin.gz");
 const metaPath = join(dir, "fixture.json");
 async function fixture() {
@@ -57,18 +58,19 @@ const types: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 const server = createServer(async (req, res) => {
   const path = new URL(req.url ?? "/", "http://localhost").pathname;
   requests.push(path);
-  if (path === "/live/replays") {
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ replays: [{ seq: 11, match: 11, replayId: listed }] }));
-    return;
-  }
   if (path === `/replays/${id}`) {
     res.writeHead(200, { "content-type": "application/octet-stream", "content-encoding": "gzip", "content-length": meta.gzipBytes, "cache-control": "no-store" });
     await pipeline(createReadStream(gzipPath, { highWaterMark: 16_384 }), res).catch(() => undefined);
     return;
   }
+  // The page finds the stored match, its record and its players' links through history.
+  const history = storedHistory(path, { id, bytes: new Uint8Array(), lastTick: meta.ticks });
+  if (history) { res.writeHead(200, { "content-type": history.type }).end(history.body); return; }
+  if (path === `/watch/ratings/${id}`) { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ratings: [] })); return; }
   try {
     const file = join(WEB_DIR, path === "/" ? "index.html" : path);
-    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(await readFile(file));
+    const body = await readFile(file); // Before the headers: a missing file answers 404.
+    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(body);
   } catch { res.writeHead(404).end("not found"); }
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -77,8 +79,13 @@ assert(address && typeof address !== "string");
 const origin = `http://127.0.0.1:${address.port}`;
 const browser = await launchBrowser();
 const results: unknown[] = [];
+/** The deck's mode (the legend's) and the match's facts (the metadata cells). */
+const statusOf = (page: Page) => page.evaluate(() => ({
+  mode: document.querySelector(".d1-legend .d1-mode")?.textContent ?? "",
+  facts: [...document.querySelectorAll(".sb-metadata .sb-meta-item")].map((e) => e.textContent ?? ""),
+}));
 try {
-  // Default renderer for both full runs; explicit 2D is a short wiring/compatibility check.
+  // Two full runs; the named and plain replay links are a short wiring check.
   for (const width of [390, 360]) {
     const context = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     const page = await context.newPage();
@@ -105,17 +112,17 @@ try {
     };
     const started = performance.now();
     await page.goto(`${origin}/?replay=${id}&capture=1`, { waitUntil: "domcontentloaded" });
+    // The page sets its API after the load event (browser.ts openClient).
+    await page.waitForFunction(() => window.__antwar !== undefined);
     const info = await page.evaluate(() => window.__antwar.ready);
-    assert.equal(new URL(page.url()).searchParams.get("board"), null, "default renderer silently fell back");
     assert.match(info.rendererName, /^babylon /);
     assert(info.rendererString.includes("SwiftShader"));
     await page.evaluate(() => window.__antwar.frame());
     const firstFrameMs = performance.now() - started;
     await memory();
-    // The HUD's status line: the deck's legend (the 2D board's status line below).
-    const status = await page.locator(".d2-status, .d1-legend").innerText();
-    assert.match(status, /RECORDING.*not live/);
-    assert.match(status, /18 Oct 2026/);
+    const status = await statusOf(page);
+    assert.equal(status.mode, "RECORDING");
+    assert(status.facts.includes("not live") && status.facts.includes("18 Oct 2026"), `facts: ${status.facts.join(", ")}`);
     let tick = 0;
     let midpointDrawn = false;
     let batches = 0;
@@ -147,14 +154,15 @@ try {
     for (let i = 0; i < 30; i++) await page.evaluate(() => { window.__replayTime += 100; window.__antwar.frame(false); });
     await page.evaluate(() => window.__antwar.frame());
     await memory();
-    const final = await page.evaluate(() => ({ board: window.__antwar.board(), recording: window.__antwar.recording(), mode: document.querySelector(".d2-status, .d1-legend")?.textContent }));
+    const final = { ...await page.evaluate(() => ({ board: window.__antwar.board(), recording: window.__antwar.recording() })), status: await statusOf(page) };
     if (!quick) {
       assert.equal(final.board?.tick, meta.ticks);
       assert.equal(final.board?.ended, true);
       assert.equal(final.recording?.complete, true);
       assert.equal(final.recording?.stats.messages, meta.ticks + 1);
       assert.equal(final.recording?.stats.decodedBytes, meta.rawBytes);
-      assert.match(final.mode ?? "", /recording ended/);
+      assert.equal(final.status.mode, "RECORDING");
+      assert(final.status.facts.includes("recording ended"), `facts: ${final.status.facts.join(", ")}`);
       assert.equal(await page.locator(".d1-result").isVisible(), true);
     }
     assert(final.recording!.stats.peakBufferedMessages <= 20);
@@ -175,6 +183,7 @@ try {
     const nativeCdp = await nativeContext.newCDPSession(nativePage);
     const nativeStarted = performance.now();
     await nativePage.goto(`${origin}/?replay=${id}`);
+    await nativePage.waitForFunction(() => window.__antwar !== undefined);
     const nativeInfo = await nativePage.evaluate(() => window.__antwar.ready);
     await nativePage.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) >= 10);
     const nativeTick = await nativePage.evaluate(() => window.__antwar.board()!.tick);
@@ -190,11 +199,14 @@ try {
   }
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
-  for (const query of [`replay=${id}&board=2d`, "replay&board=2d"]) {
+  for (const query of [`replay=${id}`, "replay"]) {
     await page.goto(`${origin}/?${query}`);
+    await page.waitForFunction(() => window.__antwar !== undefined);
     await page.evaluate(() => window.__antwar.ready);
-    await page.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) > (new URLSearchParams(location.search).get("replay") ? 5 : 1505));
-    assert.match(await page.locator(".d2-mode-label").innerText(), /RECORDING.*not live/);
+    await page.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) > 5);
+    const status = await statusOf(page);
+    assert.equal(status.mode, "RECORDING");
+    assert(status.facts.includes("not live"), `facts: ${status.facts.join(", ")}`);
   }
   await context.close();
   assert(!requests.includes("/live/current"), "recordings must not open the live stream");
