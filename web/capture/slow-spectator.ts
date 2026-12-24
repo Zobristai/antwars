@@ -13,6 +13,7 @@ import { decodeMessage, encodeMessage, type StreamMessage } from "../../src/live
 import { SpectatorState } from "../../src/live/model.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
 import { recordingMessages } from "../src/recording.ts";
+import { requireBoard } from "./board-page.ts";
 import { scale2Packets } from "./scale2-recording.ts";
 import type { AntwarApi } from "../src/main.ts";
 
@@ -21,7 +22,6 @@ const { values } = parseArgs({ options: {
   mode: { type: "string", default: "live" }, "slow-ms": { type: "string", default: "0" },
   duration: { type: "string", default: "45" }, dist: { type: "string", default: "web/dist" },
   chrome: { type: "string" }, automatic: { type: "boolean", default: false },
-  "finish-on-fallback": { type: "boolean", default: false },
 } });
 const from = Number(values.from), to = Number(values.to), slowMs = Number(values["slow-ms"]), duration = Number(values.duration);
 if (![from, to, slowMs, duration].every(Number.isFinite) || from < 0 || to < from || to - from > 300 || slowMs < 0 || slowMs > 5000 || duration < 1 || duration > 120 || !["live", "recording"].includes(values.mode!)) throw new Error("Invalid bounded scenario");
@@ -54,11 +54,6 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, "http://localhost");
     const path = url.pathname;
-    if (values["finish-on-fallback"] && path === "/" && url.searchParams.get("board") === "2d") {
-      clearInterval(timer);
-      while (index + 1 < packets.length) state.apply(packets[++index]!);
-      if (!state.full.result) throw new Error("Finish race requires a terminal recording window");
-    }
     if (path === "/watch/catalog") {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ matches: state.full.result ? [] : [{ lobbyId: "fixture", startedAt: 1, rated: false, delaySeconds: 0 }], lobbies: [] })); return;
@@ -95,6 +90,8 @@ if (!address || typeof address === "string") throw new Error("No listener");
 const errors: string[] = [], warnings: string[] = [];
 const samples: unknown[] = [];
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+/** Why the run stopped early, or null: with one, the samples are not a 3D measurement. */
+let problem: string | null = null;
 try {
   browser = await chromium.launch({ executablePath: values.chrome ?? process.env.HEADLESS_SHELL, args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -104,7 +101,7 @@ try {
     const raf = window.requestAnimationFrame.bind(window);
     let previous = -1;
     window.requestAnimationFrame = callback => raf(t => {
-      if (delay && t !== previous && !new URLSearchParams(location.search).has("board") && window.__antwar) {
+      if (delay && t !== previous && window.__antwar) {
         previous = t;
         const end = performance.now() + delay;
         while (performance.now() < end) { /* Deliberately emulate a blocking 3D draw. */ }
@@ -120,8 +117,7 @@ try {
       samples.push(await page.evaluate(() => {
         const api: AntwarApi | undefined = window.__antwar;
         const safe = <T>(read: () => T): T | null => { try { return read(); } catch { return null; } };
-        return { at: performance.now(), mode: new URLSearchParams(location.search).get("board") ?? "3d",
-          clock: document.querySelector(".d1-clock, .d2-clock")?.textContent ?? null,
+        return { at: performance.now(), clock: document.querySelector(".d1-clock")?.textContent ?? null,
           board: api ? safe(() => api.board()) : null,
           playback: api ? safe(() => api.playback()) : null,
           timings: api ? safe(() => api.frameTimes()) : null,
@@ -131,10 +127,15 @@ try {
     } catch (error) { if (!String(error).includes("Execution context was destroyed")) throw error; }
     await new Promise(done => setTimeout(done, 1000));
   }
+  // --dist can serve an older build that starts on its 2D board or reloads onto it; it never returns to 3D by itself.
+  await requireBoard(page);
+} catch (error) {
+  problem = String(error);
+  throw error;
 } finally {
   await browser?.close(); clearInterval(timer);
   for (const client of clients) client.end();
   server.closeAllConnections(); await new Promise<void>(done => server.close(() => done()));
-  console.log(JSON.stringify({ mode: values.mode, automatic: values.automatic, finishOnFallback: values["finish-on-fallback"], slowMs, from: packets[0]!.tick, to: packets.at(-1)!.tick,
+  console.log(JSON.stringify({ problem, mode: values.mode, automatic: values.automatic, slowMs, from: packets[0]!.tick, to: packets.at(-1)!.tick,
     terminal: state.full.result, connections, errors, warnings, samples }, null, 2));
 }
