@@ -4,21 +4,22 @@
  */
 import { WORDS } from "../../src/sim/types.ts";
 import { describe, expect, it } from "vitest";
-import { BitmapText, Container, Graphics, GraphicsPath, Matrix, Texture, type Particle, type Renderer } from "pixi.js";
-import { CONNECTING_LINE, ENDED_LINE, GLYPHS, RECONNECTING_LINE, TIP_EDGE, TOUCH_TARGET_PX, agentGlyph, agentHandle, agentModel, badgeAnchors, badgeRadiusPx, glyphPolygon, linkLine, MARK_DOT, tiltOn, tipBand, tipFit, tipHeight, tipRect } from "../../web/src/compose.ts";
+import { BitmapText, Container, Graphics, GraphicsPath, Matrix, Texture, type Renderer } from "pixi.js";
+import { CONNECTING_LINE, ENDED_LINE, GLYPHS, RECONNECTING_LINE, TIP_EDGE, TOUCH_TARGET_PX, agentGlyph, agentHandle, agentModel, badgeAnchors, badgeRadiusPx, glyphPolygon, linkLine, MARK_DOT, tipBand, tipFit, tipHeight, tipRect } from "../../web/src/compose.ts";
 import { OPEN_COPY } from "../../web/src/story.ts";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Ants, COLONY_TINT, DIM_TINT, FALLEN_ALPHA, FALLEN_TINT, SOLDIER_ABDOMEN, SOLDIER_HEAD, SOLDIER_SCALE, antTint } from "../../web/src/ants.ts";
+import { DIM_TINT, SOLDIER_SCALE } from "../../web/src/ants.ts";
+import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { agentHues, agentShade, cssColour } from "../../web/src/squads.ts";
 import { CASTE_ICON_PATH } from "../../web/src/ui/deck/icons.ts";
 import { AIR_SEGMENT, LINE_DOTS, LABEL_PLATE_ALPHA, MARK_EXIT_MS, Placer, Words, boardLabel, exitAlpha, labelSize, labelSpots, groundSpan, leaderLine, lineDots, markAge, markByline, markLabel, markReading, markerRect, nestRects, nestZoneRect, overlaps, placeBadges, wordlessMarkTip, wordsText, type Clip, type GroundSpan, type Rect } from "../../web/src/words.ts";
 import { Squads, squadCentres, squadTipText } from "../../web/src/squads.ts";
 import { Frame, MARK_LIFE_MS, Playback } from "../../web/src/buffer.ts";
 import { FOV, MIN_RADIUS, projector, type Pose } from "../../web/src/board3d/view.ts";
-import { Ground as Ground3D, screenClip } from "../../web/src/board3d/ground.ts";
+import { COLONY_RGB, Ground as Ground3D, screenClip } from "../../web/src/board3d/ground.ts";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
 import { Matrix as Matrix3D, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
@@ -1222,9 +1223,8 @@ describe("marks as ground markers", () => {
     expect(words.antsOnOwnMark(frame, 2, toScreen)[0]![0]).toBeCloseTo(30.2 * 20, 3);
   });
 
-  // Regression caught: one board's copy of the pick drifting from the other's, so the ant wins on touch on one board only,
-  // or a label's tap picking the ant under it on one board.
-  it.each(["../../web/src/main.ts", "../../web/src/board3d/main3d.ts"])("%s tells a touch from a mouse at the press, hands it to the pick, and lets a mark's label take the tap whole", (entry) => {
+  // Regression caught: a mark's tooltip winning over the ant on touch, or a label's tap picking the ant under it.
+  it.each(["../../web/src/board3d/main3d.ts"])("%s tells a touch from a mouse at the press, hands it to the pick, and lets a mark's label take the tap whole", (entry) => {
     const source = readFileSync(new URL(entry, import.meta.url), "utf8");
     expect(source).toMatch(/touched = e\.pointerType === "touch"/);
     expect(source).toMatch(/pickAnt\(e\.offsetX, e\.offsetY, touched\)/);
@@ -1531,14 +1531,7 @@ describe("the selected squad leads", () => {
     expect(squads.selected).toBe(-1);
   });
 
-  // Regression caught: squad ants tinted only while selected, a free
-  // ant taking a hue, or a dimmed squad losing its hue.
-  it("tints squad ants in their agent's hue at all times and leaves free ants plain; a selected squad is ringed and every other ant dimmed, a squad ant keeping its hue under the dim", () => {
-    expect(antTint(3, -1, 0xff0000)).toBe(0xff0000);
-    expect(antTint(-1, -1, 0xff0000)).toBe(0xffffff);
-    expect(antTint(3, 3, 0xff0000)).toBe(0xff0000);
-    expect(antTint(4, 3, 0xff0000)).toBe(0x770000);
-    expect(antTint(-1, 3, 0xff0000)).toBe(DIM_TINT);
+  it("rings the squad tapped on the board; dimming every other ant is darker than plain chitin on every channel", () => {
     // Dimmed means darker on every channel than plain chitin.
     for (const shift of [16, 8, 0]) expect((DIM_TINT >> shift) & 0xff).toBeLessThan(0xc0);
     // A tapped squad on the board (no roster hover, as on a phone) gets the rings.
@@ -1546,33 +1539,6 @@ describe("the selected squad leads", () => {
     const frame = { count: 3, x: new Float32Array([1, 2, 3]), y: new Float32Array([1, 2, 3]), agent: new Int16Array([0, 1, 0]), alpha: new Float32Array([1, 1, 1]), board: { agents: [{ colony: 0 }, { colony: 1 }] } } as unknown as Frame;
     squads.focused = 0;
     expect(squads.updateRings(frame, 1)).toBe(2);
-    // A fallen colony's ants are dimmed as fallen whatever squad is selected; the other colony's are untouched.
-    const ants = new Ants({ generateTexture: () => Texture.WHITE } as unknown as Renderer, 16, 12.5);
-    const f = new Frame();
-    f.ensure(3);
-    f.count = 3;
-    f.colony.set([0, 1, 1]);
-    f.agent.set([0, 1, -1]);
-    f.alpha.set([1, 1, 0.5]);
-    f.id.set([1, 2, 3]);
-    const hues = [0x00ff00, 0xff0000];
-    ants.update(f, 1, hues, [false, true]);
-    const drawn = ants.antLayer.particleChildren as Particle[];
-    expect(drawn.slice(0, 3).map((p) => p.tint)).toEqual([0x007000, FALLEN_TINT, FALLEN_TINT]);
-    expect(drawn.slice(0, 3).map((p) => p.alpha)).toEqual([1, FALLEN_ALPHA, 0.5 * FALLEN_ALPHA]);
-    // With no squad selected, each squad ant still carries its agent's hue; the free ant stays plain.
-    ants.update(f, -1, hues);
-    expect(drawn.slice(0, 3).map((p) => p.tint)).toEqual([0x00ff00, 0xff0000, 0xffffff]);
-    ants.update(f);
-    expect(drawn.slice(0, 3).map((p) => [p.tint, p.alpha])).toEqual([[0xffffff, 1], [0xffffff, 1], [0xffffff, 0.5]]);
-  });
-});
-
-describe("tilt-shift", () => {
-  it("is off by default and on only when asked for", () => {
-    expect(tiltOn(new URLSearchParams(""))).toBe(false);
-    expect(tiltOn(new URLSearchParams("tilt=0"))).toBe(false);
-    expect(tiltOn(new URLSearchParams("tilt=1"))).toBe(true);
   });
 });
 
@@ -1591,103 +1557,59 @@ describe("badges and markers", () => {
   });
 });
 
-describe("soldiers drawn larger", () => {
-  it("the board carries each ant's caste from the stream into the frame, and draws soldiers from their own frames at 2x", () => {
-    const script = { seed: 6007, config: playable(RULES_V4_CONFIG), agents: 6, ticks: 1200, attack: true };
-    const messages = recordLog(playScripted(script).lines, 1200).map((m) => decodeMessage(m));
-    const last = messages.at(-1)!;
-    const pb = new Playback();
+describe("each ant's caste", () => {
+  /** A scripted match played to its last message: that message and the frame the board draws from. */
+  const lastFrame = (config: typeof DEFAULT_CONFIG, ticks: number) => {
+    const messages = recordLog(playScripted({ seed: 6007, config: playable(config), agents: 6, ticks, attack: true }).lines, ticks).map((m) => decodeMessage(m));
+    const pb = new Playback(), frame = new Frame(), last = messages.at(-1)!;
     for (const m of messages) pb.push(m, m.tick * TICK_MS);
-    const frame = new Frame();
     pb.sample(last.tick * TICK_MS + 60_000, frame);
+    return { last, frame };
+  };
+
+  it("is carried from the stream into the frame, soldiers and workers alike", () => {
+    const { last, frame } = lastFrame(RULES_V4_CONFIG, 1200);
     expect(frame.count).toBe(last.ants.count);
     const castes = [...frame.caste.subarray(0, frame.count)];
     expect(castes).toEqual([...(last.ants.caste ?? new Uint8Array(last.ants.count))]);
+    expect(castes).toContain(0);
     expect(castes).toContain(1);
-
-    const renderer = { generateTexture: () => Texture.WHITE } as unknown as Renderer;
-    const ants = new Ants(renderer, 20, 10);
-    ants.update(frame);
-    const drawn = ants.antLayer.particleChildren.slice(0, frame.count);
-    // Drawn size is the frame's size times the particle's scale.
-    const size = (i: number) => [drawn[i]!.texture.orig.width * drawn[i]!.scaleX, drawn[i]!.texture.orig.height * drawn[i]!.scaleY];
-    const [workerW, workerH] = size(castes.indexOf(0));
-    const [soldierW, soldierH] = size(castes.indexOf(1));
-    expect(SOLDIER_SCALE).toBe(2);
-    expect(soldierW / workerW).toBeCloseTo(2, 12);
-    expect(soldierH / workerH).toBeCloseTo(2, 12);
-    // A soldier is never a worker's frame scaled up: its frames are its own (its silhouette), baked at its size.
-    const soldierFrames = new Set(drawn.filter((_, i) => castes[i] === 1).map((p) => p.texture));
-    const workerFrames = new Set(drawn.filter((_, i) => castes[i] === 0).map((p) => p.texture));
-    expect([...soldierFrames].some((t) => workerFrames.has(t))).toBe(false);
-    drawn.forEach((p, i) => {
-      expect(p.scaleY).toBe(p.scaleX);
-      expect(size(i)).toEqual(castes[i] === 1 ? [soldierW, soldierH] : [workerW, workerH]);
-    });
-
-    // An ant that changes caste in a pooled slot takes the other frame and size.
-    const swapped = new Frame();
-    pb.sample(last.tick * TICK_MS + 60_000, swapped);
-    for (let i = 0; i < swapped.count; i++) swapped.caste[i] = 1 - swapped.caste[i]!;
-    ants.update(swapped);
-    ants.antLayer.particleChildren.slice(0, swapped.count).forEach((p, i) => {
-      expect(p.texture.orig.width * p.scaleX).toBeCloseTo(castes[i] === 1 ? workerW : soldierW, 12);
-    });
   }, 60_000);
 
-  it("with the rules switch off every ant is drawn from a worker's frames at the worker size", () => {
-    const script = { seed: 6007, config: playable(DEFAULT_CONFIG), agents: 6, ticks: 300, attack: true };
-    const messages = recordLog(playScripted(script).lines, 300).map((m) => decodeMessage(m));
-    const pb = new Playback();
-    for (const m of messages) pb.push(m, m.tick * TICK_MS);
-    const frame = new Frame();
-    pb.sample(messages.at(-1)!.tick * TICK_MS + 60_000, frame);
+  it("is a worker's for every ant with the rules switch off", () => {
+    const { frame } = lastFrame(DEFAULT_CONFIG, 300);
+    expect(frame.count).toBeGreaterThan(0);
     expect([...frame.caste.subarray(0, frame.count)].every((c) => c === 0)).toBe(true);
-    const renderer = { generateTexture: () => Texture.WHITE } as unknown as Renderer;
-    const ants = new Ants(renderer, 20, 10);
-    ants.update(frame);
-    const widths = new Set(ants.antLayer.particleChildren.slice(0, frame.count).map((p) => p.texture.orig.width * p.scaleX));
-    expect(widths.size).toBe(1);
   }, 60_000);
-  /** The Graphics the atlas is baked from (0: workers and corpses, 1: soldiers), as plain draw instructions. */
-  const atlasDrawing = (which: 0 | 1) => {
-    let holder: Container | null = null;
-    const renderer = { resolution: 1, generateTexture: (o: { target: Container }) => ((holder = o.target), Texture.WHITE) } as unknown as Renderer;
-    new Ants(renderer, 20, 10);
-    const g = holder!.children[which] as Graphics;
-    type Ins = { action: string; data: { style: { color: number; width?: number; alpha: number }; path: { shapePath: { shapePrimitives: { shape: Record<string, unknown> }[] } } } };
-    return (g.context.instructions as unknown as Ins[]).map((i) => ({
-      a: i.action,
-      c: i.data.style.color,
-      w: i.data.style.width,
-      al: i.data.style.alpha,
-      s: i.data.path.shapePath.shapePrimitives.map((p) => ({ ...p.shape }) as { type: string; x?: number; y?: number; halfWidth?: number; radius?: number }),
-    }));
-  };
 
-  it("a soldier's head and abdomen are filled with the colony colour and outlined thin and dark; no body part is pale chitin", () => {
-    const drawn = atlasDrawing(1);
-    for (const colony of [0, 1]) {
-      for (let f = 0; f < 3; f++) {
-        for (const part of [SOLDIER_HEAD, SOLDIER_ABDOMEN]) {
-          const at = (i: (typeof drawn)[number]) => i.s.some((s) => s.type === "ellipse" && s.x === f * 64 + part.x && s.y === colony * 48 + 24 && s.halfWidth === part.rx);
-          const fill = drawn.find((i) => i.a === "fill" && at(i));
-          const outline = drawn.find((i) => i.a === "stroke" && at(i));
-          expect(fill?.c).toBe(COLONY_TINT[colony]);
-          expect(outline?.c).toBe(0x0b0907);
-          expect(outline!.w!).toBeLessThanOrEqual(1.5);
-        }
-      }
-    }
-    // The old pale square head (and any pale body part): no chitin fill on a closed shape.
-    const PALE = 0xece4d4;
-    expect(drawn.filter((i) => i.a === "fill" && i.c === PALE)).toEqual([]);
-    expect(drawn.some((i) => i.s.some((s) => s.type === "roundedRectangle"))).toBe(false);
-  });
-
-  it("workers are drawn exactly as before the soldier changes (the atlas's worker drawing, pinned at 1ba2eb7)", () => {
-    const json = JSON.stringify(atlasDrawing(0));
-    expect(createHash("sha256").update(json).digest("hex")).toBe("af70924f4879d82a17cd84c7a9939c0f26bbb9878dd0122c38a8f88fcd96642a");
+  // Regression caught: a soldier drawn at another size, or an ant that has just hatched appearing at full size at once.
+  it("draws a soldier at twice a worker's length on the 3D board, and a hatching ant growing to its full size", () => {
+    const engine = new NullEngine(), scene = new Scene(engine);
+    try {
+      const ants = new Ants3D(scene, new Ground3D(scene, 8, 8), 0.5, COLONY_RGB);
+      const f = new Frame();
+      f.ensure(2);
+      f.count = 2;
+      f.id.set([1, 2]);
+      f.x.set([3, 5]);
+      f.y.set([4, 4]);
+      f.agent.fill(-1);
+      f.caste.set([0, 1]);
+      const length = (name: string) => (scene.getMeshByName(name) as Mesh)._thinInstanceDataStorage.matrixData![0]!;
+      const drawn = (alpha: number) => {
+        f.alpha.fill(alpha);
+        ants.update(f);
+        return [length("ants0"), length("soldiers0")];
+      };
+      const [worker, soldier] = drawn(1);
+      expect(SOLDIER_SCALE).toBe(2);
+      expect(worker).toBeCloseTo(0.5);
+      expect(soldier! / worker!).toBeCloseTo(2);
+      const sizes = [0, 0.5, 1].map((alpha) => drawn(alpha)[0]!);
+      expect(sizes[0]).toBeGreaterThan(0);
+      expect(sizes[1]).toBeGreaterThan(sizes[0]!);
+      expect(sizes[2]).toBeGreaterThan(sizes[1]!);
+    } finally { scene.dispose(); engine.dispose(); }
   });
 });
 
