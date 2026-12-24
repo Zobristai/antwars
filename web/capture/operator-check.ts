@@ -22,6 +22,7 @@ import { startSpectatedServer } from "../../src/spectator.ts";
 import { ManualClock } from "../../test/live/helpers.ts";
 import { memoryWatchStore } from "../../test/live/watch-fixtures.ts";
 import { launchBrowser, OUT_DIR } from "./browser.ts";
+import { settle3DBoard } from "./page-polish.ts";
 
 async function until(check: () => boolean, description: string): Promise<void> {
   const deadline = Date.now() + 10_000;
@@ -152,14 +153,17 @@ async function main() {
             } catch { return false; }
           }, manual3d);
         }
-        // The deck shows its mode in the board frame's legend, with a board or without one.
-        await page.locator(".d1-legend", { hasText: /^LIVE\s· unrated match/ }).waitFor();
+        // The deck shows its mode in the board frame's legend and the match's facts beside it, with a board or without one.
+        await page.locator(".d1-legend .d1-mode", { hasText: /^LIVE$/ }).waitFor();
+        await page.locator(".sb-metadata .sb-meta-item", { hasText: /^unrated match$/ }).waitFor();
         await page.locator(".d1-hud").waitFor();
         if (mode !== "boardless") {
           const info = await page.evaluate(() => window.__antwar.ready);
           assert.equal(info.webgl2, true);
           if (manual3d) {
             assert.match(info.rendererName, /^babylon /, "the board must start on Babylon");
+            // The ground's shader compiles on the first draws.
+            assert((await settle3DBoard(page, info, "live")).last.nonblank, "the board stayed blank");
             await page.evaluate(() => window.__antwar.frame()); manualDraws++;
           }
         }
