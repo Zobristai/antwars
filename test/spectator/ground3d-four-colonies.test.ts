@@ -157,7 +157,7 @@ describe("four colonies' 3D ground shader", () => {
     setBoardLook(STEPPE_LOOK);
     ground.update(frame(4, FOUR), 0);
     const defs = ground.plugin.getCustomCode("fragment")!.CUSTOM_FRAGMENT_DEFINITIONS!;
-    const hue = (c: number) => vec3(colonyWash(c).hue);
+    const hue = (c: number) => vec3(colonyWash(c));
     expect(defs).toContain(`vec3 d1Hue(vec4 s) {\n${laterColonies(hue(2), hue(3))}  return mix(${hue(1)}, ${hue(0)}, step(0.75, s.r));\n}`);
   });
 

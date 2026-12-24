@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WATER_GLSL } from "../../web/src/terrain.ts";
 
 // Numeric albedo guardrails, not rendered pixel proof. A browser check covers the
-// assembled palette in Chromium/WebKit on both boards and at both sizes.
+// assembled palette in Chromium/WebKit at both sizes.
 describe("shared water palette", () => {
   it("keeps the original ripple and composition, changing only the two RGB endpoints", () => {
     const withoutColours = WATER_GLSL.replace(/vec3\([\d., ]+\)/g, "vec3(RGB)");
@@ -29,7 +29,7 @@ describe("shared water palette", () => {
       expect(b - g).toBeGreaterThan(0.05);
       expect(b - r).toBeGreaterThan(0.18);
       // Albedo brightness only, not a display contrast ratio or lighting claim.
-      // The 2D deep ground before vignette is [0.44,0.46,0.37]; 3D's base is identical.
+      // The plain ground's base before lighting is [0.44,0.46,0.37]; 0.78 leaves room for darker shading.
       const waterBrightness = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       const groundBrightness = (0.2126 * 0.44 + 0.7152 * 0.46 + 0.0722 * 0.37) * 0.78;
       expect(groundBrightness - waterBrightness).toBeGreaterThan(0.08);

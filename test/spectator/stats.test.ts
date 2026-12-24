@@ -57,7 +57,7 @@ describe("per-colony score stats", () => {
     ]);
   });
 
-  // Moved from the retired sheet-close.test.ts: each colony's hatched, lost and caste figures (stats.ts colonyStats).
+  // Moved from the retired sheet-close.test.ts: each colony's hatched, lost and caste figures (overlays.ts colonyStats).
   // Catches: hatched shown as the legacy total rather than alive plus lost, or the figures not following a later snapshot.
   it("gives each colony's figures from its snapshot and caste arrays, and follows a later snapshot", () => {
     const playback = new Playback();
