@@ -172,7 +172,7 @@ export const SLOT_UNHEARD_MS = 20_000;
  * that run's interim save of its nest-pick window or, without one, ending the match not played.
  */
 export const HANDOVER_SAVE_WAIT_MS = 20_000;
-/** How long after that wait a successor keeps trying to take and read an interim save it has seen, before ending the match not played. */
+/** How long after that wait a successor keeps trying to take and read that run's interim save, before ending the match not played. */
 export const INTERIM_SAVE_READ_MS = 10_000;
 
 /** Copy a match result's mutable fields without throwing on a malformed Free-for-all finish, so release can free the slot and record why. */
@@ -222,7 +222,7 @@ export async function startSlotRunner<S extends SaveIdentity = SaveIdentity>(opt
   let restored: { readonly lobbyId: string; readonly fromRunId: string; readonly identityIds: readonly string[] } | null = null;
   /** The earlier run whose save this run is waiting for, so the wait is logged once. */
   let awaiting: string | null = null;
-  /** Whether a read found an interim save by that run: only then is a save resumed once the wait has ended without one. */
+  /** Whether a read found an interim save by that run: then a stop-time save that has since replaced it is resumed even after the wait. */
   let interimSeen = false;
   let superseded = false;
   let closed = false;
@@ -310,17 +310,19 @@ export async function startSlotRunner<S extends SaveIdentity = SaveIdentity>(opt
       return true;
     };
     /**
-     * The wait is over. If a read found an interim save, it is settled first (takeInterim), so what is read
-     * next is that run's last word: a newer interim save, a stop-time save or none may have come since that read.
+     * The wait is over. Whatever the last read found, that run may since have made its first interim save, a newer one or
+     * its stop-time save, or removed the interim one: the save is settled first (takeInterim), so what is read next is its
+     * last word. An interim save is resumed, and so is a stop-time save that replaced one seen here; any other stop-time
+     * save came too late, as before.
      */
     const waitOver = async (): Promise<boolean> => {
       const left = registeredAt + HANDOVER_SAVE_WAIT_MS + INTERIM_SAVE_READ_MS - now();
-      if (interimSeen && left > 0) {
+      if (left > 0) {
         await saves.takeInterim(holder.lobbyId, fromRunId, runId);
         const save = await latest(left);
         // No answer in time: tried again by the next poll, as a failed call is, until that time is over.
         if (closed || superseded || save === undefined) return true;
-        if (save !== null) {
+        if (save !== null && (save.interim === true || interimSeen)) {
           console.log(`antwar slot ${slot}: lobby ${holder.lobbyId}'s wait for a stop-time save from run ${fromRunId} is over; resuming its latest ${save.interim === true ? "interim save, of its nest-pick window" : "save"}`);
           return resumeFrom(save);
         }

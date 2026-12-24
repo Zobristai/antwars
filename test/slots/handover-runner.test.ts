@@ -460,11 +460,12 @@ describe("a successor of a server that left an interim save of its nest-pick win
   });
 
   /**
-   * N's last read of the wait takes O's interim save at tick 0; `then` happens before the wait ends, and only then does that read
-   * answer. O, whose runner has stopped, still saves: at tick 1, so that its later save can be told from the first.
+   * N's last read of the wait takes O's interim save at tick 0, or finds none when `saved` is false; `then` happens before the wait
+   * ends, and only then does that read answer. O, whose runner has stopped, still saves: at tick 1, so that its later save can be
+   * told from the first.
    */
-  async function changedAfterLastRead(world_: World, o: FakeServer, then: () => Promise<void>): Promise<FakeServer> {
-    await o.saveWindow();
+  async function changedAfterLastRead(world_: World, o: FakeServer, then: () => Promise<void>, saved = true): Promise<FakeServer> {
+    if (saved) await o.saveWindow();
     o.advance(1);
     o.lose();
     const answering = gate();
@@ -485,6 +486,16 @@ describe("a successor of a server that left an interim save of its nest-pick win
     await resumedHere(n);
     expect(n.events).toEqual([`resume interim ${o.runner.runId}@1`, "startResumed"]);
     await endsOnceRated(world_, n, "colony_0_won");
+  });
+
+  it("whose first interim save commits after the successor's last read, which found none: resumes it", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const world_ = await world();
+    const o = await owner(world_);
+    const n = await changedAfterLastRead(world_, o, () => o.saveWindow(), false);
+    await resumedHere(n);
+    expect(n.events).toEqual([`resume interim ${o.runner.runId}@1`, "startResumed"]);
+    await endsOnceRated(world_, n, "colony_1_won");
   });
 
   it("whose stop-time save commits after the successor's last read: resumes the stop-time one", async () => {
