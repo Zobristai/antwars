@@ -128,7 +128,7 @@ async function primaryBoardPixels(page: Page, info: Pick<ClientInfo, "mapW" | "m
  * shader compilation. Real event-loop turns plus more DRAWN frames complete it.
  * Do not advance the paused simulation clock or silently accept a blank result.
  */
-async function settle3DBoard(page: Page, info: Pick<ClientInfo, "mapW" | "mapH">, scene: string, draw = true) {
+export async function settle3DBoard(page: Page, info: Pick<ClientInfo, "mapW" | "mapH">, scene: string, draw = true) {
   const started = Date.now();
   const first = await boundedReady(primaryBoardPixels(page, info, draw), `${scene}: primary canvas`, 20_000);
   let last = first;
@@ -145,12 +145,13 @@ async function settle3DBoard(page: Page, info: Pick<ClientInfo, "mapW" | "mapH">
  * This control diagnoses a page blocker; it never makes a failed capture pass.
  */
 async function normal3DControl(browser: Browser, url: URL, width: number, height: number, name: string) {
-  const { page, errors } = await servePage(browser, { recording: "", replay: true, width, height, tilt: false, board: "3d" });
+  const { page, errors } = await servePage(browser, { recording: "", replay: true, width, height });
   const target = new URL(url);
   target.searchParams.delete("capture");
   try {
     await page.clock.resume();
     await page.goto(target.href, { timeout: 20_000 });
+    await page.waitForFunction(() => window.__antwar !== undefined);
     const info = await boundedReady(page.evaluate(() => window.__antwar.ready), `${name}: normal-page control`);
     if (!/babylon/i.test(info.rendererName)) throw new Error(`Normal-page control fell back to ${info.rendererName}`);
     const paint = await settle3DBoard(page, info, `${name}: normal-page control`, false);
@@ -232,59 +233,54 @@ async function main(): Promise<void> {
   let pageErrorCount = 0;
   let consoleErrorCount = 0;
   try {
-    for (const board of ["2d", "3d"] as const) {
-      for (const [width, height, mode] of [[1920, 1080, "live"], [1920, 1080, "replay"], [390, 844, "live"], [390, 844, "replay"], [1280, 900, "replay"]] as const) {
-        const name = `${board}-${width}x${height}-${mode}`;
-        const { page, errors, url } = await servePage(browser, { recording: "", replay: true, width, height, tilt: false, board });
-        // The helper installs the paused clock and error collectors, but its virtual
-        // localhost route is unused: all traffic goes to this real same-origin server.
-        const original = new URL(url);
-        const target = new URL(original.pathname + original.search, stream.url);
-        if (mode === "live") target.searchParams.delete("replay");
-        try {
-          await page.goto(target.href, { timeout: 20_000 });
-          const info = await boundedReady(page.evaluate(() => window.__antwar.ready), name);
-          if ((board === "3d") !== /babylon/i.test(info.rendererName)) throw new Error(`Requested ${board}, got ${info.rendererName}`);
-          // Keep the marks assertion: seek past the first actual mark instead of weakening coverage.
-          const duration = mode === "replay" ? (replayTick - messages[0]!.tick) * 100 + 250 : 500;
-          for (let now = 0; now < duration;) {
-            const step = Math.min(1000, duration - now);
-            await page.clock.runFor(step);
-            now += step;
-            await page.evaluate(() => window.__antwar.frame(false));
-          }
-          const boardPaint = board === "3d" ? await settle3DBoard(page, info, name) : null;
-          const normalPage = boardPaint && !boardPaint.last.nonblank ? await normal3DControl(browser, target, width, height, name) : null;
-          if (normalPage) {
-            pageErrorCount += normalPage.errors.filter((e) => e.startsWith("page error:")).length;
-            consoleErrorCount += normalPage.errors.filter((e) => e.startsWith("console error:")).length;
-            failures.push(...normalPage.errors.map((e) => `${name}: normal-page control: ${e}`));
-          }
-          if (boardPaint && !boardPaint.last.nonblank) failures.push(`${name}: blank primary 3D board after ${boardPaint.attempts} drawn frames; ${normalPage?.diagnosis}`);
-          if (board === "2d") {
-            await page.evaluate(() => window.__antwar.frame());
-            await page.waitForTimeout(350);
-          }
-          const metrics = await page.evaluate(({ mapW, mapH }) => {
-            const a = window.__antwar.boardArea();
-            const corners = [[0, 0], [mapW, 0], [mapW, mapH], [0, mapH]].map(([x, y]) => window.__antwar.tileToScreen(x!, y!));
-            return { stageWidth: a.x1 - a.x0, stageTop: a.y0, projectedCorners: corners, stageArea: { x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1 },
-              // The stream's state as the HUD says it: the 2D board's connection, or the deck's legend.
-              streamState: document.querySelector(".d2-connection, .d1-legend")?.textContent ?? "" };
-          }, { mapW: info.mapW, mapH: info.mapH });
-          if (mode === "live" && /interrupted|reconnecting/i.test(metrics.streamState)) failures.push(`${name}: local SSE fixture did not remain open`);
-          const file = `${name}.png`;
-          if (width !== 1280) writeFileSync(join(out, file), await page.screenshot({ type: "png" }));
-          scenes.push({ name, file: width === 1280 ? null : file, viewport: [width, height], renderer: info.rendererName, source: mode === "live" ? "held-open local SSE fixture from a scripted grid-scale-2 agent recording plus one test mark; no public match" : "scripted grid-scale-2 agent recording, served as stored history", boardPaint, normalPage, replayTick: mode === "replay" ? replayTick : null, ...metrics, ...boardWidths(metrics.projectedCorners, metrics.stageArea), widthMeasurement: "projected ground polygon; boardWidth clipped to stage, midlineWidth at stage centre, projectedBoundsWidth unclipped perspective envelope", errors });
-        } catch (error) {
-          failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
-          scenes.push({ name, failed: true, errors });
-        } finally {
-          await page.context().close();
-          pageErrorCount += errors.filter((e) => e.startsWith("page error:")).length;
-          consoleErrorCount += errors.filter((e) => e.startsWith("console error:")).length;
-          failures.push(...errors.map((e) => `${name}: ${e}`));
+    for (const [width, height, mode] of [[1920, 1080, "live"], [1920, 1080, "replay"], [390, 844, "live"], [390, 844, "replay"], [1280, 900, "replay"]] as const) {
+      const name = `3d-${width}x${height}-${mode}`;
+      const { page, errors, url } = await servePage(browser, { recording: "", replay: true, width, height });
+      // The helper installs the paused clock and error collectors, but its virtual
+      // localhost route is unused: all traffic goes to this real same-origin server.
+      const original = new URL(url);
+      const target = new URL(original.pathname + original.search, stream.url);
+      if (mode === "live") target.searchParams.delete("replay");
+      try {
+        await page.goto(target.href, { timeout: 20_000 });
+        await page.waitForFunction(() => window.__antwar !== undefined);
+        const info = await boundedReady(page.evaluate(() => window.__antwar.ready), name);
+        if (!/babylon/i.test(info.rendererName)) throw new Error(`capture is not on Babylon: ${info.rendererName}`);
+        // Keep the marks assertion: seek past the first actual mark instead of weakening coverage.
+        const duration = mode === "replay" ? (replayTick - messages[0]!.tick) * 100 + 250 : 500;
+        for (let now = 0; now < duration;) {
+          const step = Math.min(1000, duration - now);
+          await page.clock.runFor(step);
+          now += step;
+          await page.evaluate(() => window.__antwar.frame(false));
         }
+        const boardPaint = await settle3DBoard(page, info, name);
+        const normalPage = !boardPaint.last.nonblank ? await normal3DControl(browser, target, width, height, name) : null;
+        if (normalPage) {
+          pageErrorCount += normalPage.errors.filter((e) => e.startsWith("page error:")).length;
+          consoleErrorCount += normalPage.errors.filter((e) => e.startsWith("console error:")).length;
+          failures.push(...normalPage.errors.map((e) => `${name}: normal-page control: ${e}`));
+        }
+        if (!boardPaint.last.nonblank) failures.push(`${name}: blank primary 3D board after ${boardPaint.attempts} drawn frames; ${normalPage?.diagnosis}`);
+        const metrics = await page.evaluate(({ mapW, mapH }) => {
+          const a = window.__antwar.boardArea();
+          const corners = [[0, 0], [mapW, 0], [mapW, mapH], [0, mapH]].map(([x, y]) => window.__antwar.tileToScreen(x!, y!));
+          return { stageWidth: a.x1 - a.x0, stageTop: a.y0, projectedCorners: corners, stageArea: { x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1 },
+            // The stream's state as the HUD says it, in the deck's legend.
+            streamState: document.querySelector(".d1-legend")?.textContent ?? "" };
+        }, { mapW: info.mapW, mapH: info.mapH });
+        if (mode === "live" && /interrupted|reconnecting/i.test(metrics.streamState)) failures.push(`${name}: local SSE fixture did not remain open`);
+        const file = `${name}.png`;
+        if (width !== 1280) writeFileSync(join(out, file), await page.screenshot({ type: "png" }));
+        scenes.push({ name, file: width === 1280 ? null : file, viewport: [width, height], renderer: info.rendererName, source: mode === "live" ? "held-open local SSE fixture from a scripted grid-scale-2 agent recording plus one test mark; no public match" : "scripted grid-scale-2 agent recording, served as stored history", boardPaint, normalPage, replayTick: mode === "replay" ? replayTick : null, ...metrics, ...boardWidths(metrics.projectedCorners, metrics.stageArea), widthMeasurement: "projected ground polygon; boardWidth clipped to stage, midlineWidth at stage centre, projectedBoundsWidth unclipped perspective envelope", errors });
+      } catch (error) {
+        failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+        scenes.push({ name, failed: true, errors });
+      } finally {
+        await page.context().close();
+        pageErrorCount += errors.filter((e) => e.startsWith("page error:")).length;
+        consoleErrorCount += errors.filter((e) => e.startsWith("console error:")).length;
+        failures.push(...errors.map((e) => `${name}: ${e}`));
       }
     }
   } finally {

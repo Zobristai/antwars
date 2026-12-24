@@ -3,12 +3,13 @@
  * match's JSONL log re-simulates the match (the replay's re-simulation), encodes it
  * with the live stream's encoder (src/live/record.ts), and plays it through the
  * client on Playwright's stepped clock. On the capture host's SwiftShader WebGL2:
- *  - video: the whole match at 1080p30 without tilt-shift, with every overlay shown;
+ *  - video: the whole match at 1080p30, with every overlay shown;
  *    beside it the commit, the match log it played, the viewport, the browser,
  *    the renderer string and the raw frame timings;
- *  - video: a 10 s 4K clip of the 2,000-ant recording without tilt-shift
+ *  - video: a 10 s 4K clip of the 2,000-ant recording
  *    (rendered internally at the 2560 long-side cap, upscaled to 3840x2160);
- *  - three colour-blindness frames (protanopia, deuteranopia, tritanopia);
+ *  - the colony colours' distance under three simulated colour-vision deficiencies
+ *    (protanopia, deuteranopia, tritanopia), as numbers;
  *  - verify: the same span rendered in two fresh pages hashes identically,
  *    re-rendering without advancing the clock reproduces the frame, and a tile
  *    changing owner blends over the frames between its two snapshots.
@@ -39,7 +40,8 @@ import { LARGE_CONFIG, RECORD_CONFIG, playScripted, recordLog } from "../../src/
 import { loadReplayFile } from "../../src/live/replayOptions.ts";
 import { parseLog } from "../../src/sim/log.ts";
 import { holdBehaviour } from "../../src/sim/holdBehaviour.ts";
-import { chromiumLaunch, OUT_DIR, RECORDING_DIR, REPO_ROOT, RendererMismatch, frameClockMs, launchBrowser, openClient, type ClientPage } from "./browser.ts";
+import { settle3DBoard } from "./page-polish.ts";
+import { chromiumLaunch, OUT_DIR, RECORDING_DIR, REPO_ROOT, RendererMismatch, frameClockMs, launchBrowser, openClient } from "./browser.ts";
 import { MAX_VIDEO_BYTES, Mp4Encoder, decodeVideo, fitBitrate, type DecodeResult } from "./ffmpeg.ts";
 import type { ClientInfo } from "../src/main.ts";
 
@@ -138,28 +140,21 @@ interface VideoJob {
   recording: Recorded;
   width: number;
   height: number;
-  tilt: boolean;
   /** Playback time (match ms) of the first frame. */
   fromMs: number;
   frames: number;
   /** Requested bits per second; lowered to fit MAX_VIDEO_BYTES. */
   bitrate: number;
-  /** Frame index at which to save the colour-blindness frames, if any. */
-  cvdAtFrame?: number;
-  /** Frame index at which to save a tilt-shift on/off pair of stills, if any. */
-  tiltPairAtFrame?: number;
 }
 
 async function captureVideo(browser: Browser, prov: Provenance, job: VideoJob, requireRenderer: string | undefined) {
-  const client = await openClient(browser, { recording: job.recording.name, width: job.width, height: job.height, tilt: job.tilt, requireRenderer });
+  const client = await openClient(browser, { recording: job.recording.name, width: job.width, height: job.height, requireRenderer });
   const file = join(CAPTURE_DIR, `${job.name}.mp4`);
   const bitrate = fitBitrate(job.bitrate, job.frames / FPS);
   const encoder = new Mp4Encoder(file, FPS, bitrate);
   const timings: FrameTiming[] = [];
   const start = RENDER_DELAY_MS + job.fromMs;
   let clock = 0;
-  const cvd: Record<string, string> = {};
-  let tiltPair: Record<string, string | number> | undefined;
   for (let k = 0; k < job.frames; k++) {
     const target = frameClockMs(k, FPS, start);
     const t0 = performance.now();
@@ -170,8 +165,6 @@ async function captureVideo(browser: Browser, prov: Provenance, job: VideoJob, r
     const captureMs = performance.now() - t0;
     await encoder.write(jpeg);
     timings.push({ frame: k, clockMs: r.clockMs, playbackMs: r.playbackMs, underrun: r.underrun, ingestMs: r.ingestMs!, updateMs: r.updateMs!, renderMs: r.renderMs!, captureMs });
-    if (k === job.cvdAtFrame) Object.assign(cvd, await saveCvdFrames(client, job.name));
-    if (k === job.tiltPairAtFrame) tiltPair = { playbackMs: r.playbackMs, ...(await saveTiltPair(client, job.name, job.tilt)) };
     if (k % 150 === 0) console.log(`${job.name}: frame ${k}/${job.frames}`);
   }
   await encoder.close();
@@ -196,15 +189,12 @@ async function captureVideo(browser: Browser, prov: Provenance, job: VideoJob, r
       client.info.canvasSize[0] !== job.width
         ? `Rendered internally at ${client.info.canvasSize[0]}x${client.info.canvasSize[1]} (2560 long-side cap) and upscaled to ${job.width}x${job.height}.`
         : null,
-    tiltShift: job.tilt,
     fps: FPS,
     playback: { fromMs: job.fromMs, toMs: job.fromMs + Math.round(((job.frames - 1) * 1000) / FPS), renderDelayMs: RENDER_DELAY_MS },
     rendererString: client.info.rendererString,
     webgl2: client.info.webgl2,
     fontLicence: client.info.fontLicence,
     decoded: { codec: decoded.codec, width: decoded.width, height: decoded.height, frames: decoded.frames, expected, ok },
-    cvdFrames: Object.keys(cvd).length ? cvd : undefined,
-    tiltShiftPair: tiltPair,
     rawFrameTimingsMs: timings,
   };
   writeFileSync(join(CAPTURE_DIR, `${job.name}.json`), JSON.stringify(meta, null, 1));
@@ -212,43 +202,6 @@ async function captureVideo(browser: Browser, prov: Provenance, job: VideoJob, r
   console.log(`${job.name}: ${file} ${decoded.codec} ${decoded.width}x${decoded.height} ${decoded.frames} frames, ${bytes} bytes; expected h264 ${expected.width}x${expected.height} ${expected.frames} frames within ${MAX_VIDEO_BYTES} bytes: ${ok ? "OK" : "MISMATCH"}`);
   if (!ok) process.exitCode = 1;
   return { file, decoded, info: client.info };
-}
-
-/** Re-render the current frame under each simulation (no clock advance) and save PNGs. */
-async function saveCvdFrames(client: ClientPage, prefix: string): Promise<Record<string, string>> {
-  const saved: Record<string, string> = {};
-  const shot = async (label: string) => {
-    await client.frame();
-    const name = `${prefix}-${label}.png`;
-    writeFileSync(join(CAPTURE_DIR, name), await client.page.screenshot({ type: "png" }));
-    saved[label] = name;
-  };
-  await shot("normal-vision");
-  for (const d of DEFICIENCIES) {
-    await client.setOptions({ cvd: d });
-    await shot(d);
-  }
-  await client.setOptions({ cvd: null });
-  await client.frame();
-  return saved;
-}
-
-/**
- * Re-render the current frame (no clock advance) with tilt-shift on and off and save
- * both as PNGs, everything else unchanged; then restore the job's setting.
- */
-async function saveTiltPair(client: ClientPage, prefix: string, tilt: boolean): Promise<Record<string, string>> {
-  const saved: Record<string, string> = {};
-  for (const on of [true, false]) {
-    await client.setOptions({ tilt: on });
-    await client.frame();
-    const name = `${prefix}-tilt-${on ? "on" : "off"}.png`;
-    writeFileSync(join(CAPTURE_DIR, name), await client.page.screenshot({ type: "png" }));
-    saved[on ? "on" : "off"] = name;
-  }
-  await client.setOptions({ tilt });
-  await client.frame();
-  return saved;
 }
 
 // --- Colour distance of the colony colours under each simulation -------------
@@ -284,7 +237,7 @@ export function colonyDeltaE(matrices: ClientInfo["cvdMatrices"]) {
 async function verify(browser: Browser, prov: Provenance, recording: Recorded, requireRenderer: string | undefined, holds?: string) {
   const span = { fromMs: 20_000, frames: 60 };
   const run = async () => {
-    const c = await openClient(browser, { recording: recording.name, width: 1920, height: 1080, tilt: true, requireRenderer });
+    const c = await openClient(browser, { recording: recording.name, width: 1920, height: 1080, requireRenderer });
     const hashes: string[] = [];
     let clock = 0;
     for (let k = 0; k < span.frames; k++) {
@@ -302,7 +255,7 @@ async function verify(browser: Browser, prov: Provenance, recording: Recorded, r
   const mismatched = first.hashes.flatMap((h, i) => (h === second.hashes[i] ? [] : [i]));
   const distinct = new Set(first.hashes).size;
   const determinism = {
-    span: { ...span, fps: FPS, width: 1920, height: 1080, tiltShift: true },
+    span: { ...span, fps: FPS, width: 1920, height: 1080 },
     framesCompared: span.frames,
     identicalAcrossCaptures: mismatched.length === 0,
     mismatchedFrames: mismatched,
@@ -356,7 +309,7 @@ async function territoryProbe(browser: Browser, recording: Recorded, requireRend
     }
   }
   if (!pick) throw new Error("no flipping tile found for the territory probe");
-  const c = await openClient(browser, { recording: recording.name, width: 1920, height: 1080, tilt: false, requireRenderer });
+  const c = await openClient(browser, { recording: recording.name, width: 1920, height: 1080, requireRenderer });
   await c.setOptions({ ants: false, words: false, front: false, battles: false, trails: false, overlays: false });
   const [sx, sy] = await c.page.evaluate(([x, y]) => window.__antwar.tileToScreen(x, y), [pick.col + 0.5, pick.row + 0.5] as [number, number]);
   const samples: { playbackMs: number; rgb: number[] }[] = [];
@@ -369,6 +322,8 @@ async function territoryProbe(browser: Browser, recording: Recorded, requireRend
     if (target - RENDER_DELAY_MS > (pick.tick + 1) * TICK_MS + 17) break;
     await c.advance(target - clock);
     clock = target;
+    // The ground's shader compiles on the first draws: wait, at the first sample's own clock, until it is painted.
+    if (k === 0 && !(await settle3DBoard(c.page, c.info, "territory probe")).last.nonblank) throw new Error("territory probe: the board stayed blank");
     const px = await c.page.evaluate(([x, y]) => window.__antwar.samplePixel(x, y), [sx, sy] as [number, number]);
     samples.push({ playbackMs: target - RENDER_DELAY_MS, rgb: px.slice(0, 3) });
   }
@@ -415,19 +370,18 @@ async function main() {
     const results: Record<string, { file: string; decoded: DecodeResult }> = {};
     let info: ClientInfo | undefined;
     if (only.has("match")) {
-      // The whole match, from tick 0 to its final tick, without tilt-shift.
+      // The whole match, from tick 0 to its final tick.
       const frames = Math.floor(((recording.messages - 1) * TICK_MS * FPS) / 1000) + 1;
       const r = await captureVideo(browser, prov, {
-        name: "match-1080p", recording, width: 1920, height: 1080, tilt: false,
-        fromMs: 0, frames, bitrate: 14_000_000, cvdAtFrame: only.has("cvd") ? Math.min(frames - 1, 70 * FPS) : undefined,
-        tiltPairAtFrame: Math.min(frames - 1, 70 * FPS),
+        name: "match-1080p", recording, width: 1920, height: 1080,
+        fromMs: 0, frames, bitrate: 14_000_000,
       }, requireRenderer);
       results.match = r;
       info = r.info;
     }
     if (large) {
       const r = await captureVideo(browser, prov, {
-        name: "large-4k-clip", recording: large, width: 3840, height: 2160, tilt: false,
+        name: "large-4k-clip", recording: large, width: 3840, height: 2160,
         fromMs: 62_000, frames: 10 * FPS, bitrate: 40_000_000,
       }, requireRenderer);
       results.large = r;
@@ -435,12 +389,12 @@ async function main() {
     }
     if (only.has("cvd")) {
       if (!info) {
-        const c = await openClient(browser, { recording: recording.name, width: 1920, height: 1080, tilt: true, requireRenderer });
+        const c = await openClient(browser, { recording: recording.name, width: 1920, height: 1080, requireRenderer });
         info = c.info;
         await c.close();
       }
       const deltaE = colonyDeltaE(info.cvdMatrices);
-      writeFileSync(join(CAPTURE_DIR, "cvd.json"), JSON.stringify({ task: "capture", ...prov, method: "Machado 2009 matrices applied to sRGB values, as the client's filter does; CIE76 deltaE in Lab", colonies: deltaE }, null, 1));
+      writeFileSync(join(CAPTURE_DIR, "cvd.json"), JSON.stringify({ task: "capture", ...prov, method: "Machado 2009 matrices applied to sRGB values; CIE76 deltaE in Lab", colonies: deltaE }, null, 1));
       console.log(`cvd: ${Object.entries(deltaE).map(([k, v]) => `${k} dE ${v.deltaE76}`).join(", ")}`);
     }
     if (only.has("verify")) await verify(browser, prov, recording, requireRenderer, values.holds);
