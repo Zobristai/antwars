@@ -2,8 +2,8 @@
  * npm run build:web
  * node --import ./src/ts-resolve.mjs web/capture/start-box-fixtures.ts --out out/start-box-recordings
  * node --import ./src/ts-resolve.mjs web/capture/start-boxes.ts --recordings DIR --browser chromium --out OUT
- * Add --framing for Open Field + Central Lake, both boards, desktop/portrait/landscape
- * opening containment only (12 stills per engine, no injected camera). Repeat with --browser webkit
+ * Add --framing for Open Field + Central Lake, desktop/portrait/landscape
+ * opening containment only (6 stills per engine, no injected camera). Repeat with --browser webkit
  * (iPhone 15 for phones, ordinary WebKit for desktop). The unflagged full matrix stays unchanged. DIR contains <map-id>.bin from the finalized
  * nest-pick fixture generator. The pinned older legacy.bin is gone: it carries no grid scale and no longer
  * decodes, and with it the boardless (no-WebGL) scene that only it exercised.
@@ -20,6 +20,7 @@ import { chromium, webkit, devices, type Browser } from "playwright-core";
 import { decodeMessage, streamQueens, type StreamMessage } from "../../src/live/format.ts";
 import { TICK_MS, unpackMessages } from "../../src/live/snapshot.ts";
 import { isStartingQueen, visibleStartBoxes, type StartLayout, type StartBoxSetup } from "../src/start-boxes.ts";
+import { boardStill, requireBoard } from "./board-page.ts";
 import { CHROMIUM_FLAGS, HEADLESS_SHELL, addCaptureReaders, type ClientPage } from "./browser.ts";
 import { BlankPrimaryBoardError, settle3DBoard } from "./colony-scale.ts";
 
@@ -95,18 +96,18 @@ export function inspectStartRecording(messages: readonly StreamMessage[], mapId:
   return { boxes, queens, founding, firstTick: first.tick, lastTick: messages.at(-1)!.tick };
 }
 
-/** Paint at the requested tick. Never redraw between a successful 3D check and its screenshot. */
-export async function prepareStartFrame(client: ClientPage, board: "2d" | "3d", expectedTick: number, scene: string) {
-  const frame = await client.frame(board !== "3d");
+/** Paint at the requested tick. Never redraw between a successful board check and its screenshot. */
+export async function prepareStartFrame(client: ClientPage, expectedTick: number, scene: string) {
+  const frame = await client.frame(false);
   assert.equal(frame.playbackTick, expectedTick, "capture moved from the requested playback tick");
-  const primaryBoard = board === "3d" ? await settle3DBoard(client, expectedTick, scene) : null;
+  const primaryBoard = await settle3DBoard(client, expectedTick, scene);
   return { frame, primaryBoard };
 }
 
 const ORIGIN = "http://localhost:4719";
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".bin": "application/octet-stream" };
 
-async function capture(browser: Browser, engine: "chromium" | "webkit", board: "2d" | "3d",
+async function capture(browser: Browser, engine: "chromium" | "webkit",
   name: string, bytes: Uint8Array, webDir: string, out: string, expected?: ReturnType<typeof inspectStartRecording>, framing?: FramingViewport) {
   const viewport = framing ? FRAMING_VIEWPORTS[framing] : undefined;
   const options = engine === "webkit" && framing !== "desktop" ? devices["iPhone 15"] : { viewport: FRAMING_VIEWPORTS.desktop, deviceScaleFactor: 1 };
@@ -130,13 +131,11 @@ async function capture(browser: Browser, engine: "chromium" | "webkit", board: "
   });
   const shots: unknown[] = [];
   try {
-    await page.goto(`${ORIGIN}/index.html?recording=fixture&board=${board}&capture=1`);
+    await page.goto(`${ORIGIN}/index.html?recording=fixture&capture=1`);
     const info = await Promise.race([
-      page.evaluate(() => window.__antwar.ready),
+      requireBoard(page),
       new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error("browser board readiness exceeded 60 seconds")), 60_000); timer.unref(); }),
     ]);
-    if (board === "3d") assert.match(info.rendererName, /babylon/i, "3D silently fell back");
-    else assert(!/babylon/i.test(info.rendererName), "2D request started 3D");
     await page.clock.runFor(250);
     const client: ClientPage = { page, info, errors,
       frame: render => page.evaluate(value => window.__antwar.frame(value), render),
@@ -145,29 +144,19 @@ async function capture(browser: Browser, engine: "chromium" | "webkit", board: "
       close: () => context.close() };
     const openingTick = decodeMessage(unpackMessages(bytes)[0]!).tick;
     const observe = async (phase: string, expectedTick: number) => {
-      const prepared = await prepareStartFrame(client, board, expectedTick, `${name}-${phase}`);
+      const prepared = await prepareStartFrame(client, expectedTick, `${name}-${phase}`);
       const observation = { ...prepared, ...await page.evaluate(() => ({ board: window.__antwar.board(), nests: window.__antwar.nests() })) };
       assert(observation.board, "capture has no playback board");
-      const geometry = await page.evaluate(({ mapW, mapH, boxes, sample2d }) => {
-        const pixels: number[][] = [];
-        // 3D has already checked the primary canvas with one readback at its actual
-        // resolution. samplePixel redraws, so using it here would invalidate that check.
-        if (sample2d) for (let y = 1; y < 8; y++) for (let x = 1; x < 8; x++) {
-          const [sx, sy] = window.__antwar.tileToScreen(mapW * x / 8, mapH * y / 8);
-          if (sx >= 0 && sy >= 0 && sx < innerWidth && sy < innerHeight) pixels.push(window.__antwar.samplePixel(sx, sy));
-        }
+      const geometry = await page.evaluate((boxes) => {
         const stage = window.__antwarCapture.boardArea();
         const area = { x0: Math.max(0, stage.x0), y0: Math.max(0, stage.y0), x1: Math.min(innerWidth, stage.x1), y1: Math.min(innerHeight, stage.y1) };
-        return { pixels, area, boxCorners: boxes.map(b => ({ colony: b.colony, tiles: b,
+        return { area, boxCorners: boxes.map(b => ({ colony: b.colony, tiles: b,
           screen: [[b.x, b.y], [b.x + b.width, b.y], [b.x + b.width, b.y + b.height], [b.x, b.y + b.height]]
             .map(([x, y]) => window.__antwar.tileToScreen(x!, y!)) })) };
-      }, { mapW: info.mapW, mapH: info.mapH, boxes: expected?.boxes ?? [], sample2d: board === "2d" });
-      if (board === "2d") {
-        assert(geometry.pixels.length >= 4, "fewer than four board samples are visible");
-        assert(new Set(geometry.pixels.map(p => p.slice(0, 3).join(","))).size > 3, "primary board appears blank or uniform");
-      }
-      const file = `${engine}-${shotName}-${board}-${phase}.png`;
-      await page.screenshot({ path: join(out, file) });
+      }, expected?.boxes ?? []);
+      const file = `${engine}-${shotName}-3d-${phase}.png`;
+      // --dist can serve an older build, which can reload onto its 2D board at any point before here; then nothing is written.
+      writeFileSync(join(out, file), await boardStill(page, {}));
       shots.push({ file, info, ...observation, geometry });
       if (framing && phase === "first-frame") assertOpeningContainment(geometry.area, geometry.boxCorners, observation.nests);
       return observation;
@@ -189,9 +178,9 @@ async function capture(browser: Browser, engine: "chromium" | "webkit", board: "
       await observe("playing", openingTick + 1000 / TICK_MS);
     }
     assert.deepEqual(errors, []);
-    return { engine, board, name, viewport: viewport ?? options.viewport, framing, recordingSha256: hash(bytes), shots, errors };
+    return { engine, name, viewport: viewport ?? options.viewport, framing, recordingSha256: hash(bytes), shots, errors };
   } catch (error) {
-    writeFileSync(join(out, `${engine}-${shotName}-${board}-failure.json`), JSON.stringify({ engine, board, name, framing, viewport,
+    writeFileSync(join(out, `${engine}-${shotName}-3d-failure.json`), JSON.stringify({ engine, name, framing, viewport,
       recordingSha256: hash(bytes), shots, errors, error: error instanceof Error ? error.message : String(error),
       primaryBoard: error instanceof BlankPrimaryBoardError ? { attempts: error.attempts, first: error.first, last: error.last } : null }, null, 2));
     throw error;
@@ -215,10 +204,10 @@ async function main() {
   const browser = values.browser === "chromium" ? await chromium.launch({ executablePath: HEADLESS_SHELL, args: CHROMIUM_FLAGS }) : await webkit.launch();
   const observations: unknown[] = [];
   try {
-    for (const fixture of candidates) for (const board of ["2d", "3d"] as const) {
+    for (const fixture of candidates) {
       if (values.framing) for (const viewport of Object.keys(FRAMING_VIEWPORTS) as FramingViewport[]) {
-        observations.push(await capture(browser, values.browser, board, fixture.map, fixture.bytes, webDir, out, fixture.expected, viewport));
-      } else observations.push(await capture(browser, values.browser, board, fixture.map, fixture.bytes, webDir, out, fixture.expected));
+        observations.push(await capture(browser, values.browser, fixture.map, fixture.bytes, webDir, out, fixture.expected, viewport));
+      } else observations.push(await capture(browser, values.browser, fixture.map, fixture.bytes, webDir, out, fixture.expected));
     }
   } finally {
     writeFileSync(join(out, "observations.json"), JSON.stringify({ head, fixtures: manifest, browser: values.browser, version: browser.version(), visualJudgment: "required from a person", observations }, null, 2));

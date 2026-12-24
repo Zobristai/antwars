@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Browser } from "playwright-core";
-import { captureFinerGridCase, captureMatchedZoom, zoomDifference } from "../../web/capture/finer-grid.ts";
+import { captureFinerGridCase, captureMatchedZoom, wholeBoardButton, zoomDifference } from "../../web/capture/finer-grid.ts";
 import type { ScaleImage } from "../../web/capture/finer-grid-measurements.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateManifest, inspectRecording, detourAnts, assertVisibleDetour, prepareFinerGridFrame, restoreFinerGridHome, assertReturnedHome, returnedHomeEvidence, scaleContext, edgesVisible, type CaptureManifest } from "../../web/capture/finer-grid.ts";
@@ -10,6 +13,8 @@ import { terrainFixture } from "../../web/capture/terrain.ts";
 import { rulesConfig } from "../../src/sim/config.ts";
 import { encodeMessage } from "../../src/live/format.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
+import { PAGE_COPY } from "../../web/src/story.ts";
+import { OVERVIEW_LABEL } from "../../web/src/ui/hud.ts";
 
 const pin = { path: "recording.bin", sha256: "a".repeat(64) };
 function manifest(): CaptureManifest {
@@ -19,6 +24,10 @@ function manifest(): CaptureManifest {
     { name: "old", kind: "legacy", recording: pin, ticks: [1500, 1600] },
   ] };
 }
+
+/** Playwright's button lookup by name over `names`: a whole-string pattern, or a string that matches any part unless exact. */
+const buttons = (names: readonly string[], click = async () => {}) => (_role: string, { name, exact }: { name: string | RegExp; exact?: boolean }) =>
+  ({ count: async () => names.filter(n => name instanceof RegExp ? name.test(n) : exact ? n === name : n.toLowerCase().includes(name.toLowerCase())).length, click });
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -37,35 +46,25 @@ describe("finer-grid same-tick paint readiness", () => {
   it("waits for primary scene pixels, never advancing time or drawing after the last successful read", async () => {
     const c = clientFixture();
     c.evaluate.mockResolvedValueOnce(c.blank).mockResolvedValue(c.painted);
-    const result = await prepareFinerGridFrame(c.client, "3d", 0, "default");
+    const result = await prepareFinerGridFrame(c.client, 0, "default");
     expect(c.frame).toHaveBeenCalledExactlyOnceWith(false);
     expect(c.evaluate).toHaveBeenCalledTimes(2);
     expect(c.advance).not.toHaveBeenCalled();
     expect(result.primaryBoard).toMatchObject({ attempts: 2, playbackTick: 0, manualClockAdvanceMs: 0, first: { nonblank: false }, last: { nonblank: true } });
   });
-  it("waits for 2D primary paint without advancing the paused page clock", async () => {
+  it("refuses another tick and never retries renderer errors", async () => {
     const c = clientFixture();
-    c.evaluate.mockResolvedValueOnce(c.blank).mockResolvedValue(c.painted);
-    expect((await prepareFinerGridFrame(c.client, "2d", 0, "default")).primaryBoard).toMatchObject({ attempts: 2, manualClockAdvanceMs: 0, playbackTick: 0 });
-    expect(c.frame).toHaveBeenCalledExactlyOnceWith(true);
-    expect(c.advance).not.toHaveBeenCalled();
-    await expect(prepareFinerGridFrame(c.client, "2d", 1, "default")).rejects.toThrow("requested tick");
-  });
-  it("rejects exhausted 2D blank frames and never retries renderer errors", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    const c = clientFixture(); c.evaluate.mockResolvedValue(c.blank);
-    const pending = prepareFinerGridFrame(c.client, "2d", 0, "default");
-    const rejected = expect(pending).rejects.toThrow("blank primary 2D board");
-    await vi.advanceTimersByTimeAsync(20_001); await rejected;
-    expect(c.advance).not.toHaveBeenCalled();
-    c.evaluate.mockReset().mockRejectedValue(new Error("context lost"));
-    await expect(prepareFinerGridFrame(c.client, "2d", 0, "default")).rejects.toThrow("context lost");
+    await expect(prepareFinerGridFrame(c.client, 1, "default")).rejects.toThrow("requested tick");
+    expect(c.evaluate).not.toHaveBeenCalled();
+    c.evaluate.mockRejectedValue(new Error("context lost"));
+    await expect(prepareFinerGridFrame(c.client, 0, "default")).rejects.toThrow("context lost");
     expect(c.evaluate).toHaveBeenCalledTimes(1);
+    expect(c.advance).not.toHaveBeenCalled();
   });
   it("fails persistently blank views instead of accepting crowns or changing the camera", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const c = clientFixture(); c.evaluate.mockResolvedValue(c.blank);
-    const pending = prepareFinerGridFrame(c.client, "3d", 0, "default");
+    const pending = prepareFinerGridFrame(c.client, 0, "default");
     const rejected = expect(pending).rejects.toBeInstanceOf(BlankPrimaryBoardError);
     await vi.advanceTimersByTimeAsync(20_001);
     await rejected;
@@ -75,32 +74,14 @@ describe("finer-grid same-tick paint readiness", () => {
 });
 
 describe("returned-home evidence", () => {
+  const camera = { view: "tilted" as const, alpha: -1.5, beta: 0.2, radius: 150, target: [64, 0, 48] };
   it("retains exact values and signed differences without relaxing the strict tolerance", () => {
-    const initial = { view: { ox: 0, oy: 10, tilePx: 8 }, camera: null };
-    const home = { view: { ox: 0.01, oy: 9, tilePx: 7 }, camera: null };
+    const initial = { view: { ox: 0, oy: 10, tilePx: 8 }, camera };
+    const home = { view: { ox: 0.01, oy: 9, tilePx: 7 }, camera };
     expect(returnedHomeEvidence(initial, home)).toMatchObject({ initial, returned: home, delta: { ox: 0.01, oy: -1, tilePx: -1 }, tolerance: 0.01, failure: expect.stringContaining("ox") });
     expect(returnedHomeEvidence(initial, initial).failure).toBeNull();
   });
-  it("restores saved 2D scale before position using the viewer's API", async () => {
-    const initial = { view: { ox: 40, oy: 80, tilePx: 8 }, camera: null };
-    let current = { ox: -20, oy: 16, tilePx: 12 };
-    const calls: string[] = [];
-    vi.stubGlobal("innerWidth", 1440); vi.stubGlobal("innerHeight", 900);
-    vi.stubGlobal("window", { __antwar: {
-      view: () => ({ ...current }),
-      zoomAt: (factor: number, x: number, y: number) => {
-        calls.push("zoom"); current = { tilePx: current.tilePx * factor, ox: x + (current.ox - x) * factor, oy: y + (current.oy - y) * factor };
-      },
-      panBy: (dx: number, dy: number) => { calls.push("pan"); current.ox += dx; current.oy += dy; },
-    } });
-    const page = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) } as unknown as Parameters<typeof restoreFinerGridHome>[0];
-    await restoreFinerGridHome(page, initial);
-    expect(calls).toEqual(["zoom", "pan"]);
-    expect(() => assertReturnedHome(initial, { view: current, camera: null })).not.toThrow();
-    expect(() => assertReturnedHome(initial, { view: { ...current, ox: 44 }, camera: null })).toThrow("ox");
-  });
-  it("uses the 3D home preset and rejects a shifted target even with the same projected scale", async () => {
-    const camera = { view: "tilted" as const, alpha: -1.5, beta: 0.2, radius: 150, target: [64, 0, 48] };
+  it("uses the home preset and rejects a shifted target even with the same projected scale", async () => {
     const initial = { view: { ox: 40, oy: 80, tilePx: 8 }, camera };
     const setView = vi.fn();
     vi.stubGlobal("window", { __antwar: { setView } });
@@ -108,6 +89,7 @@ describe("returned-home evidence", () => {
     await restoreFinerGridHome(page, initial);
     expect(setView).toHaveBeenCalledExactlyOnceWith("tilted");
     expect(() => assertReturnedHome(initial, initial)).not.toThrow();
+    expect(() => assertReturnedHome(initial, { ...initial, view: { ...initial.view, ox: 44 } })).toThrow("ox");
     expect(() => assertReturnedHome(initial, { ...initial, camera: { ...camera, target: [65, 0, 48] } })).toThrow("target");
   });
 });
@@ -140,10 +122,16 @@ describe("matched physical zoom", () => {
 });
 
 describe("camera and screenshot evidence retention", () => {
-  it("runs the real 2D readback callback, retains failed home values and screenshot pins", async () => {
+  it("finds the page's whole-board button under either of its names, and nothing else", async () => {
+    const count = (...names: string[]) => wholeBoardButton({ getByRole: buttons(names) } as unknown as Parameters<typeof wholeBoardButton>[0]).count();
+    expect(await count(OVERVIEW_LABEL, PAGE_COPY.zoomOut, PAGE_COPY.zoomIn)).toBe(1);
+    expect(await count(PAGE_COPY.wholeBoard, PAGE_COPY.zoomOut, PAGE_COPY.zoomIn)).toBe(1);
+    expect(await count(PAGE_COPY.zoomOut, "Whole board of another match")).toBe(0);
+  });
+  it("runs the real readback callback, retains failed home values and screenshot pins", async () => {
     const background = [0, 0, 0, 255], canvasBox = { left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600 };
     const area = { ...canvasBox, top: 100, bottom: 500 };
-    let view = { ox: 40, oy: 150, tilePx: 2 };
+    let home = { ox: 40, oy: 150, tilePx: 2 }, view = { ...home };
     let zoomLimit = Infinity;
     const gl = { drawingBufferWidth: 400, drawingBufferHeight: 600, RGBA: 1, UNSIGNED_BYTE: 2,
       readPixels: (_x: number, _y: number, _w: number, _h: number, _format: number, _type: number, buffer: Uint8Array) => {
@@ -153,13 +141,15 @@ describe("camera and screenshot evidence retention", () => {
     vi.stubGlobal("innerWidth", 400); vi.stubGlobal("innerHeight", 600); vi.stubGlobal("devicePixelRatio", 1);
     vi.stubGlobal("document", { querySelector: (selector: string) => selector === "canvas" ? { getContext: () => gl, getBoundingClientRect: () => canvasBox } : { getBoundingClientRect: () => area } });
     const api = {
-      ready: Promise.resolve({ webgl2: true, rendererName: "pixi", mapW: 128, mapH: 96 }),
+      ready: Promise.resolve({ webgl2: true, rendererName: "babylon webgl2", mapW: 128, mapH: 96 }),
       frame: () => ({ playbackTick: 0 }), board: () => ({ tick: 0 }), nests: () => [{ colony: 0, id: 0 }],
       boardArea: () => ({ x0: area.left, y0: area.top, x1: area.right, y1: area.bottom }),
       view: () => ({ ...view }), tileToScreen: (x: number, y: number) => [view.ox + x * view.tilePx, view.oy + y * view.tilePx],
       zoomAt: (factor: number) => { view.tilePx = Math.min(zoomLimit, view.tilePx * factor); },
-      // Model an unchanged public-camera clamp that does not restore the requested offset.
-      panBy: (dx: number, dy: number) => { view.ox += dx + 1; view.oy += dy; },
+      panBy: (dx: number, dy: number) => { view.ox += dx; view.oy += dy; },
+      camera: () => ({ view: "tilted", alpha: -1.5, beta: 0.2, radius: 150, target: [64, 0, 48] }),
+      // Model a home preset that does not restore the first offset exactly.
+      setView: () => { view = { ...home, ox: home.ox + 1 }; },
     };
     vi.stubGlobal("window", { __antwar: api });
     const bytes = Buffer.alloc(24); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(bytes);
@@ -168,7 +158,7 @@ describe("camera and screenshot evidence retention", () => {
     const page = { clock, on: vi.fn(), goto: vi.fn(), waitForFunction: vi.fn(),
       evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg),
       screenshot: vi.fn().mockResolvedValue(bytes),
-      getByRole: () => ({ count: async () => 1, click: async () => { view = { ox: 60, oy: 130, tilePx: 2 }; } }),
+      getByRole: buttons([OVERVIEW_LABEL, PAGE_COPY.zoomOut, PAGE_COPY.zoomIn], async () => { view = { ox: 60, oy: 130, tilePx: 2 }; }),
     };
     const context = { newPage: async () => page, route: vi.fn(), close: vi.fn(), addInitScript: async (script: () => void) => script() };
     const browser = { newContext: vi.fn().mockResolvedValue(context), version: () => "test-engine" };
@@ -176,7 +166,8 @@ describe("camera and screenshot evidence retention", () => {
     const recording = { firstTick: 0, lastTick: 0, messages: 1, setup: terrainFixture(rulesConfig("redesign")).full!.setup };
     const images: ScaleImage[] = [];
     const references = new Map();
-    const result = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "2d", "baseline", "/unused-output", "desktop", images, false, references);
+    const out = mkdtempSync(join(tmpdir(), "finer-grid-"));
+    const result = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "baseline", out, "desktop", images, false, references);
     expect(browser.newContext).toHaveBeenCalledWith({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
     expect(result.observations).toHaveLength(4);
     expect(result.observations[2]).toMatchObject({ label: "returned-home", homeCheck: { initial: { view: { ox: 40 } }, returned: { view: { ox: 41 } }, delta: { ox: 1 }, tolerance: 0.01, failure: expect.stringContaining("ox") } });
@@ -189,18 +180,29 @@ describe("camera and screenshot evidence retention", () => {
     expect(clock.runFor).toHaveBeenCalledTimes(1);
     const scale = await scaleContext(page as unknown as Parameters<typeof scaleContext>[0], 128, 96, 2);
     expect(scale.pixelsPerPhysicalTile[0]).toMatchObject({ x: 4, y: 4 });
-    view = { ox: 40, oy: 150, tilePx: 1 };
-    const candidate = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "2d", "candidate", "/unused-output", "desktop", images, false, references);
+    home = { ox: 40, oy: 150, tilePx: 1 }; view = { ...home };
+    const candidate = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "candidate", out, "desktop", images, false, references);
     expect(candidate.observations[3]).toMatchObject({ label: "matched-zoom", matchedZoom: { reference: { file: images[2]!.image.file, sha256: images[2]!.image.sha256 }, difference: { equal: true } } });
     expect(images).toHaveLength(6);
     expect(images[5]!.normalization).toMatchObject({ baseline: { file: images[2]!.image.file, sha256: images[2]!.image.sha256 } });
     // An unreachable zoom target is now a numeric input to object normalization,
     // not a product-size failure; unrelated exact-home failures remain failures.
-    view = { ox: 40, oy: 150, tilePx: 1 }; zoomLimit = 1.8;
-    const clamped = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "2d", "candidate", "/unused-output", "desktop", [], false, references);
+    view = { ...home }; zoomLimit = 1.8;
+    const clamped = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "candidate", out, "desktop", [], false, references);
     expect(clamped.observations[3]).toMatchObject({ label: "matched-zoom", matchedZoom: { difference: { equal: false } } });
     expect(clamped.failures.some(f => f.includes("matched zoom unreachable"))).toBe(false);
     expect(clamped.failures.some(f => f.includes("returned home differs"))).toBe(true);
+    // A page that reloads onto its 2D board while it is shot leaves no image.
+    rmSync(out, { recursive: true }); mkdirSync(out);
+    page.screenshot.mockImplementationOnce(async () => {
+      api.ready = Promise.resolve({ webgl2: true, rendererName: "webgl", mapW: 128, mapH: 96 });
+      return bytes;
+    });
+    const fallen = await captureFinerGridCase(browser as unknown as Browser, "webkit", "/unused-dist", new Uint8Array(), recording, c, "candidate", out, "desktop", [], false, references);
+    expect(fallen.failures[0]).toContain("not on the 3D board");
+    expect(fallen.observations).toEqual([]);
+    expect(readdirSync(out)).toEqual([]);
+    rmSync(out, { recursive: true });
   });
   it("requires every corner inside the actual board area with a visible margin", () => {
     const area = { x0: 0, y0: 100, x1: 400, y1: 500 };

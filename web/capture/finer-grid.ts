@@ -16,89 +16,36 @@ import { decodeMessage } from "../../src/live/format.ts";
 import { unpackMessages, TICK_MS } from "../../src/live/snapshot.ts";
 import type { ClientInfo } from "../src/main.ts";
 import { RENDER_DELAY_MS } from "../src/buffer.ts";
+import { boardStill, requireBoard } from "./board-page.ts";
 import { addCaptureReaders, type ClientPage } from "./browser.ts";
 import type { Antwar3dApi } from "../src/board3d/main3d.ts";
-import { settle3DBoard, boundedCapture, boardPixelCheck } from "./colony-scale.ts";
-import { setTimeout as pause } from "node:timers/promises";
+import { settle3DBoard } from "./colony-scale.ts";
 import { imagePin, measurementTemplate, type ScaleImage } from "./finer-grid-measurements.ts";
 
 /** Readiness is paint, not a fixed number of immediate draws. Never advance the clock. */
-export async function prepareFinerGridFrame(client: ClientPage, board: "2d" | "3d", tick: number, scene: string) {
-  const frame = await client.frame(board !== "3d");
+export async function prepareFinerGridFrame(client: ClientPage, tick: number, scene: string) {
+  const frame = await client.frame(false);
   assert.equal(frame.playbackTick, tick, "capture moved from requested tick");
-  const primaryBoard = board === "3d" ? await settle3DBoard(client, tick, scene) : await settle2DBoard(client, tick, scene);
+  const primaryBoard = await settle3DBoard(client, tick, scene);
   return { frame, primaryBoard };
 }
 
-/** Same-tick Pixi draw/readback. Node's timer yields for async shader compilation;
- * page time, public camera and scene options are never changed by readiness.
- */
-export async function settle2DBoard(client: ClientPage, expectedTick: number, scene: string) {
-  const started = performance.now(), deadline = started + 20_000;
-  const read = async () => {
-    const pixels = await boundedCapture(client.page.evaluate(({ mapW, mapH, expectedTick }) => {
-      const api = window.__antwar;
-      const before = api.view();
-      const frame = api.frame();
-      if (frame.playbackTick !== expectedTick) throw new Error(`2D draw moved playback to ${frame.playbackTick}, expected ${expectedTick}`);
-      const after = api.view();
-      if (["ox", "oy", "tilePx"].some(key => before[key as keyof typeof before] !== after[key as keyof typeof after])) throw new Error("2D readiness moved camera");
-      const canvas = document.querySelector("canvas");
-      const gl = canvas?.getContext("webgl2");
-      if (!gl) throw new Error("2D primary canvas has no WebGL2 context");
-      const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
-      if (!width || !height) throw new Error("2D primary canvas has no drawable pixels");
-      const rgba = new Uint8Array(width * height * 4);
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-      const at = (x: number, y: number): [number, number, number, number] => {
-        const i = (y * width + x) * 4;
-        return [rgba[i]!, rgba[i + 1]!, rgba[i + 2]!, rgba[i + 3]!];
-      };
-      const a = window.__antwarCapture.boardArea(), area = { left: a.x0, top: a.y0, right: a.x1, bottom: a.y1 }, box = canvas!.getBoundingClientRect();
-      const samples: [number, number, number, number][] = [];
-      for (let y = 0; y < 12; y++) for (let x = 0; x < 16; x++) {
-        const [sx, sy] = api.tileToScreen(mapW * (0.08 + 0.84 * (x + 0.5) / 16), mapH * (0.08 + 0.84 * (y + 0.5) / 12));
-        if (sx < Math.max(0, area.left, box.left) || sx >= Math.min(innerWidth, area.right, box.right) || sy < Math.max(0, area.top, box.top) || sy >= Math.min(innerHeight, area.bottom, box.bottom)) continue;
-        samples.push(at(Math.floor((sx - box.left) * width / box.width), height - 1 - Math.floor((sy - box.top) * height / box.height)));
-      }
-      return { samples, background: at(0, height - 1) };
-    }, { mapW: client.info.mapW, mapH: client.info.mapH, expectedTick }), scene, Math.max(1, deadline - performance.now()));
-    return boardPixelCheck(pixels.samples, pixels.background);
-  };
-  const first = await read();
-  let last = first, attempts = 1;
-  while (!last.nonblank && performance.now() < deadline) {
-    await pause(Math.min(100, Math.max(0, deadline - performance.now())));
-    if (performance.now() >= deadline) break;
-    last = await read(); attempts++;
-  }
-  if (!last.nonblank) throw new Error(`${scene}: blank primary 2D board after ${attempts} draws; ${JSON.stringify({ first, last })}`);
-  return { first, last, attempts, elapsedMs: performance.now() - started, manualClockAdvanceMs: 0, playbackTick: expectedTick };
-}
+/** The board's whole-map button: "Whole board, from above" on the 3D page, "Whole board" where a page offers no view from above. */
+export const wholeBoardButton = (page: Pick<Page, "getByRole">) => page.getByRole("button", { name: /^Whole board(, from above)?$/ });
 
-type HomeView = { view: { ox: number; oy: number; tilePx: number }; camera: ReturnType<Antwar3dApi["camera"]> | null };
+type HomeView = { view: { ox: number; oy: number; tilePx: number }; camera: ReturnType<Antwar3dApi["camera"]> };
 export async function restoreFinerGridHome(page: Pick<Page, "evaluate">, initial: HomeView): Promise<void> {
-  await page.evaluate(({ view, camera }) => {
-    const api = window.__antwar;
-    if (camera) (api as Antwar3dApi).setView(camera.view);
-    else {
-      api.zoomAt(view.tilePx / api.view().tilePx, innerWidth / 2, innerHeight / 2);
-      const now = api.view();
-      api.panBy(view.ox - now.ox, view.oy - now.oy);
-    }
-  }, initial);
+  await page.evaluate((view) => { (window.__antwar as Antwar3dApi).setView(view); }, initial.camera.view);
 }
 export function assertReturnedHome(initial: HomeView, home: HomeView): void {
   for (const key of ["ox", "oy", "tilePx"] as const) {
     assert(Math.abs(home.view[key] - initial.view[key]) < 0.01, `returned home differs at ${key}`);
   }
-  if (initial.camera) {
-    assert(home.camera && home.camera.view === initial.camera.view, "returned home changed camera preset");
-    for (const key of ["alpha", "beta", "radius"] as const) {
-      assert(Math.abs(home.camera[key] - initial.camera[key]) < 0.01, `returned home differs at camera ${key}`);
-    }
-    assert(home.camera.target.every((v, i) => Math.abs(v - initial.camera!.target[i]!) < 0.01), "returned home changed camera target");
+  assert(home.camera.view === initial.camera.view, "returned home changed camera preset");
+  for (const key of ["alpha", "beta", "radius"] as const) {
+    assert(Math.abs(home.camera[key] - initial.camera[key]) < 0.01, `returned home differs at camera ${key}`);
   }
+  assert(home.camera.target.every((v, i) => Math.abs(v - initial.camera.target[i]!) < 0.01), "returned home changed camera target");
 }
 
 /** Keep raw values even on a failed check; do not turn a failed case into an empty result. */
@@ -242,7 +189,7 @@ const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 const ORIGIN = "http://localhost:4718";
 
 export async function captureFinerGridCase(browser: Browser, browserName: "chromium" | "webkit", dist: string, bytes: Uint8Array,
-  recording: ReturnType<typeof inspectRecording>, c: CaptureCase, board: "2d" | "3d", phase: string, out: string, device: "desktop" | "iphone15", scaleImages: ScaleImage[], detail = false, matchReferences = new Map<string, MatchReference>()) {
+  recording: ReturnType<typeof inspectRecording>, c: CaptureCase, phase: string, out: string, device: "desktop" | "iphone15", scaleImages: ScaleImage[], detail = false, matchReferences = new Map<string, MatchReference>()) {
   const context = await browser.newContext(device === "iphone15" ? devices["iPhone 15"] : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   await addCaptureReaders(context);
   const page = await context.newPage();
@@ -266,10 +213,10 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
   try {
     await page.clock.install({ time: 0 });
     await page.clock.pauseAt(1000);
-    await page.goto(`${ORIGIN}/index.html?recording=finer-grid&capture=1&tilt=0&board=${board}`);
+    await page.goto(`${ORIGIN}/index.html?recording=finer-grid&capture=1`);
     await page.waitForFunction(() => typeof window.__antwar !== "undefined", undefined, { timeout: 30_000 });
     const info = await Promise.race([
-      page.evaluate(() => window.__antwar.ready),
+      requireBoard(page),
       new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error("Board readiness timeout")), 30_000); timer.unref(); }),
     ]) as ClientInfo;
     capturedInfo = info;
@@ -281,7 +228,7 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
       close: () => context.close() };
     const antPositions = detail ? detourAnts(bytes, c.ticks) : null;
     const observe = async (tick: number, label: string, ant?: AntPoint) => {
-      const prepared = await prepareFinerGridFrame(client, board, tick, `${c.name}/${phase}/${board}/${label}`);
+      const prepared = await prepareFinerGridFrame(client, tick, `${c.name}/${phase}/${label}`);
       // These accessors do not draw. Preserve the successful primary-canvas readback until the screenshot.
       const state = await page.evaluate(ant => {
         const api = window.__antwar;
@@ -289,15 +236,17 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
         const area = { x0: Math.max(0, stage.x0), y0: Math.max(0, stage.y0), x1: Math.min(innerWidth, stage.x1), y1: Math.min(innerHeight, stage.y1) };
         const point = ant ? api.tileToScreen(ant.x, ant.y) : null;
         return { board: api.board(), nests: api.nests(), view: api.view(),
-          camera: "camera" in api ? (api as Antwar3dApi).camera() : null,
+          camera: (api as Antwar3dApi).camera(),
           detour: ant && point ? { ...ant, point, area, picked: api.antAt(...point) } : null };
       }, ant);
       const scale = await scaleContext(page, recording.setup.mapW, recording.setup.mapH, recording.setup.gridScale ?? 1);
-      const file = `${c.name}-${phase}-${device}-${board}-${tick}-${label}.png`;
-      const bytes = await page.screenshot({ path: join(out, file) });
+      const file = `${c.name}-${phase}-${device}-3d-${tick}-${label}.png`;
+      // A served older build can reload onto its 2D board at any point before here; then nothing is written.
+      const bytes = await boardStill(page, {});
+      await writeFile(join(out, file), bytes);
       const image = imagePin(file, bytes, scale.viewport.width, scale.viewport.height);
       if (c.kind === "map" && (label === "default" || label === "returned-home")) scaleImages.push({ image,
-        context: { map: c.name, phase, board, browser: browserName, device, tick, label }, scale });
+        context: { map: c.name, phase, board: "3d", browser: browserName, device, tick, label }, scale });
       assert(state.board?.tick === tick && state.nests.length, `Wrong/empty frame at requested tick ${tick}`);
       if (state.detour) assertVisibleDetour(state.detour.point, state.detour.area, state.detour.picked, state.detour.id);
       return { tick, file, image, label, scale, ...prepared, ...state };
@@ -326,12 +275,12 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
       const initial = await observe(tick, "default");
       observations.push(initial);
       if (c.kind === "map") {
-        const whole = page.getByRole("button", { name: "Whole board", exact: true });
+        const whole = wholeBoardButton(page);
         assert.equal(await whole.count(), 1, "Whole-board capture control is missing or ambiguous");
         await whole.click();
         observations.push(await observe(tick, "whole-board"));
         // Exercise the viewer's zoom/pan, then return to the saved initial home.
-        // 3D's view preset is its home; 2D restores its saved home through its public zoom/pan API.
+        // The view preset is the board's home.
         await page.evaluate(() => {
           window.__antwar.zoomAt(1.2, innerWidth / 2, innerHeight / 2);
           window.__antwar.panBy(24, 16);
@@ -342,9 +291,9 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
         await restoreFinerGridHome(page, initial);
         const home = await observe(tick, "returned-home");
         const homeCheck = returnedHomeEvidence(initial, home);
-        observations.push({ ...home, excursion, homeCheck, returnMethod: initial.camera ? "shipped 3D view preset" : "public zoom/pan restoring initial home" });
+        observations.push({ ...home, excursion, homeCheck, returnMethod: "shipped view preset" });
         if (homeCheck.failure) failures.push(`${tick}: ${homeCheck.failure}; ${JSON.stringify(homeCheck)}`);
-        const matchKey = `${c.name}/${device}/${board}/${tick}`;
+        const matchKey = `${c.name}/${device}/${tick}`;
         const reference = phase === "baseline" ? null : matchReferences.get(matchKey);
         const target = phase === "baseline" ? initial.scale.pixelsPerPhysicalTile[0]! : reference;
         if (target) {
@@ -355,7 +304,7 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
           observations.push({ ...best, label: "matched-zoom", matchedZoom: { reference, target: matched.target,
             actual: best.scale.pixelsPerPhysicalTile[0], difference: matched.difference, epsilonCssPx: matched.epsilonCssPx,
             at: "map centre; both projected physical-tile axes", attempts: matched.attempts.map(a => ({ image: a.image, scale: a.scale, view: a.view, camera: a.camera })) } });
-          scaleImages.push({ image: best.image, context: { map: c.name, phase, board, browser: browserName, device, tick, label: "matched-zoom" }, scale: best.scale,
+          scaleImages.push({ image: best.image, context: { map: c.name, phase, board: "3d", browser: browserName, device, tick, label: "matched-zoom" }, scale: best.scale,
             normalization: { target: { x: matched.target.x, y: matched.target.y }, baseline: reference ? { file: reference.file, sha256: reference.sha256 } : null } });
           if (phase === "baseline") matchReferences.set(matchKey, { ...best.scale.pixelsPerPhysicalTile[0]!, file: best.image.file, sha256: best.image.sha256 });
           // Reached zoom and target stay in the evidence. Size is judged from measured
@@ -363,7 +312,7 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
         } else {
           failures.push(`${tick}: missing baseline matched-zoom reference; no equal-scale comparison claimed`);
         }
-        if (device === "iphone15" && board === "3d") {
+        if (device === "iphone15") {
           await restoreFinerGridHome(page, initial);
           // A separately labelled viewer adjustment, never a replacement default/home view.
           // Shipped zoom/pan may clamp; an unreachable edge remains an explicit gap.
@@ -393,7 +342,7 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
   } catch (error) { failures.push(String(error)); }
   finally { await context.close(); }
   failures.push(...errors);
-  return { name: c.name, phase, board, browser: browser.version(), device, info: capturedInfo, recording, observations, failures };
+  return { name: c.name, phase, browser: browser.version(), device, info: capturedInfo, recording, observations, failures };
 }
 
 export async function runCapture(manifestPath: string, browserName: "chromium" | "webkit", out: string) {
@@ -411,12 +360,12 @@ export async function runCapture(manifestPath: string, browserName: "chromium" |
       const pin = phase === "baseline" ? c.baseline! : c.recording;
       const bytes = await readFile(resolve(root, pin.path));
       const recording = inspectRecording(bytes, pin, c);
-      for (const device of ["desktop", "iphone15"] as const) for (const board of ["2d", "3d"] as const) for (const detail of c.kind === "lake-detour" ? [false, true] : [false]) {
+      for (const device of ["desktop", "iphone15"] as const) for (const detail of c.kind === "lake-detour" ? [false, true] : [false]) {
         try {
-          const result = await captureFinerGridCase(browser, browserName, resolve(root, phase === "baseline" ? manifest.baselineDist : manifest.dist), bytes, recording, c, board, phase, out, device, scaleImages, detail, matchReferences);
+          const result = await captureFinerGridCase(browser, browserName, resolve(root, phase === "baseline" ? manifest.baselineDist : manifest.dist), bytes, recording, c, phase, out, device, scaleImages, detail, matchReferences);
           results.push(result);
-          failures.push(...result.failures.map(failure => `${c.name}/${phase}/${device}/${board}${detail ? "/detour-detail" : ""}: ${failure}`));
-        } catch (error) { failures.push(`${c.name}/${phase}/${device}/${board}: ${String(error)}`); }
+          failures.push(...result.failures.map(failure => `${c.name}/${phase}/${device}${detail ? "/detour-detail" : ""}: ${failure}`));
+        } catch (error) { failures.push(`${c.name}/${phase}/${device}: ${String(error)}`); }
       }
     }
   } finally {

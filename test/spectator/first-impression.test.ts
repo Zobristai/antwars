@@ -38,14 +38,10 @@ describe("the no-agent first-impression fixture", () => {
 
 describe("first-view wiring", () => {
   it("frames the fight lane at load and preserves current viewer rotation for the fall", () => {
-    for (const file of ["main.ts", "board3d/main3d.ts"]) {
-      const src = source(`web/src/${file}`);
-      expect(src).toContain("fightLane(");
-      if (file.includes("board3d")) {
-        expect(src).toContain("fallPose(camPose(),");
-        expect(src).not.toContain("fallPose(defaultPose(");
-      }
-    }
+    const src = source("web/src/board3d/main3d.ts");
+    expect(src).toContain("fightLane(");
+    expect(src).toContain("fallPose(camPose(),");
+    expect(src).not.toContain("fallPose(defaultPose(");
   });
 
   it("uses one 24 px gutter", () => {
