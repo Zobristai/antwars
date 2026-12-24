@@ -60,13 +60,13 @@ it("ignores failed or aborted status and never transfers an invite through redir
   expect(await liveLobbyDelay(lobbyId, null, controller.signal, async () => Response.json({ lobbyId, delaySeconds: 0 }))).toBeUndefined();
 });
 
-it("keeps legacy fallback and recording copy while all renderer paths receive selected-lobby delay", () => {
+it("keeps legacy fallback and recording copy while the board and the page without one receive selected-lobby delay", () => {
   expect(modeCopy("live", 2, false, "/", null, true).detail).toBe("300 s behind the match");
   expect(modeCopy("live", 2, false, "/", null, false).detail).toBe("60 s behind the match");
   expect(modeCopy("replay", 2, false, "/", null, true, 0)).toEqual(modeCopy("replay", 2, false, "/", null, true));
-  for (const [path, count] of [["../../web/src/main.ts", 2], ["../../web/src/board3d/main3d.ts", 1]] as const) {
+  for (const path of ["../../web/src/main.ts", "../../web/src/board3d/main3d.ts"]) {
     const text = readFileSync(new URL(path, import.meta.url), "utf8");
-    expect(text.match(/input\.storedId, head\.full!\.setup\.rated, input\.delaySeconds\)/g)).toHaveLength(count);
-    expect(text.match(/input\.storedId, board\.setup\.rated, input\.delaySeconds\)/g)).toHaveLength(count);
+    expect(text.match(/input\.storedId, head\.full!\.setup\.rated, input\.delaySeconds\)/g)).toHaveLength(1);
+    expect(text.match(/input\.storedId, board\.setup\.rated, input\.delaySeconds\)/g)).toHaveLength(1);
   }
 });

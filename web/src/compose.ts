@@ -104,14 +104,6 @@ export function ratingResultRows(rated: boolean | undefined, agents: readonly St
   });
 }
 
-/**
- * Whether tilt-shift starts on: off by default, so the board is sharp;
- * ?tilt=1 turns it on, and the bottom bar's switch still toggles it.
- */
-export function tiltOn(params: URLSearchParams): boolean {
-  return params.get("tilt") === "1";
-}
-
 /** The one screen scale for board text and badges: 1 at 1080p, recomputed on every resize. */
 export function screenScale(screenW: number): number {
   return screenW / 1920;

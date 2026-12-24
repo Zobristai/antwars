@@ -1,5 +1,5 @@
 /**
- * Real-time source for the bench timings only; it never feeds animation.
+ * Real-time source for the capture tools' timings only; it never feeds animation.
  * During capture Playwright's page.clock replaces performance.now(), so the
  * capture tool saves performance.now.bind(performance) as
  * window.__antwarRealNow in an init script registered BEFORE page.clock.install.

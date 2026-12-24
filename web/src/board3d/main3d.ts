@@ -7,8 +7,8 @@
  * Drawn: lit ground with relief carrying the territory, trails and the glowing front
  * (ground.ts); 3D ants with a walk cycle, and corpses (ants3d.ts); fights (effects3d.ts); the
  * nests and queens (nests.ts); a warm key light with shadows, a cool fill, bloom and vignette.
- * The marks' markers and the squads' badges are the 2D board's own
- * (web/src/words.ts, web/src/squads.ts), drawn on a transparent Pixi canvas
+ * The marks' markers and the squads' badges
+ * (web/src/words.ts, web/src/squads.ts) are drawn on a transparent Pixi canvas
  * over the 3D one that takes no pointer events, placed from the 3D camera's projection and re-placed
  * whenever the camera moves.
  *
@@ -37,7 +37,7 @@ import { Application, Ticker } from "pixi.js";
 import { streamQueens } from "../../../src/live/format.ts";
 import { openingBounds, openingPhase } from "../start-framing.ts";
 import { fitOpeningPose } from "./start-framing.ts";
-import { foundingAspect, foundingFrame, fitFoundingPose } from "./queen-framing.ts";
+import { foundingFrame, fitFoundingPose } from "./queen-framing.ts";
 import { ReplayFrames } from "../replay-frame.ts";
 import { Playback, QUEEN_FRAME_TILES, fallWindow, fallenNests, fallenQueenBox } from "../buffer.ts";
 import { createClock } from "../clock.ts";
@@ -71,9 +71,11 @@ import { FOV, MIN_RADIUS, antTiles, fallPose, lerpPose, pickNearest, poseAfterRe
 import { QualityController, TIERS, WINDOW, median, startTier } from "./quality.ts";
 import { onBoard } from "../terrain.ts";
 
-/** As the 2D board: internal resolution capped at a 2560 px long side, the next match looked for every 30 s, an 800 ms finale fade. */
+/** Internal resolution is capped at a 2560 px long side. */
 const MAX_INTERNAL_LONG_SIDE = 2560;
+/** After the result is shown, look for the next match this often. */
 const NEXT_MATCH_POLL_MS = 30_000;
+/** At the result the board's labels and badges fade out over this long, leaving the board and the result. */
 const FINALE_FADE_MS = 800;
 
 /** Exclude only the interval spent applying/rendering a reconnect snapshot.
@@ -90,7 +92,7 @@ export function createQualitySampler(quality: Pick<QualityController, "frame">) 
   };
 }
 
-/** The 3D board's capture API: the 2D board's, plus its camera. */
+/** The board's capture API: the page's, plus its camera. */
 export interface Antwar3dApi extends AntwarApi {
   /** Only on manually stepped 3D replays: one normal state/quality sample without painting. */
   clipSubstep?(): FrameResult;
@@ -136,7 +138,7 @@ export async function start3d(client: Client3d): Promise<void> {
   let resolution = internalResolution(w, h);
   const realNow: RealNow | null = window.__antwarRealNow ? realTimeSource() : null;
   const clock = createClock();
-  // Capture and bench read pixels back; a live viewer's frames do neither (the readback and a preserved buffer cost frame time).
+  // Capture reads pixels back; a live viewer's frames do neither (the readback and a preserved buffer cost frame time).
   const measuring = gpuReadback(params);
   const quality = new QualityController(startTier({ coarsePointer: matchMedia("(pointer: coarse)").matches, shortSide: Math.min(w, h) }));
   const sampleQuality = createQualitySampler(quality);
@@ -179,7 +181,7 @@ export async function start3d(client: Client3d): Promise<void> {
   setMatchColonies(colonyNamesOf(setup), document);
   const W = setup.mapW;
   const H = setup.mapH;
-  // The initial view frames the fight lane between the nests, as the 2D board's does.
+  // The initial view frames the fight lane between the nests.
   const scale = gridScale(setup);
   const lane = fightLane(setup);
 
@@ -198,7 +200,7 @@ export async function start3d(client: Client3d): Promise<void> {
         hoverAgent = agent;
         if (squadsRef) squadsRef.hovered = agent;
       },
-      // A live mark chosen in the log (as web/src/main.ts): its tooltip shows at its marker,
+      // A live mark chosen in the log: its tooltip shows at its marker,
       // and the camera turns on the mark's tile, keeping its angles and distance.
       focusMark: (id, tx, ty) => {
         if (!wordsRef || !squadsRef) return;
@@ -223,7 +225,7 @@ export async function start3d(client: Client3d): Promise<void> {
     },
     "3d",
   );
-  // The same live/recorded line as 2D, in the deck's legend.
+  // The live/recorded line, in the deck's legend.
   const mode = replay ? "replay" : "live";
   overlays.setMode(modeCopy(mode, head.full!.agents.length, false, location.pathname, input.storedId, head.full!.setup.rated, input.delaySeconds));
   overlays.setShare(input.share);
@@ -252,7 +254,6 @@ export async function start3d(client: Client3d): Promise<void> {
   const founding = head.full!.queens ? foundingFrame(W, H, (x, y) => ground.heightAt(x, y)) : null;
   const initialTilt = lanePose("tilted");
   if (founding) {
-    overlays.setBoardAspect(foundingAspect(founding, initialTilt));
     fitCam.resize(w, h, overlays.boardArea(w, h));
   }
   const fitted = new Map<ViewName, { key: string; pose: Pose }>();
@@ -420,7 +421,7 @@ export async function start3d(client: Client3d): Promise<void> {
   };
   applyTier();
 
-  // The 2D board's markers and badges, on a transparent Pixi canvas over the 3D one that takes no pointer events.
+  // The marks' markers and the squads' badges, on a transparent Pixi canvas over the 3D one that takes no pointer events.
   const pixi = new Application();
   await pixi.init({ width: w, height: h, backgroundAlpha: 0, preference: "webgl", antialias: false, autoStart: false, resolution, autoDensity: true });
   pixi.ticker.stop();
@@ -550,9 +551,7 @@ export async function start3d(client: Client3d): Promise<void> {
     return `${head} · tier ${quality.tier}${overlay}`;
   };
 
-  // Hover and tap: the 2D board's wiring (web/src/main.ts antAt, pickAnt and the
-  // canvas listeners), copied rather than shared, since the 2D side is owned separately. Only the ant
-  // test differs: ants are found where they appear on screen, within 1.2 tiles at the zoom there.
+  // Hover and tap: ants are found where they appear on screen, within 1.2 tiles at the zoom there.
   /** Screen px per tile at a tile point, along the ground's x axis. */
   const tilePxAt = (tx: number, ty: number) => {
     const [ax, ay] = toScreen(tx, ty);
@@ -782,7 +781,7 @@ export async function start3d(client: Client3d): Promise<void> {
     if (board?.result) endedAt ??= frames.time;
     else endedAt = null;
     words.layer.alpha = squads.layer.alpha = cues.layer.alpha = cues.aboveBadges.alpha = endedAt === null ? 1 : Math.max(0, 1 - (frames.time - endedAt) / FINALE_FADE_MS);
-    // Hover and tap details, as on the 2D board: the page's tooltips, above every panel, until the finale.
+    // Hover and tap details: the page's tooltips, above every panel, until the finale.
     const tipsOn = overlaysOn && wordsOn && endedAt === null;
     const markTip = tipsOn ? words.tipContent() : null;
     if (markTip) overlays.tips.mark.show(markTip, { w, h });
@@ -866,7 +865,6 @@ export async function start3d(client: Client3d): Promise<void> {
     frame: (render) => step(render ?? true),
     ...(capture && replay ? { clipSubstep: () => step(false, true) } : {}),
     setOptions(o) {
-      // tilt (tilt-shift) and cvd are 2D board effects; the 3D board ignores them.
       if (o.trails !== undefined) ground.plugin.values.trails = o.trails ? 1 : 0;
       if (o.front !== undefined) ground.plugin.values.front = o.front ? 1 : 0;
       if (o.ants !== undefined) ants.setVisible(o.ants);
@@ -931,7 +929,7 @@ export async function start3d(client: Client3d): Promise<void> {
     queenCues: () => cues.placed,
     zoomAt: (f) => (cam.radius = Math.min(cam.upperRadiusLimit ?? Infinity, Math.max(cam.lowerRadiusLimit ?? 0, cam.radius / f))),
     panBy(dx, dy) {
-      // As the 2D board's panBy: the board moves with the drag. Screen px become ground tiles at the target, along the
+      // The board moves with the drag. Screen px become ground tiles at the target, along the
       // camera's forward on the ground (fx, fz) and its right (fz, -fx).
       const k = (2 * cam.radius * Math.tan(FOV / 2)) / h;
       const fx = -Math.cos(cam.alpha);
@@ -947,7 +945,7 @@ export async function start3d(client: Client3d): Promise<void> {
     },
     playback: () => ({ resets: playback.resets, newestTick: playback.newestTick }),
     recording: () => input.recording ? { stats: input.recording.stats, complete: input.recording.complete, lastTick: input.lastTick, time: input.recording.time, error: input.recording.error?.message ?? null } : null,
-    options: () => ({ tilt: false, trails: ground.plugin.values.trails === 1, markLabels: words.labelsVisible }),
+    options: () => ({ trails: ground.plugin.values.trails === 1, markLabels: words.labelsVisible }),
     board: () => {
       const b = frame.board;
       return b ? { tick: frame.tick, held: [...b.held] as [number, number], overrun: [...b.overrun] as [number, number], deaths: [...b.deaths] as [number, number], winner: b.result?.winner ?? null, ended: b.result !== null, intents: b.agents.map((a) => a.intent) } : null;

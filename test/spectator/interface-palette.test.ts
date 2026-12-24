@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { CLEAR_RGB } from "../../web/src/board3d/ground.ts";
 
 const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
-const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
 const token = (name: string) => new RegExp(`--aw-${name}:\\s*([^;]+);`).exec(html)![1]!.trim();
 const rgb = (hex: string) => hex.slice(1).match(/../g)!.map(v => parseInt(v, 16));
 const luminance = (channels: number[]) => channels.map(v => v / 255)
@@ -16,8 +15,7 @@ const contrast = (a: number[], b: number[]) => {
 };
 
 describe("matching interface palette", () => {
-  it("keeps page, Pixi clear and 3D clear in the same sRGB representation", () => {
-    expect(main).toContain(`background: "${token("bg")}"`);
+  it("keeps page and 3D clear in the same sRGB representation", () => {
     expect(CLEAR_RGB).toEqual(rgb(token("bg")).map(v => v / 255));
   });
 
