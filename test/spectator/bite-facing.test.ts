@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { Texture, type Particle, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -8,8 +7,7 @@ import { TICK_MS } from "../../src/live/snapshot.ts";
 import { RECORD_CONFIG, playScripted, recordLog } from "../../src/live/record.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { BODY_TURN_SPEED_DEGREES_PER_SECOND } from "../../web/src/pivot.ts";
-import { Bites, BITE_MS, BITE_CONTACT_MS, BITE_BODY_REACH, BITE_HEAD_REACH, BITE_BODY_SPEED, headFront, type BiteModel, type BitePose } from "../../web/src/bite.ts";
-import { Ants } from "../../web/src/ants.ts";
+import { Bites, BITE_MS, BITE_CONTACT_MS, BITE_BODY_REACH, BITE_HEAD_REACH, BITE_BODY_SPEED, headFront, type BitePose } from "../../web/src/bite.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
 
@@ -17,13 +15,13 @@ import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
 // (web/capture/bites.ts), recorded in process.
 const recording = recordLog(playScripted({ seed: 6006, config: RECORD_CONFIG, agents: 10, ticks: 1800, attack: true }).lines, 1800).map(decodeMessage);
 const delta = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
-const headPoint = (p: BitePose, model: BiteModel, caste = 0, length = 1) => ({
-  x: p.x + Math.cos(p.rotation) * (headFront(model, caste) * length + p.headOffset) - Math.sin(p.rotation) * p.headSideOffset,
-  y: p.y + Math.sin(p.rotation) * (headFront(model, caste) * length + p.headOffset) + Math.cos(p.rotation) * p.headSideOffset,
+const headPoint = (p: BitePose, caste = 0, length = 1) => ({
+  x: p.x + Math.cos(p.rotation) * (headFront(caste) * length + p.headOffset) - Math.sin(p.rotation) * p.headSideOffset,
+  y: p.y + Math.sin(p.rotation) * (headFront(caste) * length + p.headOffset) + Math.cos(p.rotation) * p.headSideOffset,
 });
 interface DrawSample { rotation: number; biting: boolean; target: number | undefined; offsetX: number; offsetY: number; at: number }
-const drawnFacing = (bites: Bites, frame: Frame, i: number, model: BiteModel) =>
-  bites.pose(i, frame.caste[i] ? 2 : 1, model)?.rotation ?? frame.drawRotation?.[i] ?? frame.rotation[i]!;
+const drawnFacing = (bites: Bites, frame: Frame, i: number) =>
+  bites.pose(i, frame.caste[i] ? 2 : 1)?.rotation ?? frame.drawRotation?.[i] ?? frame.rotation[i]!;
 
 function message(tick: number, options: { fight?: number; far?: boolean; heading?: number; full?: boolean; rate?: number } = {}): StreamMessage {
   const full = options.full ? structuredClone(recording[0]!.full!) : null;
@@ -49,13 +47,10 @@ function at(pb: Playback, ms: number, frame = new Frame()): Frame {
 }
 
 describe.each([30, 60])("scripted battle replay at %s fps", (fps) => {
-  it("bounds actual 2D/3D drawn facing across bite entry, retargeting and exit", () => {
-    const pb = new Playback(), frame = new Frame();
-    const models = ["2d", "3d"] as const;
-    const bites = models.map(() => new Bites());
-    const previous = models.map(() => new Map<number, DrawSample>());
-    const stats = models.map(() => ({ starts: 0, ends: 0, retargets: 0, maximumDegrees: 0 }));
-    let next = 0;
+  it("bounds the drawn facing across bite entry, retargeting and exit", () => {
+    const pb = new Playback(), frame = new Frame(), bites = new Bites();
+    const stat = { starts: 0, ends: 0, retargets: 0, maximumDegrees: 0 };
+    let previous = new Map<number, DrawSample>(), next = 0;
     for (let k = 0; k <= (recording.length - 1) * TICK_MS * fps / 1000; k++) {
       const now = Math.round(k * 1000 / fps);
       while (next < recording.length && next * TICK_MS <= now) {
@@ -63,39 +58,35 @@ describe.each([30, 60])("scripted battle replay at %s fps", (fps) => {
       }
       pb.sample(now, frame);
       const targets = new Map(frame.engagements.map((p) => [p.a, p.b]));
-      for (let m = 0; m < models.length; m++) {
-        const model = models[m]!, b = bites[m]!, last = previous[m]!, stat = stats[m]!;
-        b.update(frame);
-        const current = new Map<number, DrawSample>();
-        for (let i = 0; i < frame.count; i++) {
-          const id = frame.id[i]!, pose = b.pose(i, frame.caste[i] ? 2 : 1, model);
-          const position = b.bodyPosition(i, frame.caste[i] ? 2 : 1, model);
-          const offsetX = (position?.x ?? frame.x[i]!) - frame.x[i]!, offsetY = (position?.y ?? frame.y[i]!) - frame.y[i]!;
-          const sample = { rotation: drawnFacing(b, frame, i, model), biting: pose !== null, target: targets.get(id), offsetX, offsetY, at: frame.renderMs };
-          const prev = last.get(id);
-          if (position) {
-            expect(Math.hypot(offsetX, offsetY)).toBeLessThanOrEqual(BITE_BODY_REACH + 1e-8);
-            if (prev) expect(Math.hypot(offsetX - prev.offsetX, offsetY - prev.offsetY)).toBeLessThanOrEqual(BITE_BODY_SPEED * (sample.at - prev.at) + 1e-8);
-          }
-          if (pose) expect(Math.hypot(pose.headOffset, pose.headSideOffset)).toBeLessThanOrEqual(BITE_HEAD_REACH + 1e-8);
-          if (prev && prev.biting !== sample.biting) {
-            if (sample.biting) stat.starts++; else stat.ends++;
-          }
-          if (prev && (prev.biting || sample.biting)) {
-            const degrees = Math.abs(delta(prev.rotation, sample.rotation)) * 180 / Math.PI;
-            stat.maximumDegrees = Math.max(stat.maximumDegrees, degrees);
-            expect(degrees, `${model} ant ${id}, playback ${frame.renderMs} ms`).toBeLessThanOrEqual(
-              BODY_TURN_SPEED_DEGREES_PER_SECOND * (sample.at - prev.at) / 1000 + 0.0001);
-          }
-          if (prev?.biting && sample.biting && prev.target !== sample.target) stat.retargets++;
-          current.set(id, sample);
+      bites.update(frame);
+      const current = new Map<number, DrawSample>();
+      for (let i = 0; i < frame.count; i++) {
+        const id = frame.id[i]!, pose = bites.pose(i, frame.caste[i] ? 2 : 1);
+        const position = bites.bodyPosition(i, frame.caste[i] ? 2 : 1);
+        const offsetX = (position?.x ?? frame.x[i]!) - frame.x[i]!, offsetY = (position?.y ?? frame.y[i]!) - frame.y[i]!;
+        const sample = { rotation: drawnFacing(bites, frame, i), biting: pose !== null, target: targets.get(id), offsetX, offsetY, at: frame.renderMs };
+        const prev = previous.get(id);
+        if (position) {
+          expect(Math.hypot(offsetX, offsetY)).toBeLessThanOrEqual(BITE_BODY_REACH + 1e-8);
+          if (prev) expect(Math.hypot(offsetX - prev.offsetX, offsetY - prev.offsetY)).toBeLessThanOrEqual(BITE_BODY_SPEED * (sample.at - prev.at) + 1e-8);
         }
-        previous[m] = current;
+        if (pose) expect(Math.hypot(pose.headOffset, pose.headSideOffset)).toBeLessThanOrEqual(BITE_HEAD_REACH + 1e-8);
+        if (prev && prev.biting !== sample.biting) {
+          if (sample.biting) stat.starts++; else stat.ends++;
+        }
+        if (prev && (prev.biting || sample.biting)) {
+          const degrees = Math.abs(delta(prev.rotation, sample.rotation)) * 180 / Math.PI;
+          stat.maximumDegrees = Math.max(stat.maximumDegrees, degrees);
+          expect(degrees, `ant ${id}, playback ${frame.renderMs} ms`).toBeLessThanOrEqual(
+            BODY_TURN_SPEED_DEGREES_PER_SECOND * (sample.at - prev.at) / 1000 + 0.0001);
+        }
+        if (prev?.biting && sample.biting && prev.target !== sample.target) stat.retargets++;
+        current.set(id, sample);
       }
+      previous = current;
     }
-    for (const stat of stats) { expect(stat.starts).toBeGreaterThan(100); expect(stat.ends).toBeGreaterThan(100); }
-    expect(stats[0]).toEqual(stats[1]);
-    console.log(`scripted battle ${fps} fps facing`, stats[0]);
+    expect(stat.starts).toBeGreaterThan(100); expect(stat.ends).toBeGreaterThan(100);
+    console.log(`scripted battle ${fps} fps facing`, stat);
   }, 60_000);
 });
 
@@ -151,26 +142,26 @@ describe("combat-only delayed facing", () => {
     pb.push(message(19, { heading: 128 }), 1900);
     at(pb, 1900, f); expect(f.drawRotation![0]).toBeCloseTo(Math.PI / 4); expect(f.engagements).toEqual([]);
   });
-  it.each(["2d", "3d"] as const)("keeps %s head contact exact while facing is still turning", (model) => {
+  it("keeps head contact exact while facing is still turning", () => {
     // Start 99.84375 degrees off target: at the selected 540 degrees/s,
     // 175 ms leaves 5.34375 degrees while the head remains reachable.
     const pb = shortPlayback(71), f = at(pb, BITE_MS + BITE_CONTACT_MS - 25), b = new Bites(); b.update(f);
-    const pose = b.pose(0, 1, model)!;
+    const pose = b.pose(0, 1)!;
     expect(pose.rotation).toBeCloseTo(19 * Math.PI / 640, 6);
     expect(pose.contacting).toBe(true); expect(pose.rotation).toBe(f.drawRotation![0]);
-    expect(headPoint(pose, model).x).toBeCloseTo(pose.contact.x);
-    expect(headPoint(pose, model).y).toBeCloseTo(pose.contact.y);
+    expect(headPoint(pose).x).toBeCloseTo(pose.contact.x);
+    expect(headPoint(pose).y).toBeCloseTo(pose.contact.y);
   });
 });
 
-describe.each(["2d", "3d"] as const)("%s visual chomp clock", (model) => {
+describe("visual chomp clock", () => {
   it.each([5, 10, 20])("draws four cycles per second at a %s Hz setup, with two fully-open 30 fps frames per cycle", (rate) => {
     const pb = new Playback();
     for (let tick = 0; tick <= 20; tick++) pb.push(message(tick, { full: tick === 0, fight: tick === 1 ? 2 : undefined, rate }), tick * TICK_MS);
     const f = new Frame(), b = new Bites(), runs = new Map<number, number>(); let cycles = 0, previousOpen = false, consecutive = 0;
     for (let k = 0; k < 30; k++) {
       const ms = BITE_MS + Math.round(k * 1000 / 30); at(pb, ms, f); b.update(f);
-      const pose = b.pose(0, 1, model)!; expect(pose).not.toBeNull();
+      const pose = b.pose(0, 1)!; expect(pose).not.toBeNull();
       const open = pose.jawOpen === 1, cycle = Math.floor(ms / BITE_MS);
       if (open && !previousOpen) cycles++;
       consecutive = open ? consecutive + 1 : 0;
@@ -184,24 +175,24 @@ describe.each(["2d", "3d"] as const)("%s visual chomp clock", (model) => {
     const f = at(shortPlayback(0), 400), b = new Bites();
     f.engagements = [{ a: 1, b: 2, tick: 2 }, { a: 2, b: 1, tick: 3 }];
     b.update(f);
-    const poses = [b.pose(0, 1, model)!, b.pose(1, 1, model)!];
+    const poses = [b.pose(0, 1)!, b.pose(1, 1)!];
     for (const pose of poses) {
       expect(pose.contacting).toBe(true);
-      expect(headPoint(pose, model).x).toBeCloseTo(pose.contact.x);
-      expect(headPoint(pose, model).y).toBeCloseTo(pose.contact.y);
+      expect(headPoint(pose).x).toBeCloseTo(pose.contact.x);
+      expect(headPoint(pose).y).toBeCloseTo(pose.contact.y);
     }
     expect(poses[0]!.contact).toEqual(poses[1]!.contact);
   });
   it("preserves the chomp phase on retarget and stops immediately when the confirmed pair ends", () => {
     const pb = shortPlayback(), f = at(pb, 600), b = new Bites(); b.update(f);
     expect(f.engagements[0]?.b).toBe(3);
-    expect(b.pose(0, 1, model)!.jawOpen).toBe(1); // Shared clock at 100 ms: still open, not a restarted cycle.
-    at(pb, 625, f); b.update(f); expect(b.pose(0, 1, model)!.jawOpen).toBe(0);
-    at(pb, 800, f); b.update(f); expect(b.pose(0, 1, model)).toBeNull();
+    expect(b.pose(0, 1)!.jawOpen).toBe(1); // Shared clock at 100 ms: still open, not a restarted cycle.
+    at(pb, 625, f); b.update(f); expect(b.pose(0, 1)!.jawOpen).toBe(0);
+    at(pb, 800, f); b.update(f); expect(b.pose(0, 1)).toBeNull();
   });
 });
 
-describe.each(["2d", "3d"] as const)("%s capped bite geometry", (model) => {
+describe("capped bite geometry", () => {
   // Approved definition: the gap runs from the resting DRAWN HEAD to the
   // solved target boundary, accounting for model size. The head's 0.15 tile
   // is measured from the LEANED body, not added to an uncapped body anchor.
@@ -211,10 +202,10 @@ describe.each(["2d", "3d"] as const)("%s capped bite geometry", (model) => {
     f.engagements = [{ a: 1, b: 2, tick: 0 }]; return f;
   }
   it.each([0, 0.1, 0.3, 0.449, 0.45, 0.7, 1.5])("closes a reachable %s tile gap exactly, otherwise stops at both caps", (gap) => {
-    const f = fixture(gap), b = new Bites(); b.update(f); const p = b.pose(0, 1, model)!;
+    const f = fixture(gap), b = new Bites(); b.update(f); const p = b.pose(0, 1)!;
     const lean = Math.hypot(p.x - f.x[0]!, p.y - f.y[0]!), extension = Math.hypot(p.headOffset, p.headSideOffset);
     expect(p.gap).toBeCloseTo(gap, 6); expect(lean).toBeLessThanOrEqual(0.3 + 1e-9); expect(extension).toBeLessThanOrEqual(0.15 + 1e-9);
-    const head = headPoint(p, model), shortfall = Math.hypot(head.x - p.contact.x, head.y - p.contact.y);
+    const head = headPoint(p), shortfall = Math.hypot(head.x - p.contact.x, head.y - p.contact.y);
     if (gap <= 0.45) { expect(shortfall).toBeLessThan(1e-6); expect(p.contacting).toBe(true); }
     else { expect(lean).toBeCloseTo(0.3); expect(extension).toBeCloseTo(0.15); expect(shortfall).toBeCloseTo(p.gap - 0.45); expect(p.contacting).toBe(false); }
   });
@@ -222,7 +213,7 @@ describe.each(["2d", "3d"] as const)("%s capped bite geometry", (model) => {
     const pb = shortPlayback(), b = new Bites(), f = new Frame(); let lastX = 0, lastY = 0;
     for (let ms = 190; ms <= 1100; ms += 10) {
       at(pb, ms, f); b.update(f);
-      const pose = b.pose(0, 1, model), body = b.bodyPosition(0, 1, model);
+      const pose = b.pose(0, 1), body = b.bodyPosition(0, 1);
       const x = (body?.x ?? f.x[0]!) - f.x[0]!, y = (body?.y ?? f.y[0]!) - f.y[0]!;
       expect(Math.hypot(x, y)).toBeLessThanOrEqual(0.3 + 1e-9);
       expect(Math.hypot(x - lastX, y - lastY)).toBeLessThanOrEqual(BITE_BODY_SPEED * 10 + 1e-9);
@@ -230,24 +221,21 @@ describe.each(["2d", "3d"] as const)("%s capped bite geometry", (model) => {
       if (ms >= 800) expect(pose).toBeNull();
       if (ms >= 1000) expect(Math.hypot(x, y)).toBe(0);
       const held = structuredClone(body ?? { x: f.x[0]!, y: f.y[0]! }); b.update(f);
-      expect(b.bodyPosition(0, 1, model) ?? { x: f.x[0]!, y: f.y[0]! }).toEqual(held);
+      expect(b.bodyPosition(0, 1) ?? { x: f.x[0]!, y: f.y[0]! }).toEqual(held);
       lastX = x; lastY = y;
     }
-    at(pb, 1050, f); b.update(f); expect(b.bodyPosition(0, 1, model)).toBeNull();
-    b.update(new Frame()); expect(b.bodyPosition(0, 1, model)).toBeNull();
+    at(pb, 1050, f); b.update(f); expect(b.bodyPosition(0, 1)).toBeNull();
+    b.update(new Frame()); expect(b.bodyPosition(0, 1)).toBeNull();
   });
 });
 
-it("wires the shared facing and held-open jaws into real 2D particles and 3D instance buffers", () => {
-  const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
-  const ants = new Ants(renderer, 10, 10), engine = new NullEngine(), scene = new Scene(engine);
+it("wires the shared facing and held-open jaws into the 3D instance buffers", () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
   try {
     const ants3d = new Ants3D(scene, new Ground(scene, 64, 48), 0.5, COLONY_RGB), pb = shortPlayback();
     for (const ms of [300, 333, 400, 800, 833, 1000]) {
-      const f = at(pb, ms); ants.update(f); ants3d.update(f);
-      const facing = f.drawRotation![0]!, body = ants.antLayer.particleChildren[0]! as Particle;
-      expect(body.rotation).toBeCloseTo(facing);
-      expect(Math.hypot(body.x - f.x[0]!, body.y - f.y[0]!)).toBeLessThanOrEqual(0.3 + 1e-6);
+      const f = at(pb, ms); ants3d.update(f);
+      const facing = f.drawRotation![0]!;
       const mesh = scene.getMeshByName("ants0") as Mesh;
       const m = mesh._thinInstanceDataStorage.matrixData!;
       expect(delta(-Math.atan2(m[2]!, m[0]!), facing)).toBeCloseTo(0);

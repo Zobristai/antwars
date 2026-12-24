@@ -166,7 +166,13 @@ export function airFights(frame: Frame): Map<string, AirFight> {
 const smooth = (t: number) => t * t * (3 - 2 * t);
 /** Soldier body length relative to a worker on both boards. */
 export const SOLDIER_SCALE = 2;
-export const headFront = (model: BiteModel, caste: number) => model === "2d" ? (caste ? 20.3 : 22.8) / 64 : caste ? 0.41 : 0.37;
+/** How far a drawn head reaches ahead of its body's centre, as a share of the body's length. Naming a model is only for the 2D drawing. */
+export function headFront(caste: number): number;
+export function headFront(model: BiteModel, caste: number): number;
+export function headFront(...args: [caste: number] | [model: BiteModel, caste: number]): number {
+  const [model, caste] = args.length === 1 ? ["3d", args[0]] as const : args;
+  return model === "2d" ? (caste ? 20.3 : 22.8) / 64 : caste ? 0.41 : 0.37;
+}
 
 /** Stateless in playback time: a shared 250 ms visual clock keeps reciprocal
  * heads in phase. Confirmed pairs alone gate biting, without resetting the
@@ -380,7 +386,10 @@ export class Bites {
     return this.poses.get(id) ?? null;
   }
 
-  publishContacts(workerLength: number, model: BiteModel, lifts?: ReadonlyMap<number, number>): void {
+  publishContacts(workerLength: number, lifts?: ReadonlyMap<number, number>): void;
+  publishContacts(workerLength: number, model: BiteModel, lifts?: ReadonlyMap<number, number>): void;
+  publishContacts(workerLength: number, modelOrLifts?: BiteModel | ReadonlyMap<number, number>, modelLifts?: ReadonlyMap<number, number>): void {
+    const [model, lifts] = typeof modelOrLifts === "string" ? [modelOrLifts, modelLifts] as const : ["3d", modelOrLifts] as const;
     if (!this.frame) return;
     const pairs: [number, number][] = [];
     drawnContacts.set(this.frame, { renderMs: this.frame.renderMs, points: this.contacts(workerLength, model, pairs), pairs, workerLength, lifts,
@@ -388,7 +397,7 @@ export class Bites {
   }
 
   /** The contacts of ants biting a queen, on her ring, this frame. */
-  queenContacts(workerLength: number, model: BiteModel): readonly { x: number; y: number }[] {
+  queenContacts(workerLength: number, model: BiteModel = "3d"): readonly { x: number; y: number }[] {
     this.build(workerLength, model);
     const out: { x: number; y: number }[] = [];
     for (const id of this.queenPairs.keys()) {
@@ -399,7 +408,10 @@ export class Bites {
   }
 
   /** pairs, when given, receives each contact's biting pair (attacker, target), index-aligned with the contacts. */
-  contacts(workerLength: number, model: BiteModel, pairs?: [number, number][]): readonly { x: number; y: number }[] {
+  contacts(workerLength: number, pairs?: [number, number][]): readonly { x: number; y: number }[];
+  contacts(workerLength: number, model: BiteModel, pairs?: [number, number][]): readonly { x: number; y: number }[];
+  contacts(workerLength: number, modelOrPairs?: BiteModel | [number, number][], modelPairs?: [number, number][]): readonly { x: number; y: number }[] {
+    const [model, pairs] = typeof modelOrPairs === "string" ? [modelOrPairs, modelPairs] as const : ["3d", modelOrPairs] as const;
     this.build(workerLength, model);
     const out: { x: number; y: number }[] = [];
     for (const [id, p] of this.poses) if (p.contacting && !this.queenPairs.has(id)) {

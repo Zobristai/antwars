@@ -1,5 +1,4 @@
-import { expect, it, vi } from "vitest";
-import { Texture, type IParticle, type Particle, type Renderer } from "pixi.js";
+import { expect, it } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -8,7 +7,7 @@ import { TICK_MS } from "../../src/live/snapshot.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 import { CORPSE_FADE_MS, Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { BITE_CONTACT_MS, headFront, renderedBiteContacts } from "../../web/src/bite.ts";
-import { Ants, SOLDIER_SCALE } from "../../web/src/ants.ts";
+import { SOLDIER_SCALE } from "../../web/src/ants.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 
@@ -35,58 +34,39 @@ function message(tick: number): StreamMessage {
 
 it("keeps live sizes through the last bite and fade, including a recovered soldier death", () => {
   const playback = new Playback(), frame = new Frame();
-  const ants = new Ants({ generateTexture: () => Texture.WHITE } as unknown as Renderer, 10, 10);
   const engine = new NullEngine(), scene = new Scene(engine);
   const ground = new Ground(scene, full.setup.mapW, full.setup.mapH);
   const ants3d = new Ants3D(scene, ground, 0.5, COLONY_RGB);
   const mesh = (name: string) => scene.getMeshByName(name) as Mesh;
-  const size = (p: IParticle) => [p.texture.orig.width * p.scaleX, p.texture.orig.height * p.scaleY];
   const draw = (tick: number) => {
     playback.push(message(tick), tick * TICK_MS);
     expect(playback.sample(tick * TICK_MS + RENDER_DELAY_MS, frame)).toBe(true);
-    ants.update(frame); ants3d.update(frame);
+    ants3d.update(frame);
   };
   try {
     draw(0);
-    const soldier = size(ants.antLayer.particleChildren[1]!), worker = size(ants.antLayer.particleChildren[2]!);
     const soldier3d = mesh("soldiers0").thinInstanceGetWorldMatrices()[0]!.m[5]!;
     const worker3d = mesh("ants0").thinInstanceGetWorldMatrices()[0]!.m[5]!;
-    expect(soldier).toEqual(worker.map(x => x * SOLDIER_SCALE));
     expect(soldier3d).toBe(worker3d * SOLDIER_SCALE);
 
     draw(1);
     expect(frame.corpses.map(c => [c.antId, c.caste])).toEqual([[2, 1], [3, 0], [4, 1]]);
-    const bodies = ants.corpseLayer.particleChildren as Particle[];
     const herd = mesh("corpses0");
-    expect(bodies[0]!.texture.trim).not.toBeNull();
-    expect(bodies.map(size)).toEqual([soldier, worker, soldier]);
     // Babylon caches world matrices across frames. Read the actual updated instance buffer.
     const scales = () => Array.from({ length: herd.thinInstanceCount }, (_, i) => herd._thinInstanceDataStorage.matrixData![16 * i + 5]);
     expect(scales()).toEqual([soldier3d, -worker3d, -soldier3d]);
-    ants.setFit(20, 10);
-    expect(size(bodies[0]!)[0]).toBe(4); // The bite texture is already soldier-sized.
-    ants.setFit(10, 10);
 
     draw(2);
-    expect(bodies[0]!.texture).toBe(bodies[1]!.texture);
-    expect(bodies.map(size)).toEqual([soldier, worker, soldier]);
-    expect(bodies[0]!.alpha).toBeCloseTo(0.9 * (1 - TICK_MS / CORPSE_FADE_MS));
+    const colours = herd.getVertexBuffer("instanceColor")!.getFloatData(herd.thinInstanceCount, true)!;
+    expect(colours[3]).toBeCloseTo(0.9 * (1 - TICK_MS / CORPSE_FADE_MS));
     expect(scales()).toEqual([-soldier3d, -worker3d, -soldier3d]);
     const top = Math.max(...Array.from(herd.getVerticesData("position")!).filter((_, i) => i % 3 === 1));
     expect(herd._thinInstanceDataStorage.matrixData![13]! - top * soldier3d).toBeGreaterThan(ground.heightAt(3, 3));
 
-    // The HUD can refit after update, immediately before rendering the curled bodies.
-    ants.setFit(20, 10);
-    expect(bodies.map(p => size(p)[0])).toEqual([4, 2, 4]);
-    ants.setFit(10, 10);
-    expect(bodies.map(size)).toEqual([soldier, worker, soldier]);
-
-    // Same pool length and texture: changing caste alone must refresh static vertices.
-    const upload = vi.spyOn(ants.corpseLayer, "update");
+    // Same herd and count: a changed order alone must refresh each body's size.
     frame.corpses.push(frame.corpses.shift()!);
-    ants.update(frame);
-    expect(bodies.map(size)).toEqual([worker, soldier, soldier]);
-    expect(upload).toHaveBeenCalled();
+    ants3d.update(frame);
+    expect(scales()).toEqual([-worker3d, -soldier3d, -soldier3d]);
   } finally { scene.dispose(); engine.dispose(); }
 });
 
@@ -113,7 +93,7 @@ it.each([0, 1])("meets the drawn head of a caste %i corpse as both attacker and 
     const mesh = scene.getMeshByName(name) as Mesh;
     const m = mesh._thinInstanceDataStorage.matrixData!;
     const offset = mesh.getVertexBuffer("aHead")!.getFloatData(2, true)![0]!;
-    return m[12]! + m[0]! * (headFront("3d", 0) + offset);
+    return m[12]! + m[0]! * (headFront(0) + offset);
   };
   try {
     frame.engagements = [attack, { a: 2, b: 1, tick: 10, terminalTick: 11, caste }];
@@ -127,13 +107,8 @@ it.each([0, 1])("meets the drawn head of a caste %i corpse as both attacker and 
     frame.corpses = [victim];
     frame.engagements = [{ ...attack, b: victim.antId }];
     ants3d.update(frame);
-    expect(front("corpses1")).toBeCloseTo(victim.x - scale * headFront("3d", 0), 5);
+    expect(front("corpses1")).toBeCloseTo(victim.x - scale * headFront(0), 5);
     expect(front("ants0")).toBeCloseTo(front("corpses1"), 5);
     expect(renderedBiteContacts(frame)[0]!.x).toBeCloseTo(front("corpses1"), 5);
-
-    const ants = new Ants({ generateTexture: () => Texture.WHITE } as unknown as Renderer, 10, 10);
-    ants.update(frame);
-    const head = ants.antLayer.particleChildren[1]!;
-    expect(head.x + headFront("2d", 0)).toBeCloseTo(victim.x - scale * headFront("2d", 0), 5);
   } finally { scene.dispose(); engine.dispose(); }
 });

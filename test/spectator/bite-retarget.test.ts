@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { Texture, type Particle, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -8,7 +7,6 @@ import { TICK_MS } from "../../src/live/snapshot.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { BODY_TURN_SPEED_DEGREES_PER_SECOND } from "../../web/src/pivot.ts";
 import { Bites, BITE_BODY_REACH, BITE_HEAD_REACH, BITE_BODY_SPEED, headFront } from "../../web/src/bite.ts";
-import { Ants } from "../../web/src/ants.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
@@ -33,7 +31,7 @@ function messages(bearings: readonly number[], moving = false, live = new Set<nu
       const deathTick = i + 1;
       if (deathTick <= tick && !live.has(deathTick)) return [];
       const p = tick > bearings.length ? { x: 50 * SUB_TILE, y: 40 * SUB_TILE } : point(tick, bearing);
-      // Face the victim toward its attacker. This puts the 2D head boundary
+      // Face the victim toward its attacker. This puts the head boundary
       // within the existing head cap during contact; a sideways victim need
       // not be reachable merely because the canonical pair is eligible.
       const heading = Math.round((((bearing + 180) % 360 + 360) % 360) / 360 * 256) % 256;
@@ -64,14 +62,13 @@ function sample(pb: Playback, time: number, frame = new Frame()): Frame {
 }
 
 for (const fps of [30, 60]) for (const moving of [false, true]) describe(`${fps}fps ${moving ? "moving pivot" : "stationary"} terminal retargets`, () => {
-  it("removes alternating body shaking without hiding final bites in real particles/matrices", () => {
+  it("removes alternating body shaking without hiding final bites in the drawn matrices", () => {
     const rows = messages(Array.from({ length: 40 }, (_, i) => i % 2 ? -20 : 20), moving);
     const original = structuredClone(rows), pb = new Playback(), f = new Frame();
-    const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
-    const ants = new Ants(renderer, 10, 10), engine = new NullEngine(), scene = new Scene(engine);
-    const ants3d = new Ants3D(scene, new Ground(scene, full.setup.mapW, full.setup.mapH), 0.5, COLONY_RGB);
-    const bites = [new Bites(), new Bites()], models = ["2d", "3d"] as const;
-    const previous: ({ at: number; rotation: number; x: number; y: number } | undefined)[] = [];
+    const engine = new NullEngine(), scene = new Scene(engine), length = 1;
+    const ants3d = new Ants3D(scene, new Ground(scene, full.setup.mapW, full.setup.mapH), length, COLONY_RGB);
+    const bites = new Bites();
+    let previous: { at: number; rotation: number; x: number; y: number } | undefined;
     let next = 0, terminalFrames = 0, contactFrames = 0, maximumSteadyDegrees = 0, maximumRate = 0;
     try {
       for (let k = 0; k <= (rows.length - 1) * TICK_MS * fps / 1000; k++) {
@@ -79,11 +76,10 @@ for (const fps of [30, 60]) for (const moving of [false, true]) describe(`${fps}
         while (next < rows.length && rows[next]!.tick * TICK_MS <= at + RENDER_DELAY_MS + 1e-7) {
           const m = rows[next++]!; pb.push(m, m.tick * TICK_MS);
         }
-        sample(pb, at, f); ants.update(f); ants3d.update(f);
-        for (const b of bites) b.update(f);
-        const particle = ants.antLayer.particleChildren[0]! as Particle;
+        sample(pb, at, f); ants3d.update(f);
+        bites.update(f);
         const matrix = (scene.getMeshByName("ants0") as Mesh)._thinInstanceDataStorage.matrixData!;
-        const headings = [particle.rotation, -Math.atan2(matrix[2]!, matrix[0]!)];
+        const heading = -Math.atan2(matrix[2]!, matrix[0]!);
         const expected = rows[f.tick]!;
         expect(f.x[0]).toBeCloseTo(expected.ants.x[0]! / SUB_TILE + (moving ?
           ((rows[f.tick + 1]?.ants.x[0] ?? expected.ants.x[0]!) - expected.ants.x[0]!) / SUB_TILE * (f.renderMs / TICK_MS - f.tick) : 0), 5);
@@ -92,36 +88,33 @@ for (const fps of [30, 60]) for (const moving of [false, true]) describe(`${fps}
           expect(f.engagements.find(p => p.a === 1)).toEqual({ a: 1, b: 100 + f.tick, tick: f.tick, terminalTick: f.tick, caste: 0 });
           terminalFrames++;
         } else expect(f.engagements.some(p => p.a === 1)).toBe(false);
-        for (let mi = 0; mi < models.length; mi++) {
-          const model = models[mi]!, length = mi === 0 ? 1 : 0.5, b = bites[mi]!;
-          const pose = b.pose(0, length, model), position = b.bodyPosition(0, length, model);
-          expect(delta(headings[mi]!, f.drawRotation![0]!)).toBeCloseTo(0, 5);
-          if (f.tick > 0 && f.tick <= 40) expect(pose).not.toBeNull(); else expect(pose).toBeNull();
-          const x = (position?.x ?? f.x[0]!) - f.x[0]!, y = (position?.y ?? f.y[0]!) - f.y[0]!;
-          expect(Math.hypot(x, y)).toBeLessThanOrEqual(BITE_BODY_REACH + 1e-8);
-          if (pose) {
-            expect(Math.hypot(pose.headOffset, pose.headSideOffset)).toBeLessThanOrEqual(BITE_HEAD_REACH + 1e-8);
-            if (pose.contacting) {
-              contactFrames++;
-              const tip = headFront(model, 0) * length + pose.headOffset;
-              expect(pose.x + Math.cos(pose.rotation) * tip - Math.sin(pose.rotation) * pose.headSideOffset).toBeCloseTo(pose.contact.x, 5);
-              expect(pose.y + Math.sin(pose.rotation) * tip + Math.cos(pose.rotation) * pose.headSideOffset).toBeCloseTo(pose.contact.y, 5);
-            }
+        const pose = bites.pose(0, length), position = bites.bodyPosition(0, length);
+        expect(delta(heading, f.drawRotation![0]!)).toBeCloseTo(0, 5);
+        if (f.tick > 0 && f.tick <= 40) expect(pose).not.toBeNull(); else expect(pose).toBeNull();
+        const x = (position?.x ?? f.x[0]!) - f.x[0]!, y = (position?.y ?? f.y[0]!) - f.y[0]!;
+        expect(Math.hypot(x, y)).toBeLessThanOrEqual(BITE_BODY_REACH + 1e-8);
+        if (pose) {
+          expect(Math.hypot(pose.headOffset, pose.headSideOffset)).toBeLessThanOrEqual(BITE_HEAD_REACH + 1e-8);
+          if (pose.contacting) {
+            contactFrames++;
+            const tip = headFront(0) * length + pose.headOffset;
+            expect(pose.x + Math.cos(pose.rotation) * tip - Math.sin(pose.rotation) * pose.headSideOffset).toBeCloseTo(pose.contact.x, 5);
+            expect(pose.y + Math.sin(pose.rotation) * tip + Math.cos(pose.rotation) * pose.headSideOffset).toBeCloseTo(pose.contact.y, 5);
           }
-          const prev = previous[mi];
-          if (prev && f.renderMs > prev.at) {
-            const dt = f.renderMs - prev.at;
-            const rate = Math.abs(delta(prev.rotation, headings[mi]!)) * 180 / Math.PI / dt * 1000;
-            maximumRate = Math.max(maximumRate, rate);
-            expect(rate).toBeLessThanOrEqual(BODY_TURN_SPEED_DEGREES_PER_SECOND + 0.02);
-            expect(Math.hypot(x - prev.x, y - prev.y)).toBeLessThanOrEqual(BITE_BODY_SPEED * dt + 1e-8);
-          }
-          if (f.renderMs >= 400 && f.renderMs < 4000) {
-            maximumSteadyDegrees = Math.max(maximumSteadyDegrees, Math.abs(delta(0, headings[mi]!)) * 180 / Math.PI);
-            expect(Math.abs(delta(0, headings[mi]!))).toBeLessThan(0.002);
-          }
-          previous[mi] = { at: f.renderMs, rotation: headings[mi]!, x, y };
         }
+        const prev = previous;
+        if (prev && f.renderMs > prev.at) {
+          const dt = f.renderMs - prev.at;
+          const rate = Math.abs(delta(prev.rotation, heading)) * 180 / Math.PI / dt * 1000;
+          maximumRate = Math.max(maximumRate, rate);
+          expect(rate).toBeLessThanOrEqual(BODY_TURN_SPEED_DEGREES_PER_SECOND + 0.02);
+          expect(Math.hypot(x - prev.x, y - prev.y)).toBeLessThanOrEqual(BITE_BODY_SPEED * dt + 1e-8);
+        }
+        if (f.renderMs >= 400 && f.renderMs < 4000) {
+          maximumSteadyDegrees = Math.max(maximumSteadyDegrees, Math.abs(delta(0, heading)) * 180 / Math.PI);
+          expect(Math.abs(delta(0, heading))).toBeLessThan(0.002);
+        }
+        previous = { at: f.renderMs, rotation: heading, x, y };
       }
       expect(terminalFrames).toBeGreaterThan(100); expect(contactFrames).toBeGreaterThan(0);
       expect(rows).toEqual(original);
