@@ -1,4 +1,4 @@
-// A chain of flyer PATROL marks reads on both boards as an air route: straight dashes on a light halo from marker to
+// A chain of flyer PATROL marks reads on the board as an air route: straight dashes on a light halo from marker to
 // marker in chain order, closed into a loop for three or more marks, linked exactly as the simulation links patrol
 // marks. Ground patrol marks, a lone flyer mark and matches without patrol rules draw as before. The route is drawn
 // from the sampled message's marks, so live and recorded playback, a seek and a join all show it, on the public
@@ -55,7 +55,7 @@ const frameOf = (marks: StreamMark[], board: { setup: object; queens?: readonly 
 /** patrolRangeTiles of a board with only the fields it reads. */
 const rangeOf = (board: object | undefined) => patrolRangeTiles(board as Parameters<typeof patrolRangeTiles>[0]);
 
-const flat2d = (w: number, tilesW = W) => {
+const flat = (w: number, tilesW = W) => {
   const px = w / tilesW;
   return (tx: number, ty: number): [number, number] => [tx * px, ty * px];
 };
@@ -65,8 +65,8 @@ const tilted3d = (w: number, h: number, tilesW = W, tilesH = H) => {
   return (tx: number, ty: number): [number, number] => project([tx, relief(tx, ty), tilesH - ty]) ?? [NaN, NaN];
 };
 const views = [
-  { board: "2D", w: 1920, h: 1080, toScreen: flat2d(1920) },
-  { board: "2D", w: 390, h: 844, toScreen: flat2d(390) },
+  { board: "flat", w: 1920, h: 1080, toScreen: flat(1920) },
+  { board: "flat", w: 390, h: 844, toScreen: flat(390) },
   { board: "3D", w: 1920, h: 1080, toScreen: tilted3d(1920, 1080) },
   { board: "3D", w: 390, h: 844, toScreen: tilted3d(390, 844) },
 ];
@@ -185,9 +185,9 @@ describe("air route on the boards", () => {
   // tiles apart are only a few px apart.
   const real = { w: 128, h: 96 };
   const realViews = [
-    { board: "2D", w: 390, h: 844, toScreen: flat2d(390, real.w) },
+    { board: "flat", w: 390, h: 844, toScreen: flat(390, real.w) },
     { board: "3D", w: 390, h: 844, toScreen: tilted3d(390, 844, real.w, real.h) },
-    { board: "2D", w: 1920, h: 1080, toScreen: flat2d(1920, real.w) },
+    { board: "flat", w: 1920, h: 1080, toScreen: flat(1920, real.w) },
     { board: "3D", w: 1920, h: 1080, toScreen: tilted3d(1920, 1080, real.w, real.h) },
   ];
   it.each(realViews)("shows a route between near waypoints at real board scale on the $board board at $w x $h", ({ w, h, toScreen }) => {
@@ -236,7 +236,7 @@ describe("air route on the boards", () => {
   });
 
   it("leaves ground patrol marks exactly as they were drawn without the route, and draws no route without patrol rules", () => {
-    const toScreen = flat2d(1920);
+    const toScreen = flat(1920);
     const ground = loop.map((m) => ({ ...m, caste: undefined }));
     const drawn = (marks: StreamMark[], board: Parameters<typeof frameOf>[1]) => {
       const words = new Words({ w: 1920, h: 1080 });
@@ -256,7 +256,7 @@ describe("air route on the boards", () => {
   });
 
   it("follows a moved flyer mark, which keeps its id, and drops a mark that has left the board", () => {
-    const toScreen = flat2d(1920);
+    const toScreen = flat(1920);
     const words = new Words({ w: 1920, h: 1080 });
     words.update(frameOf(loop), toScreen, [], "v");
     const moved = [loop[0]!, loop[1]!, { ...loop[2]!, tileX: 14, tileY: 18, revision: 1 }];
@@ -296,7 +296,7 @@ describe("air route drawn as before where its markers show", () => {
   const real = { w: 128, h: 96 };
   const ordinary = [
     ...views,
-    { board: "2D", w: 390, h: 844, toScreen: flat2d(390, real.w) },
+    { board: "flat", w: 390, h: 844, toScreen: flat(390, real.w) },
     { board: "3D", w: 1920, h: 1080, toScreen: tilted3d(1920, 1080, real.w, real.h) },
   ];
   const loop = [patrol(1, 10, 10), patrol(2, 20, 10), patrol(3, 20, 20)];
@@ -398,7 +398,7 @@ describe("air route with the 3D camera close to the ground", () => {
 
   it.each([
     { board: "3D", where: "just in front of the near plane", view: () => camera(poseFor(close, NEAR + 0.01)) },
-    { board: "2D", where: "zoomed in", view: () => ({ calls: 0, toScreen: (x: number, y: number): [number, number] => [(x - 45) * 200, (y - 75) * 200], inFront: undefined }) },
+    { board: "flat", where: "zoomed in", view: () => ({ calls: 0, toScreen: (x: number, y: number): [number, number] => [(x - 45) * 200, (y - 75) * 200], inFront: undefined }) },
   ])("cuts only the dashes on screen of a leg that runs far off the $board board $where, as they were cut before", ({ view: make }) => {
     const view = make();
     const a = markerAt(view.toScreen, near), b = markerAt(view.toScreen, close);
@@ -483,13 +483,13 @@ describe("air route on the public live and recorded stream", () => {
   const joining = [join!, ...joinAfter].map(decodeMessage);
   const moved = { tileX: 22, tileY: 48 };
 
-  // Both boards at the real board's size: 2D flat, 3D tilted over relief.
+  // A flat view and the tilted one over relief, at the real board's size.
   const real = { w: simConfig!.mapWidth, h: simConfig!.mapHeight };
   const boards = [
-    { board: "2D", toScreen: flat2d(1920, real.w) }, { board: "2D", toScreen: flat2d(390, real.w), w: 390, h: 844 },
+    { board: "flat", toScreen: flat(1920, real.w) }, { board: "flat", toScreen: flat(390, real.w), w: 390, h: 844 },
     { board: "3D", toScreen: tilted3d(1920, 1080, real.w, real.h) }, { board: "3D", toScreen: tilted3d(390, 844, real.w, real.h), w: 390, h: 844 },
   ];
-  /** The route each board draws for the frame, the same on every board; on a desktop screen every leg has its dashes. */
+  /** The route each view draws for the frame, the same in every view; on a desktop screen every leg has its dashes. */
   const routeAt = (frame: Frame) => {
     const drawn = boards.map(({ toScreen, w = 1920, h = 1080 }) => {
       const words = new Words({ w, h });
@@ -515,7 +515,7 @@ describe("air route on the public live and recorded stream", () => {
     expect(patrolRangeTiles(livePlay(decoded, 500).board!)).toBe(simConfig!.patrolLinkTiles);
   });
 
-  it("draws the route live on both boards as marks are laid and moved", () => {
+  it("draws the route live as marks are laid and moved", () => {
     expect(routeAt(livePlay(decoded, 500))).toEqual([[1, 2]]);
     expect(routeAt(livePlay(decoded, 1500))).toEqual([[1, 2, 3]]);
     const late = livePlay(decoded, 12_500);
@@ -523,7 +523,7 @@ describe("air route on the public live and recorded stream", () => {
     expect(routeAt(late)).toEqual([[1, 2, 3]]);
   });
 
-  it("draws the route on both boards for a spectator who joins on the hub's snapshot while flyers are airborne", () => {
+  it("draws the route for a spectator who joins on the hub's snapshot while flyers are airborne", () => {
     expect(joining[0]!.ants.flyers?.filter((f) => f !== null && (f.state === "flying" || f.state === "hovering"))).toHaveLength(2);
     const joined = livePlay(joining, 500);
     expect(joined.board!.marks.map((m) => m.id).sort()).toEqual([1, 2, 3]);
@@ -534,7 +534,7 @@ describe("air route on the public live and recorded stream", () => {
   afterEach(() => { for (const r of active.splice(0)) r.close(); });
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-  it("draws the route on both boards in the stored recording, and after seeking forward and back", async () => {
+  it("draws the route in the stored recording, and after seeking forward and back", async () => {
     const objects: ReplayObject[] = [];
     const recording = new ReplayRecording(0, 1, { create: async (object) => { objects.push(object); } }, undefined, { includeComparisonSetup });
     for (const payload of payloads) recording.append(payload);
@@ -570,7 +570,7 @@ describe("air route of a chain a colony's view shows only part of, live and reco
   // third marks, which the chain never flies between though they lie within link range of each other; colony 1 its first
   // three, whose own loop would close from the third back to the first, a leg the chain does not fly (it flies the third
   // to the fourth, and the fourth back to the first). Full view draws every leg of both chains; a colony's view draws
-  // only the legs between marks it shows, on both boards, live, after a join and in the stored recording after seeking.
+  // only the legs between marks it shows, live, after a join and in the stored recording after seeking.
   const { simConfig, includeComparisonSetup } = comparisonOptions({}, DEFAULT_MCP_CONFIG);
   const tiles = [[[31, 40], [42, 40], [31, 50], [42, 50]], [[96, 40], [96, 50], [100, 45], [86, 45]]] as const;
   const seats = [["a", "b", "c", "d"], ["e", "f", "g", "h"]] as const;
@@ -608,7 +608,7 @@ describe("air route of a chain a colony's view shows only part of, live and reco
   const joining = [join!, ...joinAfter].map(decodeMessage);
   const real = { w: simConfig!.mapWidth, h: simConfig!.mapHeight };
   const boards = [
-    { board: "2D", w: 1920, h: 1080, toScreen: flat2d(1920, real.w) }, { board: "2D", w: 390, h: 844, toScreen: flat2d(390, real.w) },
+    { board: "flat", w: 1920, h: 1080, toScreen: flat(1920, real.w) }, { board: "flat", w: 390, h: 844, toScreen: flat(390, real.w) },
     { board: "3D", w: 1920, h: 1080, toScreen: tilted3d(1920, 1080, real.w, real.h) }, { board: "3D", w: 390, h: 844, toScreen: tilted3d(390, 844, real.w, real.h) },
   ];
   // Each chain's legs in its own order: the first mark to the second, the second to the third, and so on round the loop.
@@ -619,7 +619,7 @@ describe("air route of a chain a colony's view shows only part of, live and reco
     1: { marks: [5, 6, 7], routes: [{ ids: [5, 6, 7], legs: ["0-1", "1-2"] }] },
   } as const;
 
-  /** For each point of view, on each board: the marks shown, and each route's drawn marks and the legs its dashes lie on. */
+  /** For each point of view, in each view of the board: the marks shown, and each route's drawn marks and the legs its dashes lie on. */
   const check = (frame: Frame) => {
     const chains = [...new Set([...linkPatrolMarks(frame.board!.marks, simConfig!.patrolLinkTiles!).values()].map((p) => p.chain))];
     expect(chains.map((chain) => chain.map((m) => m.id))).toEqual([[1, 2, 3, 4], [5, 6, 7, 8]]);

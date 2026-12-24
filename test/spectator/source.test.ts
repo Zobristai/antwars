@@ -7,8 +7,11 @@ import { packMessages, unpackMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
 import { ReplayFrames } from "../../web/src/replay-frame.ts";
 import { RESUME_RETRY_MS } from "../../web/src/recording.ts";
-import { Ants } from "../../web/src/ants.ts";
-import { Texture, type Particle, type Renderer } from "pixi.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { Ants3D } from "../../web/src/board3d/ants3d.ts";
+import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { Waiting } from "../../web/src/waiting.ts";
 import { INBOX_CAP } from "../../web/src/inbox.ts";
 import type { IntakeReply, IntakeRequest, IntakeWorker } from "../../web/src/intake.ts";
@@ -139,9 +142,33 @@ it.each(["construction", "error event", "silent"])("%s startup failure falls bac
   const source = (await opening)!;
   const playback = new Playback({ live: !source.recorded }), frame = new Frame();
   const panel = { hidden: false }, waiting = new Waiting(panel);
-  // Only the external GPU texture bake is substituted, as in compose.test.ts. Real Ants.update
-  // builds the board's actual Pixi particle draw list from the decoded and sampled live ticks.
-  const ants = new Ants({ generateTexture: () => Texture.WHITE } as unknown as Renderer, 16, 12.5);
+  // NullEngine stands in for the graphics card only: the real Ants3D.update builds the board's actual instance
+  // buffers from the decoded and sampled live ticks. Each is read as the last draw uploaded it.
+  const { mapW, mapH } = messages[0]!.full!.setup;
+  const engine = new NullEngine(), uploads = new Map<unknown, Float32Array>();
+  vi.spyOn(engine, "updateDynamicVertexBuffer").mockImplementation((buffer, data) => { uploads.set(buffer, Float32Array.from(data as Float32Array)); });
+  const scene = new Scene(engine), ants = new Ants3D(scene, new Ground(scene, mapW, mapH), 0.5, COLONY_RGB);
+  /** Every drawn ant's place in tiles and its length along its own three axes, in the frame's order. */
+  const drawnAnts = () => {
+    const next = new Map<string, number>();
+    const drawn = Array.from({ length: frame.count }, (_, j) => {
+      const herd = `${frame.caste[j] === 1 ? "soldiers" : "ants"}${frame.colony[j]}`, k = next.get(herd) ?? 0;
+      next.set(herd, k + 1);
+      const data = uploads.get((scene.getMeshByName(herd) as Mesh)._thinInstanceDataStorage.matrixBuffer!.getBuffer());
+      expect(data, `${herd} uploaded`).toBeDefined();
+      const m = data!.subarray(k * 16, k * 16 + 16);
+      return { x: m[12]!, y: mapH - m[14]!, size: [0, 4, 8].map((o) => Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!)) };
+    });
+    // Each herd shows exactly its own ants, and a herd with none in the frame shows nothing.
+    const herds = ants.meshes.filter((mesh) => /^(ants|soldiers|flyers-\w+)\d$/.test(mesh.name));
+    expect(herds.map((mesh) => mesh.name)).toEqual(expect.arrayContaining([...next.keys()]));
+    for (const mesh of herds) {
+      const count = next.get(mesh.name) ?? 0;
+      expect(mesh.thinInstanceCount, mesh.name).toBe(count);
+      if (count > 0) expect(mesh.isEnabled() && mesh.isVisible, `${mesh.name} shown`).toBe(true);
+    }
+    return drawn;
+  };
   try {
     expect(created).toBe(1);
     expect(terminated).toBe(failure === "construction" ? 0 : 1);
@@ -150,6 +177,7 @@ it.each(["construction", "error event", "silent"])("%s startup failure falls bac
     expect(source.recorded).toBe(false);
     const ticks: number[] = [];
     let firstDrawX: number[] = [];
+    const haveBitten = new Set<number>();
     for (let i = 0; i < packets.length; i++) {
       now = i * 100;
       if (i > 0) sources[1]!.emit(packets[i]!);
@@ -162,23 +190,28 @@ it.each(["construction", "error event", "silent"])("%s startup failure falls bac
       }
       const drew = playback.sample(source.now(now), frame);
       waiting.frame(drew);
+      uploads.clear();
       ants.update(frame);
       expect(drew).toBe(i >= 15);
       expect(panel.hidden).toBe(i >= 15);
       if (i < 15) {
         expect(frame.board).toBeNull();
-        expect(ants.antLayer.particleChildren).toHaveLength(0);
+        expect(ants.meshes.every((mesh) => mesh.thinInstanceCount === 0)).toBe(true);
       } else {
         expect(frame.board).not.toBeNull();
         expect(frame.count).toBeGreaterThan(0);
-        const drawn = ants.antLayer.particleChildren.slice(0, frame.count) as Particle[];
-        expect(drawn).toHaveLength(frame.count);
-        expect(drawn.some((p) => p.alpha > 0)).toBe(true);
-        // Non-biting ants use the sampled position directly; check real draw-list coordinates.
-        const ordinary = [...frame.id.subarray(0, frame.count)].findIndex((id) => !frame.engagements.some((e) => e.a === id));
-        expect(ordinary).toBeGreaterThanOrEqual(0);
-        expect(drawn[ordinary]!.x).toBeCloseTo(frame.x[ordinary]!, 5);
-        expect(drawn[ordinary]!.y).toBeCloseTo(frame.y[ordinary]!, 5);
+        const drawn = drawnAnts();
+        for (const p of drawn) for (const size of p.size) expect(size).toBeGreaterThan(0);
+        // An ant that has not bitten stands at its sampled position, or while it turns at the point playback gives for the
+        // turn (frame.drawX); check every one as uploaded, and that some do stand at the sampled position itself.
+        for (const e of frame.engagements) haveBitten.add(e.a);
+        const ordinary = drawn.map((_, j) => j).filter((j) => !haveBitten.has(frame.id[j]!));
+        expect(ordinary.length).toBeGreaterThan(0);
+        for (const j of ordinary) {
+          expect(drawn[j]!.x).toBeCloseTo(frame.drawX?.[j] ?? frame.x[j]!, 5);
+          expect(drawn[j]!.y).toBeCloseTo(frame.drawY?.[j] ?? frame.y[j]!, 5);
+        }
+        expect(ordinary.some((j) => Math.hypot(drawn[j]!.x - frame.x[j]!, drawn[j]!.y - frame.y[j]!) < 1e-5)).toBe(true);
         if (i === 15) firstDrawX = drawn.map((p) => p.x);
         if (i === 19) expect(drawn.some((p, j) => Math.abs(p.x - firstDrawX[j]!) > 0.001)).toBe(true);
       }
@@ -207,7 +240,7 @@ it.each(["construction", "error event", "silent"])("%s startup failure falls bac
     expect(sources[2]!.readyState).toBe(2);
     lateError.callback?.({ message: "late error after close" } as ErrorEvent);
     expect(sources).toHaveLength(3);
-  } finally { source.close(); }
+  } finally { source.close(); scene.dispose(); engine.dispose(); }
 }, 10_000);
 
 it("malformed fallback data is rejected without reopening or retrying the unavailable worker", async () => {

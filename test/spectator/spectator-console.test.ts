@@ -13,11 +13,11 @@ function probe(redact: (value: unknown) => string = String) {
 describe("spectator failure console evidence", () => {
   it("retains warning reasons and errors with timestamps without changing page behavior", () => {
     const { report, events, log } = probe();
-    log("3D board: too slow; reloading as the 2D board");
+    log("3D board: it threw while running; reloading without a board");
     log("renderer failure", "error");
     expect(events).toEqual(["console"]);
     expect(report.entries.map(entry => [entry.type, entry.text, entry.truncated])).toEqual([
-      ["warn", "3D board: too slow; reloading as the 2D board", false], ["error", "renderer failure", false],
+      ["warn", "3D board: it threw while running; reloading without a board", false], ["error", "renderer failure", false],
     ]);
     expect(report.entries[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(report.dropped).toBe(0);

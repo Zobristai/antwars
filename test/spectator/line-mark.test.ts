@@ -1,4 +1,4 @@
-// A rules-26 LINE mark reads on both boards as a dotted line between its two ends, with the count marks'
+// A rules-26 LINE mark reads on the board as a dotted line between its two ends, with the count marks'
 // label, and in the feed; every other mark, and recordings made before LINE existed, draw as before.
 import { describe, expect, it } from "vitest";
 import { Graphics } from "pixi.js";
@@ -21,7 +21,7 @@ const W = 64, H = 48;
 const line: StreamMark = { id: 5, agent: 2, colony: 1, tileX: 10, tileY: 30, toTileX: 50, toTileY: 30, words: [], verb: "LINE", count: 20, claimed: 12, answered: 12, laidTick: 1 };
 const frameOf = (...marks: StreamMark[]): Frame => ({ tick: 10, board: { marks, agents: [] }, marks: marks.map((mark) => ({ mark, ageMs: 5000 })) }) as unknown as Frame;
 
-const flat2d = (w: number) => {
+const flat = (w: number) => {
   const px = w / W;
   return (tx: number, ty: number): [number, number] => [tx * px, ty * px];
 };
@@ -45,8 +45,8 @@ describe("LINE mark symbol", () => {
 
 describe("LINE mark on the boards", () => {
   const views = [
-    { board: "2D", w: 1920, h: 1080, toScreen: flat2d(1920) },
-    { board: "2D", w: 390, h: 844, toScreen: flat2d(390) },
+    { board: "flat", w: 1920, h: 1080, toScreen: flat(1920) },
+    { board: "flat", w: 390, h: 844, toScreen: flat(390) },
     { board: "3D", w: 1920, h: 1080, toScreen: tilted3d(1920, 1080) },
     { board: "3D", w: 390, h: 844, toScreen: tilted3d(390, 844) },
   ];
@@ -124,13 +124,13 @@ describe("LINE mark on the boards", () => {
     expect(boardLabel(m)).toEqual({ figure: "12/20", caste: "worker" });
     expect(markReading(m)).toBe("LINE · worker · 20 requested · 12 answered");
     const words = new Words({ w: 1920, h: 1080 });
-    words.update(frameOf(line), flat2d(1920), [], "v");
+    words.update(frameOf(line), flat(1920), [], "v");
     words.focus = words.markAt(Math.round(10.5 * 30), Math.round(30.5 * 30));
     expect(words.tipContent()!.rows[0]!.head).toBe("LINE · 20 requested · 12 answered");
   });
 
   it("draws a LINE mark missing its second end, and every other mark, as a single marker", () => {
-    const toScreen = flat2d(1920);
+    const toScreen = flat(1920);
     const others: StreamMark[] = [
       { ...line, id: 1, verb: "DEFEND", toTileX: undefined, toTileY: undefined, tileY: 5 },
       { ...line, id: 2, verb: "PATROL", toTileX: undefined, toTileY: undefined, tileY: 10 },
