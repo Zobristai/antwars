@@ -3,7 +3,8 @@
  * browser keeps the page open on the live stream at the server's configured
  * delay and saves a screenshot at least once a minute, each recorded in
  * shots.json with its stream tick (the page's playback tick), its playback time
- * and the client's frame times. It stops once the page shows the match result,
+ * and that frame's update and render times. The page runs in capture mode: it
+ * follows the stream in real time and draws the board only for a screenshot. It stops once the page shows the match result,
  * with a last screenshot.
  *
  *   npm run watch -- --url http://127.0.0.1:PORT --logs DIR --out DIR [--every S] [--check] [--timeout-minutes M]
@@ -36,7 +37,7 @@ interface Shot {
   streamTick: number;
   /** The frame's playback time, ms of match time. */
   playbackMs: number;
-  /** The client's own frame-time readout (?frametime=1). */
+  /** The drawn frame's client update and render times. */
   frameTimes: string;
 }
 
@@ -103,12 +104,12 @@ async function main(): Promise<void> {
     loadReplayFile(log, { holds: values.holds });
   }
 
-  const p = await openPage(base, 1920, 1080, `?frametime=1&lobby=${encodeURIComponent(lobbyId)}&watch=1`);
+  const p = await openPage(base, 1920, 1080, `?capture=1&lobby=${encodeURIComponent(lobbyId)}&watch=1`);
   const { page } = p;
   const shots: Shot[] = [];
   const shoot = async (label: string): Promise<Shot> => {
     const f = await frameOf(page);
-    const frameTimes = (await page.evaluate(() => window.__antwarCapture.frameTimes()).catch(() => null)) ?? "";
+    const frameTimes = f.updateMs === undefined || f.renderMs === undefined ? "" : `update ${f.updateMs.toFixed(1)} ms, render ${f.renderMs.toFixed(1)} ms`;
     const file = `${String(shots.length + 1).padStart(3, "0")}-${label}-tick${f.playbackTick}.png`;
     writeFileSync(join(out, file), await page.screenshot({ type: "png" }));
     const shot = { file, at: new Date().toISOString(), streamTick: f.playbackTick, playbackMs: Math.round(f.playbackMs), frameTimes };

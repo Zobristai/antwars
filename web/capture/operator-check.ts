@@ -126,7 +126,7 @@ async function main() {
     assert.equal(await fixture.control("start", "wrong"), 401);
     assert.equal(await fixture.control("start"), 409, "slots start only from lobbies");
     assert.equal(fixture.server.game.match, null);
-    for (const mode of ["2d", "boardless", "3d"] as const) {
+    for (const mode of ["boardless", "3d"] as const) {
       browser = await launchBrowser({ webgl: mode !== "boardless" });
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await context.newPage();
@@ -138,7 +138,7 @@ async function main() {
       const manual3d = mode === "3d";
       for (let match = 0; match < 2; match++) {
         const lobbyId = await fixture.admit();
-        const query = new URLSearchParams({ lobby: lobbyId, watch: "1", board: mode === "boardless" ? "2d" : mode,
+        const query = new URLSearchParams({ lobby: lobbyId, watch: "1",
           ...(manual3d ? { capture: "1", gpuTiming: "0" } : {}),
         });
         await page.goto(`${fixture.origin}/?${query}`);
@@ -152,17 +152,14 @@ async function main() {
             } catch { return false; }
           }, manual3d);
         }
-        // The 3D board shows the Instrument deck, its mode in the board frame's legend; 2D keeps today's HUD.
-        const deck = mode === "3d";
-        if (deck) await page.locator(".d1-legend", { hasText: /^LIVE\s· unrated match/ }).waitFor();
-        else await page.locator(".d2-mode-label", { hasText: /^LIVE · unrated match$/ }).waitFor();
-        await page.locator(deck ? ".d1-hud" : ".d2-hud").waitFor();
+        // The deck shows its mode in the board frame's legend, with a board or without one.
+        await page.locator(".d1-legend", { hasText: /^LIVE\s· unrated match/ }).waitFor();
+        await page.locator(".d1-hud").waitFor();
         if (mode !== "boardless") {
           const info = await page.evaluate(() => window.__antwar.ready);
           assert.equal(info.webgl2, true);
           if (manual3d) {
-            assert.match(info.rendererName, /^babylon /, "3D must not silently become 2D");
-            assert.equal(new URL(page.url()).searchParams.get("board"), "3d");
+            assert.match(info.rendererName, /^babylon /, "the board must start on Babylon");
             await page.evaluate(() => window.__antwar.frame()); manualDraws++;
           }
         }

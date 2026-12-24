@@ -78,7 +78,7 @@ const origin = `http://127.0.0.1:${address.port}`;
 const browser = await launchBrowser();
 const results: unknown[] = [];
 try {
-  // Default renderer for both full runs; explicit 2D is a short wiring/compatibility check.
+  // Two full runs; the named and plain replay links are a short wiring check.
   for (const width of [390, 360]) {
     const context = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     const page = await context.newPage();
@@ -105,15 +105,15 @@ try {
     };
     const started = performance.now();
     await page.goto(`${origin}/?replay=${id}&capture=1`, { waitUntil: "domcontentloaded" });
+    // The page sets its API after the load event (browser.ts openClient).
+    await page.waitForFunction(() => window.__antwar !== undefined);
     const info = await page.evaluate(() => window.__antwar.ready);
-    assert.equal(new URL(page.url()).searchParams.get("board"), null, "default renderer silently fell back");
     assert.match(info.rendererName, /^babylon /);
     assert(info.rendererString.includes("SwiftShader"));
     await page.evaluate(() => window.__antwar.frame());
     const firstFrameMs = performance.now() - started;
     await memory();
-    // The HUD's status line: the deck's legend (the 2D board's status line below).
-    const status = await page.locator(".d2-status, .d1-legend").innerText();
+    const status = await page.locator(".d1-legend").innerText();
     assert.match(status, /RECORDING.*not live/);
     assert.match(status, /18 Oct 2026/);
     let tick = 0;
@@ -147,7 +147,7 @@ try {
     for (let i = 0; i < 30; i++) await page.evaluate(() => { window.__replayTime += 100; window.__antwar.frame(false); });
     await page.evaluate(() => window.__antwar.frame());
     await memory();
-    const final = await page.evaluate(() => ({ board: window.__antwar.board(), recording: window.__antwar.recording(), mode: document.querySelector(".d2-status, .d1-legend")?.textContent }));
+    const final = await page.evaluate(() => ({ board: window.__antwar.board(), recording: window.__antwar.recording(), mode: document.querySelector(".d1-legend")?.textContent }));
     if (!quick) {
       assert.equal(final.board?.tick, meta.ticks);
       assert.equal(final.board?.ended, true);
@@ -175,6 +175,7 @@ try {
     const nativeCdp = await nativeContext.newCDPSession(nativePage);
     const nativeStarted = performance.now();
     await nativePage.goto(`${origin}/?replay=${id}`);
+    await nativePage.waitForFunction(() => window.__antwar !== undefined);
     const nativeInfo = await nativePage.evaluate(() => window.__antwar.ready);
     await nativePage.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) >= 10);
     const nativeTick = await nativePage.evaluate(() => window.__antwar.board()!.tick);
@@ -190,11 +191,12 @@ try {
   }
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
-  for (const query of [`replay=${id}&board=2d`, "replay&board=2d"]) {
+  for (const query of [`replay=${id}`, "replay"]) {
     await page.goto(`${origin}/?${query}`);
+    await page.waitForFunction(() => window.__antwar !== undefined);
     await page.evaluate(() => window.__antwar.ready);
     await page.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) > (new URLSearchParams(location.search).get("replay") ? 5 : 1505));
-    assert.match(await page.locator(".d2-mode-label").innerText(), /RECORDING.*not live/);
+    assert.match(await page.locator(".d1-legend").innerText(), /RECORDING.*not live/);
   }
   await context.close();
   assert(!requests.includes("/live/current"), "recordings must not open the live stream");

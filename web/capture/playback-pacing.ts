@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import { deflateRawSync } from "node:zlib";
 import type { AddressInfo } from "node:net";
 import { decodeMessage, encodeMessage } from "../../src/live/format.ts";
+import { requireBoard } from "./board-page.ts";
 import { launchBrowser, WEB_DIR } from "./browser.ts";
 import { scale2Packets } from "./scale2-recording.ts";
 import type { FrameResult } from "../src/main.ts";
@@ -64,7 +65,11 @@ export async function measure(webDir: string, out: string, frameCount = 361) {
   let sent = 0;
   const server = createServer(async (req, res) => {
     const path = new URL(req.url!, "http://fixture.invalid").pathname;
-    if (path === "/live/current") {
+    if (path.startsWith("/watch/status/")) {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ lobbyId: "fixture", delaySeconds: 0, playbackFinished: false }));
+      return;
+    }
+    if (path === "/watch/live/fixture") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       res.write(`data: ${data[0]}\n\n`);
       streams.add(res); sent = 1;
@@ -95,10 +100,10 @@ export async function measure(webDir: string, out: string, frameCount = 361) {
     await page.clock.install({ time: 0 });
     await page.clock.pauseAt(1000);
     // Capture disables rAF only; gpuTiming=0 explicitly requests JS timing without GPU-finish synchronization.
-    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/?capture&board=2d&gpuTiming=0`);
+    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/?lobby=fixture&capture&gpuTiming=0`);
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     const info = await Promise.race([
-      page.evaluate(() => window.__antwar.ready),
+      requireBoard(page),
       new Promise<never>((_resolve, reject) => { readyTimer = setTimeout(() => reject(new Error("built live client did not become ready in 30 s")), 30_000); }),
     ]).finally(() => clearTimeout(readyTimer));
     const frames: { now: number; playback: number; waiting: boolean; newest: number; reads: number; wallJsMs: number; result: FrameResult }[] = [];
@@ -113,7 +118,7 @@ export async function measure(webDir: string, out: string, frameCount = 361) {
         sent++;
       }
       // Allow the real EventSource, DecompressionStream and (candidate) worker to deliver while the animation clock stays fixed.
-      if (sent !== before || k === 0) await new Promise((done) => setTimeout(done, 30));
+      if (sent !== before || k === 0) await new Promise((done) => setTimeout(done, 200));
       const f = await page.evaluate(() => {
         const start = window.__antwarRealNow!();
         const result = window.__antwar.frame();
@@ -130,9 +135,11 @@ export async function measure(webDir: string, out: string, frameCount = 361) {
       }
       frames.push({ now, playback: f.result.playbackMs, ...f });
     }
+    // --web can serve an older build, which can reload onto its 2D board mid-run and never returns to 3D by itself.
+    await requireBoard(page);
     const summary = { webDir: root, renderer: info.rendererString, bytesDigest: createHash("sha256").update(data.join("\n")).digest("hex"), schedule,
       recording: "in-process grid-scale-2 recording (web/capture/scale2-recording.ts, seed 7001)", firstTick: messages[0]!.tick, viewport: [640, 360], fps: 30,
-      method: "Built 2D live client; identical encoded SSE and stepped page clock, real decode/worker delivery. Capture disables automatic rAF; gpuTiming=0 requests no forced GPU finish. Software WebGL, not real-device FPS.",
+      method: "Built live client; identical encoded SSE and stepped page clock, real decode/worker delivery. Capture disables automatic rAF; gpuTiming=0 requests no forced GPU finish. Software WebGL, not real-device FPS.",
       motion: motionSummary(frames), intakeMs: series(tickIntake), workerMs: series(workerTicks), mainDeliveryMs: series(deliveredTicks),
       timingScope: "Intake is main-thread frame ingestion, one sample per tick-bearing frame (a burst aggregates several ticks); worker elapsed decode/preparation and main-thread worker-message delivery are separate. Whole-frame JS excludes those between-frame callbacks. Missing worker readings are unavailable, not zero.",
       wholeFrameJsMs: series(frames.map((f) => f.wallJsMs)), readPixelsCalls: frames.at(-1)!.reads, errors };
