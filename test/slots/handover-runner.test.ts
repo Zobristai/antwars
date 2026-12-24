@@ -38,19 +38,29 @@ function saveStore(store: Store) {
   const writes: Saved[] = [];
   let held: Promise<void> | null = null;
   let heldReads = 0;
+  let answers: Promise<void> | null = null;
+  let heldAnswers = 0;
   return {
     writes,
     /** Every later read waits on opened before reading the latest save as it is then. */
     hold(opened: Promise<void>) { held = opened; },
     heldReads: () => heldReads,
+    /** The next read takes the latest save as it is then, and answers it only once opened; later reads are not held. */
+    holdAnswer(opened: Promise<void>) { answers = opened; },
+    heldAnswers: () => heldAnswers,
     async write(save: MatchSave): Promise<void> {
       await saves.write(save);
       writes.push({ lobbyId: save.lobbyId, revision: save.revision, savedByRunId: save.savedByRunId, tick: save.tick });
     },
+    takeInterim: (lobbyId: string, savedByRunId: string, byRunId: string) => saves.takeInterim(lobbyId, savedByRunId, byRunId),
     dropInterim: (lobbyId: string, savedByRunId: string) => saves.dropInterim(lobbyId, savedByRunId),
     async read(lobbyId: string): Promise<MatchSave | null> {
       if (held !== null) { heldReads++; await held; }
-      return saves.read(lobbyId);
+      const answer = answers;
+      answers = null;
+      const save = await saves.read(lobbyId);
+      if (answer !== null) { heldAnswers++; await answer; }
+      return save;
     },
   };
 }
@@ -445,6 +455,52 @@ describe("a successor of a server that left an interim save of its nest-pick win
     await world_.saves.dropInterim(world_.lobby.id, o.runner.runId);
     await settle();
     world_.w.advance(HANDOVER_SAVE_WAIT_MS);
+    await endsNotPlayed(world_, n);
+    expect(n.events).toEqual(["notPlayed"]);
+  });
+
+  /**
+   * N's last read of the wait takes O's interim save at tick 0; `then` happens before the wait ends, and only then does that read
+   * answer. O, whose runner has stopped, still saves: at tick 1, so that its later save can be told from the first.
+   */
+  async function changedAfterLastRead(world_: World, o: FakeServer, then: () => Promise<void>): Promise<FakeServer> {
+    await o.saveWindow();
+    o.advance(1);
+    o.lose();
+    const answering = gate();
+    world_.saves.holdAnswer(answering.opened);
+    const n = await successor(world_, "N");
+    await until(() => world_.saves.heldAnswers() === 1);
+    await then();
+    world_.w.advance(HANDOVER_SAVE_WAIT_MS);
+    answering.open();
+    return n;
+  }
+
+  it("whose later interim save commits after the successor's last read: resumes the later one", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const world_ = await world();
+    const o = await owner(world_);
+    const n = await changedAfterLastRead(world_, o, () => o.saveWindow());
+    await resumedHere(n);
+    expect(n.events).toEqual([`resume interim ${o.runner.runId}@1`, "startResumed"]);
+    await endsOnceRated(world_, n, "colony_0_won");
+  });
+
+  it("whose stop-time save commits after the successor's last read: resumes the stop-time one", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const world_ = await world();
+    const o = await owner(world_);
+    const n = await changedAfterLastRead(world_, o, () => o.shutDown());
+    await resumedHere(n);
+    expect(n.events).toEqual([`resume ${o.runner.runId}@1`, "startResumed"]);
+  });
+
+  it("that removes it after the successor's last read: does not resume it, and the match ends not played", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const world_ = await world();
+    const o = await owner(world_);
+    const n = await changedAfterLastRead(world_, o, () => world_.saves.dropInterim(world_.lobby.id, o.runner.runId));
     await endsNotPlayed(world_, n);
     expect(n.events).toEqual(["notPlayed"]);
   });

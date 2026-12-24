@@ -36,6 +36,7 @@ const store = createMatchSaves(testFirestore().store, {
 });
 const saves: MatchSaves = {
   read: (lobbyId) => store.read(lobbyId),
+  takeInterim: (lobbyId, savedByRunId, byRunId) => store.takeInterim(lobbyId, savedByRunId, byRunId),
   dropInterim: (lobbyId, savedByRunId) => store.dropInterim(lobbyId, savedByRunId),
   async write(save) {
     await store.write(save);

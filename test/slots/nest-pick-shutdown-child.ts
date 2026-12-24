@@ -36,6 +36,7 @@ const saves: MatchSaves = {
       remainingMs: game.phase === "start" ? game.start.remainingMs : null })}\n`);
   },
   read: (lobbyId) => store.read(lobbyId),
+  takeInterim: (lobbyId, savedByRunId, byRunId) => store.takeInterim(lobbyId, savedByRunId, byRunId),
   dropInterim: (lobbyId, savedByRunId) => store.dropInterim(lobbyId, savedByRunId),
 };
 const server = await startServer({

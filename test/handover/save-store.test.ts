@@ -179,6 +179,36 @@ describe("handover save store", () => {
     expect(await saves.read("lobby-d")).toStrictEqual(stopped);
   }, 60_000);
 
+  it("once a successor takes a run's interim save, that run can neither replace nor remove it, while the successor saves its own", async () => {
+    const { game } = await wideMatch({ seed: 28 });
+    const saves = createMatchSaves(testFirestore().store, memoryObjects());
+    const stopped: MatchSave = { format: 1, lobbyId: "lobby-t", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
+    const interim: MatchSave = { ...stopped, interim: true };
+    // Nothing to take yet, and another run's save is not taken.
+    await saves.takeInterim("lobby-t", "run-a", "run-b");
+    expect(await saves.read("lobby-t")).toBeNull();
+    await saves.write(interim);
+    await saves.takeInterim("lobby-t", "run-x", "run-b");
+    await saves.write({ ...interim, savedAt: 2 });
+    await saves.takeInterim("lobby-t", "run-a", "run-b");
+    await expect(saves.write({ ...interim, savedAt: 3 })).rejects.toThrow("taken this run's interim save");
+    await expect(saves.write({ ...stopped, savedAt: 3 })).rejects.toThrow("taken this run's interim save");
+    await saves.dropInterim("lobby-t", "run-a");
+    expect(await saves.read("lobby-t")).toStrictEqual({ ...interim, savedAt: 2 });
+    // A later successor may take the same save; whichever resumes it then saves the window as its own, and may remove that.
+    await saves.takeInterim("lobby-t", "run-a", "run-c");
+    await saves.write({ ...interim, savedByRunId: "run-c", savedAt: 4 });
+    await saves.write({ ...interim, savedByRunId: "run-c", savedAt: 5 });
+    expect(await saves.read("lobby-t")).toStrictEqual({ ...interim, savedByRunId: "run-c", savedAt: 5 });
+    await saves.dropInterim("lobby-t", "run-c");
+    expect(await saves.read("lobby-t")).toBeNull();
+    // A stop-time save is final already: taking leaves it as it is.
+    const final: MatchSave = { ...stopped, lobbyId: "lobby-u" };
+    await saves.write(final);
+    await saves.takeInterim("lobby-u", "run-a", "run-b");
+    expect(await saves.read("lobby-u")).toStrictEqual(final);
+  }, 60_000);
+
   it("refuses a save by a run the lobby no longer names as its match's owner", async () => {
     const { game } = await wideMatch({ seed: 27 });
     const { store } = testFirestore();

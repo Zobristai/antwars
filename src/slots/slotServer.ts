@@ -57,7 +57,8 @@ import { slotActivity } from "./activity.js";
  * successor superseded before adopting records nothing and leaves the save to the next
  * owner. An owner lost without that stop-time save may have left an interim one, made while
  * its match's nest-pick window was open: the successor resumes it only once the wait ends without a
- * stop-time save, since the owner may still be making one. A save of another revision (a deploy),
+ * stop-time save, since the owner may still be making one. It takes that save first, so an owner still
+ * running can no longer replace or remove it, and then resumes the latest one. A save of another revision (a deploy),
  * a failed restore, no valid save in time, or a runner or host without the handover's means ends
  * the match not played, as before.
  *
@@ -88,9 +89,12 @@ export interface SaveIdentity {
   readonly interim?: true;
 }
 
-/** The read side of the handover save store (MatchSaves): the latest complete save of a lobby, or null. */
+/** The successor's side of the handover save store (MatchSaves). */
 export interface SaveReader<S extends SaveIdentity> {
+  /** The latest complete save of a lobby, or null. */
   read(lobbyId: string): Promise<S | null>;
+  /** If the lobby's latest save is an interim one by savedByRunId, that run can neither replace nor remove it from now on. */
+  takeInterim(lobbyId: string, savedByRunId: string, byRunId: string): Promise<void>;
 }
 
 /**
@@ -168,6 +172,8 @@ export const SLOT_UNHEARD_MS = 20_000;
  * that run's interim save of its nest-pick window or, without one, ending the match not played.
  */
 export const HANDOVER_SAVE_WAIT_MS = 20_000;
+/** How long after that wait a successor keeps trying to take and read an interim save it has seen, before ending the match not played. */
+export const INTERIM_SAVE_READ_MS = 10_000;
 
 /** Copy a match result's mutable fields without throwing on a malformed Free-for-all finish, so release can free the slot and record why. */
 function snapshotFfa(ffa: NonNullable<MatchResult["ffa"]>): NonNullable<MatchResult["ffa"]> {
@@ -216,8 +222,8 @@ export async function startSlotRunner<S extends SaveIdentity = SaveIdentity>(opt
   let restored: { readonly lobbyId: string; readonly fromRunId: string; readonly identityIds: readonly string[] } | null = null;
   /** The earlier run whose save this run is waiting for, so the wait is logged once. */
   let awaiting: string | null = null;
-  /** That run's interim save, as last read: what is left to resume if the wait ends without a stop-time save. */
-  let interim: S | null = null;
+  /** Whether a read found an interim save by that run: only then is a save resumed once the wait has ended without one. */
+  let interimSeen = false;
   let superseded = false;
   let closed = false;
   let timer: NodeJS.Timeout | null = null;
@@ -278,8 +284,21 @@ export async function startSlotRunner<S extends SaveIdentity = SaveIdentity>(opt
    */
   async function restore(holder: SlotHolder, fromRunId: string): Promise<boolean> {
     if (options.saves === undefined || !options.revision || host.resume === undefined || host.startResumed === undefined) return false;
-    const resume = host.resume.bind(host);
+    const saves = options.saves, resume = host.resume.bind(host);
+    /** The latest save, if it is by the run that advanced the match last: only that is resumable. Undefined when no answer came within ms. */
+    const latest = async (ms: number): Promise<S | null | undefined> => {
+      let bound: NodeJS.Timeout | undefined;
+      const read = await Promise.race([
+        saves.read(holder.lobbyId),
+        new Promise<undefined>((resolve) => { bound = setTimeout(resolve, ms, undefined); }),
+      ]).finally(() => clearTimeout(bound));
+      return read && (read.lobbyId !== holder.lobbyId || read.savedByRunId !== fromRunId) ? null : read;
+    };
     const resumeFrom = async (save: S): Promise<boolean> => {
+      if (save.revision !== options.revision) {
+        console.log(`antwar slot ${slot}: lobby ${holder.lobbyId} was saved by revision ${save.revision}, not this ${options.revision}; ending its match as not played`);
+        return false;
+      }
       const resumed = await resume(save);
       // Closed or superseded while restoring: record nothing, leaving the save to the next owner.
       if (closed || superseded) return true;
@@ -290,38 +309,39 @@ export async function startSlotRunner<S extends SaveIdentity = SaveIdentity>(opt
       restored = { lobbyId: holder.lobbyId, fromRunId, identityIds: seatsOf(holder).map((seat) => seat.identityId) };
       return true;
     };
-    const expired = async (): Promise<boolean> => {
-      if (interim !== null) {
-        console.log(`antwar slot ${slot}: no stop-time save of lobby ${holder.lobbyId} from run ${fromRunId} within ${HANDOVER_SAVE_WAIT_MS} ms of taking the slot; resuming the interim save of its nest-pick window`);
-        return resumeFrom(interim);
+    /**
+     * The wait is over. If a read found an interim save, it is settled first (takeInterim), so what is read
+     * next is that run's last word: a newer interim save, a stop-time save or none may have come since that read.
+     */
+    const waitOver = async (): Promise<boolean> => {
+      const left = registeredAt + HANDOVER_SAVE_WAIT_MS + INTERIM_SAVE_READ_MS - now();
+      if (interimSeen && left > 0) {
+        await saves.takeInterim(holder.lobbyId, fromRunId, runId);
+        const save = await latest(left);
+        // No answer in time: tried again by the next poll, as a failed call is, until that time is over.
+        if (closed || superseded || save === undefined) return true;
+        if (save !== null) {
+          console.log(`antwar slot ${slot}: lobby ${holder.lobbyId}'s wait for a stop-time save from run ${fromRunId} is over; resuming its latest ${save.interim === true ? "interim save, of its nest-pick window" : "save"}`);
+          return resumeFrom(save);
+        }
       }
       console.log(`antwar slot ${slot}: no valid save of lobby ${holder.lobbyId} from run ${fromRunId} within ${HANDOVER_SAVE_WAIT_MS} ms of taking the slot; ending its match as not played`);
       return false;
     };
     const left = registeredAt + HANDOVER_SAVE_WAIT_MS - now();
-    if (left <= 0) return expired();
+    if (left <= 0) return waitOver();
     if (awaiting !== fromRunId) {
       awaiting = fromRunId;
       console.log(`antwar slot ${slot}: lobby ${holder.lobbyId} holds the match run ${fromRunId} began; waiting for its save`);
     }
-    // The read is bounded by the time left, and a stop-time save it returns after the wait is over is not resumed.
-    let bound: NodeJS.Timeout | undefined;
-    const read = await Promise.race([
-      options.saves.read(holder.lobbyId),
-      new Promise<undefined>((resolve) => { bound = setTimeout(resolve, left, undefined); }),
-    ]).finally(() => clearTimeout(bound));
+    // The read is bounded by the time left, and a save it returns after the wait is over is not itself resumed.
+    const save = await latest(left);
     if (closed || superseded) return true;
-    // Only the latest save by the run that advanced the match last is resumable.
-    const save = read && read.lobbyId === holder.lobbyId && read.savedByRunId === fromRunId ? read : null;
-    // Every read that answered decides it afresh: a window that has ended, or been saved at its stop, leaves no interim save.
-    if (read !== undefined) interim = save?.interim === true && save.revision === options.revision ? save : null;
-    if (now() - registeredAt >= HANDOVER_SAVE_WAIT_MS) return expired();
-    if (save === null) return true;
-    if (save.revision !== options.revision) {
-      console.log(`antwar slot ${slot}: lobby ${holder.lobbyId} was saved by revision ${save.revision}, not this ${options.revision}; ending its match as not played`);
-      return false;
-    }
-    return save.interim === true ? true : resumeFrom(save);
+    if (save?.interim === true) interimSeen = true;
+    if (now() - registeredAt >= HANDOVER_SAVE_WAIT_MS) return waitOver();
+    if (!save) return true;
+    // An interim save of another revision ends the wait too: a stop-time save by the same run could not be resumed either.
+    return save.interim === true && save.revision === options.revision ? true : resumeFrom(save);
   }
 
   /** Adopts the restored match, retried each poll until refused or committed; only then is it resumed. */

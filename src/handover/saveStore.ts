@@ -27,12 +27,19 @@ export interface MatchSave {
 /** Saves by lobby. The store does not judge whether a save is resumable; the runner does. */
 export interface MatchSaves {
   /**
-   * All-or-nothing; rejects on any failure. Refused once the lobby names another run as its match's owner; an interim
-   * save is also refused once the same run's stop-time save is stored. Otherwise it replaces the lobby's latest save.
+   * All-or-nothing; rejects on any failure. Refused once the lobby names another run as its match's owner, or once
+   * another run has taken this run's interim save; an interim save is also refused once the same run's stop-time save
+   * is stored. Otherwise it replaces the lobby's latest save.
    */
   write(save: MatchSave): Promise<void>;
   read(lobbyId: string): Promise<MatchSave | null>;      // latest complete save, digests verified, or null
-  /** Removes the lobby's latest save if it is an interim save by that run; any other save stays. */
+  /**
+   * Settles which save of that run a successor, byRunId, may resume: if the lobby's latest is an interim one by
+   * savedByRunId, that run can neither replace nor remove it from now on. Any other latest save stays as it is. The next
+   * read returns what was settled; a later successor may take the same save again.
+   */
+  takeInterim(lobbyId: string, savedByRunId: string, byRunId: string): Promise<void>;
+  /** Removes the lobby's latest save if it is an interim save by that run which no successor has taken; any other save stays. */
   dropInterim(lobbyId: string, savedByRunId: string): Promise<void>;
 }
 
@@ -92,12 +99,14 @@ export function createMatchSaves(store: Store, objects: SaveObjects | undefined)
         spectatorParts: save.spectator === null ? "" : JSON.stringify(parts),
         spectatorMeta: save.spectator?.meta ?? "",
         interim: save.interim === true ? "true" : "",
+        takenBy: "",
       };
       const path = manifestPath(save.lobbyId), lobby = lobbyPath(save.lobbyId);
       await store.transaction(async read => {
         const docs = await read([path, lobby]);
         const existing = docs.get(path) ?? null, owner = docs.get(lobby)?.matchRunId;
         if (owner && owner !== save.savedByRunId) throw new Error("another run owns the lobby's match");
+        if (existing?.takenBy && existing.savedByRunId === save.savedByRunId) throw new Error("another run has taken this run's interim save");
         if (save.interim === true && existing !== null && existing.savedByRunId === save.savedByRunId && existing.interim !== "true") {
           throw new Error("this run's stop-time save is already stored");
         }
@@ -126,12 +135,22 @@ export function createMatchSaves(store: Store, objects: SaveObjects | undefined)
       };
     },
 
+    async takeInterim(lobbyId, savedByRunId, byRunId) {
+      if (!ID.test(lobbyId) || !ID.test(byRunId)) throw new Error("invalid lobby or run id");
+      const path = manifestPath(lobbyId);
+      await store.transaction(async read => {
+        const existing = (await read([path])).get(path) ?? null;
+        const take = existing !== null && existing.interim === "true" && existing.savedByRunId === savedByRunId;
+        return { result: undefined, writes: take ? [{ op: "update", path, fields: { takenBy: byRunId } }] : [] };
+      });
+    },
+
     async dropInterim(lobbyId, savedByRunId) {
       if (!ID.test(lobbyId)) throw new Error("invalid lobby id");
       const path = manifestPath(lobbyId);
       await store.transaction(async read => {
         const existing = (await read([path])).get(path) ?? null;
-        const drop = existing !== null && existing.interim === "true" && existing.savedByRunId === savedByRunId;
+        const drop = existing !== null && existing.interim === "true" && existing.savedByRunId === savedByRunId && !existing.takenBy;
         // Its objects stay in the bucket, as every save's do; without the manifest nothing reads them.
         return { result: undefined, writes: drop ? [{ op: "delete", path }] : [] };
       });
