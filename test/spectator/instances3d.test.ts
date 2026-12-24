@@ -64,7 +64,7 @@ function fightFrame(count: number, ageMs = BITE_CONTACT_MS): Frame {
     frame.y[i * 2 + 1] = 4; frame.colony[i * 2 + 1] = 1;
   }
   frame.engagements = Array.from({ length: count * 2 }, (_, i) => ({ a: i + 1, b: i % 2 ? i : i + 2, tick: 1 }));
-  const bites = new Bites(); bites.update(frame); bites.publishContacts(0.5, "3d");
+  const bites = new Bites(); bites.update(frame); bites.publishContacts(0.5);
   return frame;
 }
 

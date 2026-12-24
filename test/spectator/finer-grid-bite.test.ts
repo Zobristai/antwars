@@ -1,6 +1,5 @@
 /** Stream-owned bite reach, with the existing visual clock and geometry. */
 import { describe, expect, it } from "vitest";
-import { Texture, type Particle, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -9,8 +8,6 @@ import { TICK_MS } from "../../src/live/snapshot.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { adjacentWithSlack, Bites, EngagementTracker, renderedBiteContacts } from "../../web/src/bite.ts";
 import { gridScale } from "../../web/src/grid-scale.ts";
-import { Ants } from "../../web/src/ants.ts";
-import { Battles } from "../../web/src/effects.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { Battles3D } from "../../web/src/board3d/effects3d.ts";
 import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
@@ -19,7 +16,6 @@ import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 const initial = decodeMessage(scale2Packets(1)[0]!).full!;
 // Every match plays at grid scale 2: scale 1, 4 and unmarked streams no longer play.
 type Scale = 2;
-const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
 
 function message(tick: number, scale: Scale, distance: number, options: { diagonal?: boolean; drift?: number; fight?: boolean; full?: boolean } = {}): StreamMessage {
   const full = tick === 0 || options.full ? structuredClone(initial) : null;
@@ -87,12 +83,10 @@ describe("match-owned Chebyshev bite eligibility", () => {
     // The target is right of an initially left-facing ant: combat, not travel, owns facing.
     expect(f.rotation[0]).toBeCloseTo(Math.PI);
     expect(f.drawRotation![0]).toBeCloseTo(0, 6);
-    for (const model of ["2d", "3d"] as const) {
-      const b = new Bites(); b.update(f);
-      const pose = b.pose(0, scale, model)!;
-      expect(pose).not.toBeNull(); expect(pose.jawOpen).toBe(1);
-      expect(pose.rotation).toBeCloseTo(0, 6);
-    }
+    const b = new Bites(); b.update(f);
+    const pose = b.pose(0, scale)!;
+    expect(pose).not.toBeNull(); expect(pose.jawOpen).toBe(1);
+    expect(pose.rotation).toBeCloseTo(0, 6);
   });
 
   it.each([2] as const)("rejects out-of-range fights and never infers a target without an event at scale %s", (scale) => {
@@ -105,16 +99,14 @@ describe("match-owned Chebyshev bite eligibility", () => {
     // The renderer independently rejects a stale or externally supplied out-of-reach pair.
     const f = sample(playback(scale, reach + 1), 550); f.engagements = pairs;
     const b = new Bites(); b.update(f);
-    expect(b.pose(0, reach, "2d")).toBeNull(); expect(b.pose(0, reach, "3d")).toBeNull();
+    expect(b.pose(0, reach)).toBeNull();
   });
 
   it.each([2] as const)("includes diagonals at scale %i without changing canonical positions", (scale) => {
     const f = sample(playback(scale, scale, { diagonal: true }), 550);
     expect(f.engagements).toEqual(pairs);
     const before = [Array.from(f.x), Array.from(f.y), Array.from(f.rotation)];
-    for (const model of ["2d", "3d"] as const) {
-      const b = new Bites(); b.update(f); expect(b.pose(0, scale, model)).not.toBeNull();
-    }
+    const b = new Bites(); b.update(f); expect(b.pose(0, scale)).not.toBeNull();
     expect([Array.from(f.x), Array.from(f.y), Array.from(f.rotation)]).toEqual(before);
   });
 
@@ -143,27 +135,19 @@ describe("match-owned Chebyshev bite eligibility", () => {
 });
 
 describe("unchanged jaws and physical contact sparks", () => {
-  it.each([[2, 1], [2, 2]] as const)("renders both boards at scale %i, distance %i, on the existing open/contact phases", (scale, distance) => {
+  it.each([[2, 1], [2, 2]] as const)("renders at scale %i, distance %i, on the existing open/contact phases", (scale, distance) => {
     const engine = new NullEngine(), scene = new Scene(engine);
     const ground = new Ground(scene, initial.setup.mapW, initial.setup.mapH, scale);
-    const ants2d = new Ants(renderer, 6.5 * scale, 10), battles2d = new Battles(renderer, 10);
     const ants3d = new Ants3D(scene, ground, 0.5 * scale, COLONY_RGB), battles3d = new Battles3D(scene, ground);
     const pb = playback(scale, distance);
     try {
       const open = sample(pb, 550);
-      ants2d.update(open); battles2d.update(open);
-      expect((ants2d.antLayer.particleChildren[open.count]! as Particle).alpha).toBe(1);
-      expect(battles2d.layer.particleChildren).toHaveLength(0);
       ants3d.update(open); battles3d.update(open);
       const soldiers = scene.getMeshByName("soldiers0") as Mesh;
       expect(soldiers.getVertexBuffer("aBite")!.getFloatData(soldiers.thinInstanceCount, true)![0]).toBe(1);
       expect((scene.getMeshByName("fight-sparks") as Mesh).thinInstanceCount).toBe(0);
 
       const contact = sample(pb, 650);
-      ants2d.update(contact); battles2d.update(contact);
-      expect(battles2d.layer.particleChildren).toHaveLength(1);
-      expect(renderedBiteContacts(contact)).toEqual([{ x: 10.5 + distance / 2, y: 10.5 }]);
-      expect(battles2d.layer.blendMode).toBe("normal");
       ants3d.update(contact); battles3d.update(contact);
       expect(soldiers.getVertexBuffer("aBite")!.getFloatData(soldiers.thinInstanceCount, true)![0]).toBe(0);
       expect((scene.getMeshByName("fight-sparks") as Mesh).thinInstanceCount).toBe(1);

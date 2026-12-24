@@ -8,7 +8,7 @@
  * sways and the antennae sweep, with each ant's phase advanced by the distance it actually
  * moved, so feet keep pace with the ground. Squad ants are tinted toward their agent's hue at all
  * times and free ants stay plain; the roster's hovered squad has a ring under each of its ants and
- * every other ant is dimmed, as on the 2D board. A flyer has the worker's body with pale wings, in
+ * every other ant is dimmed. A flyer has the worker's body with pale wings, in
  * herds of their own by wing pose: folded on its back when grounded or locked out, raised and swept
  * back when flying, spread to the sides when hovering. An airborne flyer is drawn above the ground,
  * legs still, over a dark shadow disc where it actually is.
@@ -565,7 +565,7 @@ export class Ants3D {
       const lit = highlight >= 0 && agent === highlight;
       const gone = fallen[c] === true;
       const col = herd.color!;
-      // A squad ant is tinted toward its agent's hue at all times, as on the 2D board, but
+      // A squad ant is tinted toward its agent's hue at all times, but
       // keeps the body's shading; a free ant stays plain. With a squad highlighted every other ant is dimmed, a squad
       // ant keeping its hue under the dim; a fallen colony's ants are dimmed as fallen whatever is selected.
       for (let ch = 0; ch < 3; ch++) {
@@ -625,6 +625,6 @@ export class Ants3D {
       color[ci + 3] = 0.9 * (1 - t);
     }
     for (let c = 0; c < colonies; c++) this.dead[c]!.commit(cc[c]!);
-    this.bites.publishContacts(L, "3d", this.drawnLifts);
+    this.bites.publishContacts(L, this.drawnLifts);
   }
 }

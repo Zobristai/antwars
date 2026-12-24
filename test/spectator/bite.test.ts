@@ -1,8 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync, unlinkSync } from "node:fs";
-import { Texture, type Renderer, type Particle } from "pixi.js";
-import { Ants } from "../../web/src/ants.ts";
-import { Battles } from "../../web/src/effects.ts";
 import { BITE_CONTACT_MS, BITE_CONTACT_END_MS, BITE_MS, BITE_OPEN_MS, Bites, EngagementTracker, adjacentWithSlack, headFront } from "../../web/src/bite.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { biteCadence, selectEncounter, contactSheetFrames, clipWindow, expectedPlaybackTick, parseLeadMs, visualPhases, type EngagementSample } from "../../web/capture/bites.ts";
@@ -33,7 +30,6 @@ function fightFrame(ageMs = BITE_CONTACT_MS): Frame {
   return f;
 }
 const draw = (f: Frame, i = 0, length = 1) => { const b = new Bites(); b.update(f); return b.pose(i, length); };
-const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
 
  describe("event-confirmed target-directed chomps", () => {
   it("keeps the simulation frame unchanged and makes reciprocal head boundaries meet", () => {
@@ -42,8 +38,8 @@ const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unkn
     expect(Math.sin(a.rotation)).toBeCloseTo(1); expect(Math.sin(b.rotation)).toBeCloseTo(-1);
     for (const p of [a, b]) {
       expect(p.jawOpen).toBe(0); expect(p.contacting).toBe(true);
-      expect(p.x + Math.cos(p.rotation) * (headFront("3d", 0) + p.headOffset)).toBeCloseTo(2);
-      expect(p.y + Math.sin(p.rotation) * (headFront("3d", 0) + p.headOffset)).toBeCloseTo(2.5);
+      expect(p.x + Math.cos(p.rotation) * (headFront(0) + p.headOffset)).toBeCloseTo(2);
+      expect(p.y + Math.sin(p.rotation) * (headFront(0) + p.headOffset)).toBeCloseTo(2.5);
     }
     expect(draw(f, 2)).toBeNull(); expect(f).toEqual(original);
   });
@@ -63,7 +59,7 @@ const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unkn
   it("handles mixed sizes, same-position real hits, seeks and target loss", () => {
     const f = fightFrame(); f.caste[1] = 1;
     const a = draw(f)!, b = draw(f, 1, 2)!;
-    expect(a.y + a.headOffset + headFront("3d", 0)).toBeCloseTo(b.y - b.headOffset - 2 * headFront("3d", 1));
+    expect(a.y + a.headOffset + headFront(0)).toBeCloseTo(b.y - b.headOffset - 2 * headFront(1));
     f.y[1] = 2; expect(draw(f)).not.toBeNull();
     const bites = new Bites(); bites.update(f); const pose = bites.pose(0, 1);
     bites.update(new Frame()); expect(bites.pose(0, 1)).toBeNull(); bites.update(f); expect(bites.pose(0, 1)).toEqual(pose);
@@ -81,36 +77,6 @@ const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unkn
     const b = new Bites(); b.update(f); expect(b.pose(0, 1)).not.toBeNull(); expect(b.corpsePose(17, 1)).not.toBeNull();
     f.tick++; f.renderMs += TICK_MS; f.corpses[0]!.ageMs += TICK_MS; b.update(f);
     expect(b.pose(0, 1)).toBeNull(); expect(b.corpsePose(17, 1)).toBeNull();
-  });
-});
-
- describe("actual 2D particles and bounded contact cues", () => {
-  it.each([0, 1])("moves caste %s's head independently in the existing ant layer; resumes walk and resets", (caste) => {
-    const ants = new Ants(renderer, 20, 10), f = fightFrame(); f.caste[0] = caste; f.agent[0] = 7; f.carrying[0] = 1;
-    ants.update(f, 7, [0, 0, 0, 0, 0, 0, 0, 0xabcdef]);
-    const body = ants.antLayer.particleChildren[0]! as Particle, head = ants.antLayer.particleChildren[f.count]! as Particle;
-    const b = new Bites(); b.update(f); const pose = b.pose(0, caste ? 4 : 2, "2d")!;
-    expect(body.x).toBeCloseTo(pose.x); expect(head.y).toBeCloseTo(pose.y + Math.sin(pose.rotation) * pose.headOffset);
-    expect(body.texture.orig.width).toBe(caste ? 128 : 64);
-    expect(body.texture.trim?.width).toBe(caste ? 84 : 44);
-    expect(head.texture.trim?.x).toBe(caste ? 84 : 44);
-    expect(head.alpha).toBe(1); expect(head.tint).toBe(0xabcdef); expect(ants.tinted).toEqual([81]);
-    f.engagements = []; f.walk[0] = 2; ants.update(f);
-    expect(body.texture.orig.width).toBe(caste ? 128 : 64); expect(head.alpha).toBe(0); expect(body.y).toBeCloseTo(pose.y);
-    for (let k = 0; k < 2; k++) { f.renderMs += 100; f.tick = Math.floor(f.renderMs / TICK_MS); ants.update(f); }
-    expect(body.y).toBe(2);
-    ants.setFit(10, 10); ants.update(fightFrame()); expect((ants.antLayer.particleChildren[3]! as Particle).alpha).toBe(1);
-    ants.update(new Frame()); expect(ants.antLayer.particleChildren).toHaveLength(0);
-  });
-  it("uses the ant renderer's contact point for one small normally blended spark per reciprocal pair", () => {
-    const ants = new Ants(renderer, 10, 10), battles = new Battles(renderer, 10), f = fightFrame();
-    ants.update(f); battles.update(f);
-    const p = battles.layer.particleChildren[0]!;
-    expect(battles.layer.particleChildren).toHaveLength(1); expect([p.x, p.y]).toEqual([2, 2.5]);
-    expect(p.scaleX * 14 * 10).toBeCloseTo(1.5); expect(battles.layer.blendMode).toBe("normal");
-    f.renderMs = 10 * TICK_MS + BITE_CONTACT_END_MS; ants.update(f); battles.update(f); expect(battles.layer.particleChildren).toHaveLength(0);
-    f.renderMs = 10 * TICK_MS + BITE_MS + BITE_CONTACT_MS; f.tick = Math.floor(f.renderMs / TICK_MS);
-    ants.update(f); battles.update(f); expect(battles.layer.particleChildren).toHaveLength(1);
   });
 });
 
