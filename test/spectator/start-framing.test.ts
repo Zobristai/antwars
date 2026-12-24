@@ -31,6 +31,12 @@ const contains = (p: readonly number[], a: Box, margin = 0) => {
   expect(p[1]).toBeGreaterThanOrEqual(a.y0 + margin - 1e-6);
   expect(p[1]).toBeLessThanOrEqual(a.y1 - margin + 1e-6);
 };
+/** Every step is in the text, each after the one before it: a missing step fails rather than counting as first. */
+const inOrder = (text: string, ...steps: string[]) => steps.reduce((from, step) => {
+  const at = text.indexOf(step, from);
+  expect(at, step).toBeGreaterThan(-1);
+  return at + step.length;
+}, 0);
 function camera(b = board(), screen = screens[0]!) {
   return new Camera(b.setup.mapW, b.setup.mapH, screen.w, screen.h, screen.area,
     fightLane(b.setup), queensBox(b.setup), b.setup.gridScale);
@@ -135,11 +141,6 @@ it("wires the opening refit into both of the page's paths: a resized window, and
     expect(from, name).toBeGreaterThan(-1);
     return three.slice(from, three.indexOf("\n  };", from));
   };
-  const inOrder = (text: string, ...steps: string[]) => steps.reduce((from, step) => {
-    const at = text.indexOf(step, from);
-    expect(at, step).toBeGreaterThan(-1);
-    return at + step.length;
-  }, 0);
   const refitSteps = ["fitCam.resize(w, h, overlays.boardArea(w, h));", "const next = openingDefaultPose(viewName);",
     "const pose = poseAfterResize(before, lastDefault ?? next, next);", "applyPose(pose);", "if (pose === next) lastDefault = next;"];
   expect(three).toContain('window.addEventListener("resize", () => { resized = true; areaStale = true; });');
@@ -160,7 +161,7 @@ it("bounds moved boxes on an asymmetric future map without substituting fixed co
 
 it("wires opening removal before the fall and keeps the live fit separate", () => {
   const three = readFileSync("web/src/board3d/main3d.ts", "utf8");
-  expect(three.indexOf("openingBoard = nextOpening")).toBeLessThan(three.indexOf("const to = fallPose("));
+  inOrder(three, "openingBoard = nextOpening;", "const to = fallPose(");
   expect(three).toContain('const antScale = () => antTiles(viewTilePx(defaultPose("tilted"), w, h), scale)');
   expect(three).toContain("const pose = openingDefaultPose(name)");
   // The next match opens on the default view again, wherever the viewer had moved the camera.
