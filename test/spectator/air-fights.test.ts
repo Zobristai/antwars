@@ -1,14 +1,13 @@
 /**
  * Fights between airborne flyers are drawn as air fights: an event-confirmed engagement whose two flyers are airborne,
  * on the live and the recorded route, including after a seek, when a pair's bite begun on the ground goes on after
- * both take off, and when joining during an air fight; both boards draw such a fight at the flyers' lifted height,
+ * both take off, and when joining during an air fight; the board draws such a fight at the flyers' lifted height,
  * apart from ground fights, with no spark left on the ground beneath it, for as long as the pair stays engaged. The
  * stream names a bite only when it begins (the simulation's own events, from its combat step), so the fight outlasts
  * its event. The real route is exercised end to end: the spectator recorder's messages, encoded to their bytes, played
  * live, from a recording and by a joining viewer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Texture, type Particle, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -26,8 +25,6 @@ import { HISTORICAL_CONFIG, addAnt, emptyMatch } from "../sim/fixtures.ts";
 import { flyerOf, isAirborne } from "../../web/src/flyer-state.ts";
 import { openRecording, type Recording } from "../../web/src/recording.ts";
 import { FIGHT_EFFECT_MS, Frame, Playback, RENDER_DELAY_MS, TickPreparation, type Fight } from "../../web/src/buffer.ts";
-import { Ants } from "../../web/src/ants.ts";
-import { AIR_FIGHT, Battles, GROUND_SPARK } from "../../web/src/effects.ts";
 import { BITE_CONTACT_END_MS, BITE_CONTACT_MS, BITE_MS, Bites, EngagementTracker, airFights } from "../../web/src/bite.ts";
 import { AIR_LIFT_3D_TILES } from "../../web/src/flyer-lift.ts";
 import { AIR_RING_3D, Battles3D } from "../../web/src/board3d/effects3d.ts";
@@ -195,7 +192,7 @@ function flyerStates(frame: Frame, ids: readonly number[]) {
   });
 }
 
-describe("air fights through the real stream: simulation, recorder, bytes, playback, both boards", () => {
+describe("air fights through the real stream: simulation, recorder, bytes, playback, board", () => {
   const match = streamedMatch();
   const active: Recording[] = [];
   afterEach(() => { for (const r of active.splice(0)) r.close(); });
@@ -323,7 +320,7 @@ describe("air fights through the real stream: simulation, recorder, bytes, playb
     expect(board(BITES_UNTIL + 3).message().events).toEqual([]);
   });
 
-  /** What a viewer sees who joined at tick join, given its first message and the stream's deltas after it: both air fights, on both boards. */
+  /** What a viewer sees who joined at tick join, given its first message and the stream's deltas after it: both air fights. */
   function expectJoinerSeesAirFights(first: StreamMessage, join: number) {
     const joined = [encodeReplayMessage(first), ...match.deltas.slice(join)].map(decodeMessage);
     expect(joined[0]!.tick).toBe(join);
@@ -337,44 +334,28 @@ describe("air fights through the real stream: simulation, recorder, bytes, playb
     expect(airborne(frame, [...match.flyers, ...match.risers])).toEqual([true, true, true, true]);
     const pairs = [...airFights(frame).values()];
 
-    // 2D: each air fight's ring is drawn at its flyers' lifted height, on their lifted bodies, with nothing at their ground contact.
-    const ants = new Ants(renderer, 10, 10), battles = new Battles(renderer, 10);
-    ants.update(frame); battles.update(frame);
-    const kids = battles.layer.particleChildren as Particle[];
-    const bodies = ants.antLayer.particleChildren as Particle[], ids = Array.from(frame.id.subarray(0, frame.count));
-    expect(kids.filter((p) => p.tint === 0x000000)).toHaveLength(AIR_FIGHT.dots * pairs.length);
-    for (const { a, b, x, y } of pairs) {
-      const drawn = [a, b].map((id) => bodies[ids.indexOf(id)]!);
-      const lift = y - (drawn[0]!.y + drawn[1]!.y) / 2;
-      expect(lift).toBeGreaterThan(0);
-      const backing = kids.filter((k) => k.tint === 0x000000 && Math.hypot(k.x - x, k.y - (y - lift)) < 1);
-      expect(backing).toHaveLength(AIR_FIGHT.dots);
-      for (const p of backing) expect(Math.hypot(p.x - x, p.y - (y - lift)) * 10).toBeCloseTo(AIR_FIGHT.ringR);
-      expect(kids.some((p) => near(p, x, y))).toBe(false);
-      // The ring sits on the flyers' lifted bodies, as the ant renderer draws them, not on their shadows.
-
-      const ringAt = { x: backing.reduce((t, p) => t + p.x, 0) / backing.length, y: backing.reduce((t, p) => t + p.y, 0) / backing.length };
-      expect(ringAt.y).toBeCloseTo((drawn[0]!.y + drawn[1]!.y) / 2, 1);
-      expect(ringAt.x).toBeCloseTo((drawn[0]!.x + drawn[1]!.x) / 2, 1);
-    }
-
-    // 3D: each ring is AIR_LIFT_3D_TILES above the ground at its pair.
-    const engine = new NullEngine(), scene = new Scene(engine);
+    // Each ring is AIR_LIFT_3D_TILES above the ground at its pair.
+    const engine = new NullEngine(), uploads = spyUploads(engine), scene = new Scene(engine);
     try {
       const ground = new Ground(scene, match.width, match.height), battles3d = new Battles3D(scene, ground);
       new Ants3D(scene, ground, 0.5, COLONY_RGB).update(frame);
       battles3d.update(frame, 10);
-      const ring = scene.getMeshByName("air-fight-ring") as Mesh, data = ring._thinInstanceDataStorage.matrixData!;
-      expect(ring.thinInstanceCount).toBe(pairs.length);
+      const rings = uploadedInstances(uploads, scene, "air-fight-ring");
+      expect(rings).toHaveLength(pairs.length);
       pairs.forEach(({ a, b, x, y }, k) => {
-        expect(data[k * 16 + 12]).toBeCloseTo(x);
-        expect(data[k * 16 + 14]).toBeCloseTo(ground.mapH - y);
-        expect(data[k * 16 + 13]).toBeCloseTo(ground.heightAt(x, y) + 0.09 + expected3dLift(frame, a, b));
+        const ring = rings[k]!, bodies = [a, b].map((id) => flyerBody(uploads, scene, ground, frame, id));
+        expect(ring.x).toBeCloseTo(x);
+        expect(ring.z).toBeCloseTo(ground.mapH - y);
+        expect(ring.y).toBeCloseTo(ground.heightAt(x, y) + 0.09 + expected3dLift(frame, a, b), 5);
+        // The ring sits on the flyers' bodies as drawn, not on their shadows.
+        expect(ring.x).toBeCloseTo((bodies[0]!.x + bodies[1]!.x) / 2, 1);
+        expect(ring.z).toBeCloseTo((bodies[0]!.z + bodies[1]!.z) / 2, 1);
+        expect(ring.y - ground.heightAt(x, y) - 0.09).toBeCloseTo((bodies[0]!.lift + bodies[1]!.lift) / 2, 5);
       });
     } finally { scene.dispose(); engine.dispose(); }
   }
 
-  it("a viewer joining on the hub's board during the air fights sees each on both boards", () => {
+  it("a viewer joining on the hub's board during the air fights sees each", () => {
     expectJoinerSeesAirFights(board(20).message(), 20);
   });
 
@@ -443,7 +424,6 @@ function boardFrame(renderMs = 10 * TICK_MS + BITE_CONTACT_MS, grounded: readonl
   f.ants = ants;
   return f;
 }
-const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
 /** Expected height between two airborne fighters in tiles for the 0.5-tile bodies used here. */
 function expected3dLift(f: Frame, a: number, b: number) {
   const height = (id: number) => {
@@ -454,103 +434,46 @@ function expected3dLift(f: Frame, a: number, b: number) {
   return (height(a) + height(b)) / 2;
 }
 
-const near = (p: Particle, x: number, y: number) => Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 1e-6;
-const radiusPx = (p: Particle, tilePx: number) => p.scaleX * 14 * tilePx;
-
-describe("2D board: air fights at the flyers' lifted bodies", () => {
-  it("draws the air fight's spark and ring lifted by the flyers' lift, and nothing on the ground beneath", () => {
-    // 10 CSS px ants at 10 CSS px per tile: a worker body is one tile long.
-    const ants = new Ants(renderer, 10, 10), battles = new Battles(renderer, 10), f = boardFrame();
-    ants.update(f); battles.update(f);
-    const bodies = ants.antLayer.particleChildren;
-    const lift = 2.5 - (bodies[0]!.y + bodies[1]!.y) / 2;
-    const kids = battles.layer.particleChildren as Particle[];
-    // The ground pair: one small spark at its heads' contact, exactly as before.
-    const ground = kids.filter((p) => p.tint === GROUND_SPARK.tint);
-    expect(ground).toHaveLength(1);
-    expect(near(ground[0]!, 6, 2.5)).toBe(true);
-    expect(radiusPx(ground[0]!, 10)).toBeCloseTo(GROUND_SPARK.r);
-    // Nothing at the air pair's ground contact.
-    expect(kids.some((p) => near(p, 2, 2.5))).toBe(false);
-    // The air pair: a pale, larger spark at the contact, lifted; a ring of dots around it on a dark backing.
-    const spark = kids.filter((p) => near(p, 2, 2.5 - lift));
-    expect(spark).toHaveLength(1);
-    expect(spark[0]!.tint).toBe(AIR_FIGHT.tint);
-    expect(radiusPx(spark[0]!, 10)).toBeGreaterThan(GROUND_SPARK.r);
-    const ring = kids.filter((p) => p.tint === AIR_FIGHT.tint && !near(p, 2, 2.5 - lift));
-    const backing = kids.filter((p) => p.tint === 0x000000);
-    expect(ring).toHaveLength(AIR_FIGHT.dots);
-    expect(backing).toHaveLength(AIR_FIGHT.dots);
-    for (const p of [...ring, ...backing]) expect(Math.hypot(p.x - 2, p.y - (2.5 - lift)) * 10).toBeCloseTo(AIR_FIGHT.ringR);
-    // Its backing is drawn beneath its dots.
-    expect(kids.indexOf(backing.at(-1)!)).toBeLessThan(kids.indexOf(ring[0]!));
-    expect(kids).toHaveLength(1 + 1 + 2 * AIR_FIGHT.dots);
+type Uploads = Map<unknown, Float32Array>;
+/** A copy of each instance buffer as last uploaded to the graphics card; cleared before a draw, only that draw's. */
+function spyUploads(engine: NullEngine): Uploads {
+  const uploads: Uploads = new Map();
+  vi.spyOn(engine, "updateDynamicVertexBuffer").mockImplementation((buffer, data) => { uploads.set(buffer, Float32Array.from(data as Float32Array)); });
+  return uploads;
+}
+/** Each of a mesh's instances as uploaded: its place, its length along its own three axes and its colour. */
+function uploadedInstances(uploads: Uploads, scene: Scene, name: string) {
+  const mesh = scene.getMeshByName(name) as Mesh;
+  const read = (buffer: { getBuffer(): unknown }, k: number, size: number): number[] => {
+    const data = uploads.get(buffer.getBuffer());
+    expect(data, `${name} uploaded`).toBeDefined();
+    return Array.from(data!.subarray(k * size, (k + 1) * size));
+  };
+  return Array.from({ length: mesh.thinInstanceCount }, (_, k) => {
+    const m = read(mesh._thinInstanceDataStorage.matrixBuffer!, k, 16);
+    return { x: m[12]!, y: m[13]!, z: m[14]!, size: [0, 4, 8].map((o) => Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!)), rgba: read(mesh.getVertexBuffer("instanceColor")!, k, 4) };
   });
-
-  it("keeps the ring between bites and while the pair stays engaged, ends it with the engagement, and follows the bodies' size, not the zoom", () => {
-    const ants = new Ants(renderer, 10, 10), battles = new Battles(renderer, 10);
-    // Between contacts: no sparks at all, the air fight's ring stays.
-    let f = boardFrame(10 * TICK_MS + BITE_CONTACT_END_MS);
-    ants.update(f); battles.update(f);
-    let kids = battles.layer.particleChildren as Particle[];
-    expect(kids.filter((p) => p.tint === GROUND_SPARK.tint)).toHaveLength(0);
-    expect(kids.filter((p) => p.tint === AIR_FIGHT.tint)).toHaveLength(AIR_FIGHT.dots);
-    // Long after the bite that began it, with no fight event since, the pair is still engaged: the ring is at full strength.
-    f = boardFrame(20 * TICK_MS + BITE_MS + BITE_CONTACT_MS);
-    f.fights = [];
-    ants.update(f); battles.update(f);
-    kids = battles.layer.particleChildren as Particle[];
-    const centre = (ants.antLayer.particleChildren[0]!.y + ants.antLayer.particleChildren[1]!.y) / 2;
-    const dots = kids.filter((k) => k.tint === AIR_FIGHT.tint && !near(k, 2, centre));
-    expect(dots).toHaveLength(AIR_FIGHT.dots);
-    for (const p of dots) expect(p.alpha).toBeCloseTo(AIR_FIGHT.alpha);
-    // The engagement over (the pair parted), the ring is gone, though a fresh air bite event is still in the frame.
-    f = boardFrame();
-    f.engagements = f.engagements.filter((e) => e.a < 10);
-    ants.update(f); battles.update(f);
-    expect((battles.layer.particleChildren as Particle[]).filter((p) => p.tint === AIR_FIGHT.tint || p.tint === 0x000000)).toEqual([]);
-    // Longer bodies (15 CSS px at 10 per tile: 1.5 tiles) are lifted further; zooming in leaves the lift alone.
-    const big = new Ants(renderer, 15, 10), zoomed = new Battles(renderer, 10);
-    zoomed.setTilePx(40);
-    f = boardFrame(); big.update(f); zoomed.update(f);
-    kids = zoomed.layer.particleChildren as Particle[];
-    const y = (big.antLayer.particleChildren[0]!.y + big.antLayer.particleChildren[1]!.y) / 2;
-    expect(kids.filter((p) => near(p, 2, y)).map((p) => p.tint)).toEqual([AIR_FIGHT.tint]);
-    for (const p of kids.filter((k) => k.tint === 0x000000)) expect(Math.hypot(p.x - 2, p.y - y) * 40).toBeCloseTo(AIR_FIGHT.ringR);
-  });
-
-  it("draws no air fight for an engaged pair of which one flyer has landed", () => {
-    const ants = new Ants(renderer, 10, 10), battles = new Battles(renderer, 10), f = boardFrame(undefined, [17]);
-    ants.update(f); battles.update(f);
-    const kids = battles.layer.particleChildren as Particle[];
-    expect(kids.filter((p) => p.tint === AIR_FIGHT.tint || p.tint === 0x000000)).toEqual([]);
-    expect(kids.every((p) => p.tint === GROUND_SPARK.tint)).toBe(true);
-  });
-
-  it("draws no air fight where the ant renderer has drawn no bodies, and nothing new for ground-only fights", () => {
-    const battles = new Battles(renderer, 10), f = boardFrame();
-    battles.update(f);
-    expect(battles.layer.particleChildren).toHaveLength(0);
-    const ants = new Ants(renderer, 10, 10), ground = boardFrame();
-    ground.fights = ground.fights.filter((x) => x.a < 10);
-    ground.engagements = ground.engagements.filter((e) => e.a < 10);
-    ants.update(ground); battles.update(ground);
-    const kids = battles.layer.particleChildren as Particle[];
-    expect(kids).toHaveLength(1);
-    expect(near(kids[0]!, 6, 2.5)).toBe(true);
-    expect(kids[0]!.tint).toBe(GROUND_SPARK.tint);
-  });
-});
+}
+/** An airborne flyer's body as uploaded, the nearest of its colony's to its position, and its height above the ground there. */
+function flyerBody(uploads: Uploads, scene: Scene, ground: Ground, f: Frame, id: number) {
+  const i = f.id.indexOf(id), far = (p: { x: number; z: number }) => Math.hypot(p.x - f.x[i]!, ground.mapH - p.z - f.y[i]!);
+  const body = ["flying", "hovering"].flatMap((look) => uploadedInstances(uploads, scene, `flyers-${look}${f.colony[i]}`)).sort((p, q) => far(p) - far(q))[0]!;
+  return { ...body, lift: body.y - ground.heightAt(body.x, ground.mapH - body.z) };
+}
+/** Two instances' numbers agree on every axis or channel. */
+const expectAll = (got: readonly number[], want: readonly number[]) => { expect(got).toHaveLength(want.length); got.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 5)); };
+/** The two sparks as drawn at 10 CSS px per tile: radius in tiles, and colour. */
+const AIR_SPARK = { r: 0.05, rgba: [0.92, 0.96, 1, 0.95] }, LOW_SPARK = { r: 0.035, rgba: [0.55, 0.42, 0.22, 0.6] };
 
 describe("3D board: air fights above the ground", () => {
-  let engine: NullEngine, scene: Scene, ground: Ground;
-  beforeEach(() => { engine = new NullEngine(); scene = new Scene(engine); ground = new Ground(scene, 8, 8); });
+  let engine: NullEngine, scene: Scene, ground: Ground, uploads: Uploads;
+  beforeEach(() => { engine = new NullEngine(); uploads = spyUploads(engine); scene = new Scene(engine); ground = new Ground(scene, 8, 8); });
   afterEach(() => { scene.dispose(); engine.dispose(); });
   const mesh = (name: string) => scene.getMeshByName(name) as Mesh;
-  const positions = (name: string) => {
-    const m = mesh(name), data = m._thinInstanceDataStorage.matrixData!;
-    return Array.from({ length: m.thinInstanceCount }, (_, i) => ({ x: data[i * 16 + 12]!, y: data[i * 16 + 13]!, z: data[i * 16 + 14]!, s: data[i * 16]! }));
-  };
+  const instances = (name: string) => uploadedInstances(uploads, scene, name);
+  type Drawn = ReturnType<typeof instances>[number];
+  const expectSpark = (p: Drawn, kind: { r: number; rgba: number[] }) => { expectAll(p.size, [kind.r, kind.r, kind.r]); expectAll(p.rgba, kind.rgba); };
+  const expectRing = (p: Drawn) => { expectAll(p.size, [AIR_RING_3D.r, AIR_RING_3D.r, AIR_RING_3D.r]); expectAll(p.rgba, [...AIR_RING_3D.rgb, AIR_RING_3D.alpha]); };
 
   function frame3d(air = true): Frame {
     const f = boardFrame(undefined, air ? [] : [81, 17]);
@@ -562,19 +485,72 @@ describe("3D board: air fights above the ground", () => {
     const battles = new Battles3D(scene, ground);
     const frame = frame3d();
     battles.update(frame, 10);
-    const sparks = positions("fight-sparks");
+    const sparks = instances("fight-sparks");
     expect(sparks).toHaveLength(2);
     const air = sparks.find((p) => Math.abs(p.x - 2) < 1e-6)!, low = sparks.find((p) => Math.abs(p.x - 6) < 1e-6)!;
     expect(low.y).toBeCloseTo(ground.heightAt(6, 2.5) + 0.09);
-    expect(air.y).toBeCloseTo(ground.heightAt(2, 2.5) + 0.09 + expected3dLift(frame, 81, 17));
-    expect(air.s).toBeGreaterThan(low.s);
-    const rings = positions("air-fight-ring");
+    expect(air.y).toBeCloseTo(ground.heightAt(2, 2.5) + 0.09 + expected3dLift(frame, 81, 17), 5);
+    for (const p of [air, low]) expect(p.z).toBeCloseTo(ground.mapH - 2.5);
+    // The air fight's spark is larger and paler than the ground fight's.
+    expectSpark(air, AIR_SPARK); expectSpark(low, LOW_SPARK);
+    const rings = instances("air-fight-ring");
     expect(rings).toHaveLength(1);
     expect(rings[0]!.x).toBeCloseTo(2);
     expect(rings[0]!.z).toBeCloseTo(ground.mapH - 2.5);
-    expect(rings[0]!.y).toBeCloseTo(ground.heightAt(2, 2.5) + 0.09 + expected3dLift(frame, 81, 17));
-    expect(rings[0]!.s).toBeCloseTo(AIR_RING_3D.r);
+    expect(rings[0]!.y).toBeCloseTo(ground.heightAt(2, 2.5) + 0.09 + expected3dLift(frame, 81, 17), 5);
+    expectRing(rings[0]!);
     expect(mesh("air-fight-ring").isEnabled()).toBe(true);
+  });
+
+  it("keeps the ring between bites and while the pair stays engaged, and ends it with the engagement", () => {
+    const battles = new Battles3D(scene, ground), ants = new Ants3D(scene, ground, 0.5, COLONY_RGB);
+    const draw = (f: Frame) => { uploads.clear(); ants.update(f); battles.update(f, 10); return [instances("fight-sparks").length, instances("air-fight-ring").length]; };
+    // Between contacts: no sparks at all, the air fight's ring stays.
+    expect(draw(boardFrame(10 * TICK_MS + BITE_CONTACT_END_MS))).toEqual([0, 1]);
+    expectRing(instances("air-fight-ring")[0]!);
+    // Long after the bite that began it, with no fight event since, the pair is still engaged: its spark and ring are at full strength.
+    let f = boardFrame(20 * TICK_MS + BITE_MS + BITE_CONTACT_MS);
+    f.fights = [];
+    expect(draw(f)).toEqual([2, 1]);
+    expectRing(instances("air-fight-ring")[0]!);
+    expectSpark(instances("fight-sparks").find((p) => Math.abs(p.x - 2) < 1e-6)!, AIR_SPARK);
+    // The engagement over (the pair parted), the ring and its spark are gone, though a fresh air bite event is still in the frame.
+    f = boardFrame();
+    f.engagements = f.engagements.filter((e) => e.a < 10);
+    expect(draw(f)).toEqual([1, 0]);
+    const [spark] = instances("fight-sparks");
+    expect(spark!.x).toBeCloseTo(6);
+    expect(spark!.y).toBeCloseTo(ground.heightAt(6, 2.5) + 0.09);
+    expectSpark(spark!, LOW_SPARK);
+  });
+
+  it("draws the fight at its flyers' bodies whatever their length, and its ring at one size whatever the zoom", () => {
+    const battles = new Battles3D(scene, ground), heights: number[] = [];
+    for (const length of [0.5, 1.5]) for (const tilePx of [10, 100]) {
+      const f = boardFrame();
+      uploads.clear();
+      const ants = new Ants3D(scene, ground, length, COLONY_RGB);
+      ants.update(f); battles.update(f, tilePx);
+      const lift = (flyerBody(uploads, scene, ground, f, 81).lift + flyerBody(uploads, scene, ground, f, 17).lift) / 2;
+      const [ring] = instances("air-fight-ring"), spark = instances("fight-sparks").find((p) => Math.abs(p.x - 2) < 1e-6)!;
+      for (const p of [ring!, spark]) expect(p.y - ground.heightAt(2, 2.5) - 0.09).toBeCloseTo(lift, 5);
+      expectRing(ring!);
+      if (tilePx === 10) heights.push(ring!.y);
+      for (const m of ants.meshes) m.dispose();
+    }
+    // Longer bodies bob further, and the fight moves with them.
+    expect(Math.abs(heights[1]! - heights[0]!)).toBeGreaterThan(0.005);
+  });
+
+  it("draws no air fight for an engaged pair of which one flyer has landed", () => {
+    const battles = new Battles3D(scene, ground), f = boardFrame(undefined, [17]);
+    new Ants3D(scene, ground, 0.5, COLONY_RGB).update(f);
+    battles.update(f, 10);
+    expect(mesh("air-fight-ring").thinInstanceCount).toBe(0);
+    // Every spark is a ground fight's, none the larger air one.
+    const sparks = instances("fight-sparks");
+    expect(sparks).toHaveLength(2);
+    for (const p of sparks) expectSpark(p, LOW_SPARK);
   });
 
   it("draws no ring for ground fights and keeps the empty ring mesh disabled", () => {
@@ -584,7 +560,7 @@ describe("3D board: air fights above the ground", () => {
     expect(mesh("air-fight-ring").isEnabled()).toBe(false);
     battles.update(frame3d(false), 10);
     expect(mesh("air-fight-ring").isEnabled()).toBe(false);
-    for (const p of positions("fight-sparks")) expect(p.y).toBeCloseTo(ground.heightAt(p.x, ground.mapH - p.z) + 0.09);
+    for (const p of instances("fight-sparks")) expect(p.y).toBeCloseTo(ground.heightAt(p.x, ground.mapH - p.z) + 0.09);
     battles.update(frame3d(), 10); battles.setVisible(false);
     expect(mesh("air-fight-ring").isVisible).toBe(false);
   });
@@ -636,7 +612,7 @@ function splitMatch() {
   };
 }
 
-describe("one fighter takes off or lands mid-fight: the bite ends, on both boards, live and recorded", () => {
+describe("one fighter takes off or lands mid-fight: the bite ends, live and recorded", () => {
   const match = splitMatch();
   const everyone = [...match.air, ...match.ground];
   const active: Recording[] = [];
@@ -653,20 +629,17 @@ describe("one fighter takes off or lands mid-fight: the bite ends, on both board
   /** The message tick from which a pair is split: the message of step SPLIT. */
   const split = SPLIT + 1;
 
-  /** What each board draws for this frame: the 2D battle layer's particles, and the 3D sparks and air rings. */
+  /** What the board draws for this frame: its sparks and air rings, and which of the four ants are in a bite pose. */
   function drawn(frame: Frame) {
-    const ants = new Ants(renderer, 10, 10), battles = new Battles(renderer, 10);
-    ants.update(frame); battles.update(frame);
-    const flat = [...battles.layer.particleChildren as Particle[]];
-    const bites = new Bites(); bites.update(frame); bites.publishContacts(0.5, "3d");
+    const bites = new Bites(); bites.update(frame); bites.publishContacts(0.5);
     battles3d.update(frame, 10);
     const sparks = (scene.getMeshByName("fight-sparks") as Mesh).thinInstanceCount, rings = (scene.getMeshByName("air-fight-ring") as Mesh).thinInstanceCount;
-    const posed = everyone.map((id) => bites.pose(Array.from(frame.id.subarray(0, frame.count)).indexOf(id), 1, "3d") !== null);
-    return { flat, sparks, rings, posed };
+    const posed = everyone.map((id) => bites.pose(Array.from(frame.id.subarray(0, frame.count)).indexOf(id), 1) !== null);
+    return { sparks, rings, posed };
   }
   const engaged = (frame: Frame, [a, b]: readonly number[]) => frame.engagements.filter((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a)).length;
 
-  /** Before the split both pairs bite, the air pair in the air; from the split on, neither pair is engaged and no board draws a bite. */
+  /** Before the split both pairs bite, the air pair in the air; from the split on, neither pair is engaged and no bite is drawn. */
   function expectSplitAt(frame: Frame) {
     if (frame.tick >= 2 && frame.tick <= SPLIT) {
       expect(engaged(frame, match.air)).toBe(2);
@@ -678,7 +651,6 @@ describe("one fighter takes off or lands mid-fight: the bite ends, on both board
       expect(airFights(frame).size).toBe(0);
       const d = drawn(frame);
       expect(d.posed).toEqual([false, false, false, false]);
-      expect(d.flat).toEqual([]);
       expect([d.sparks, d.rings]).toEqual([0, 0]);
     }
   }
@@ -714,13 +686,10 @@ describe("one fighter takes off or lands mid-fight: the bite ends, on both board
       expect(frame.tick).toBe(tick);
       return frame;
     };
-    // Before: the air pair's lifted spark and ring on the 2D board, the ground pair's ground spark; on the 3D board one
-    // spark for each pair and one ring.
+    // Before: one spark for each pair and one ring.
     const before = contact(6);
     expectSplitAt(before);
     const d = drawn(before);
-    expect(d.flat.filter((p) => p.tint === GROUND_SPARK.tint)).toHaveLength(1);
-    expect(d.flat.filter((p) => p.tint === 0x000000)).toHaveLength(AIR_FIGHT.dots);
     expect([d.sparks, d.rings]).toEqual([2, 1]);
     // After: nothing, at every contact.
     for (const tick of [9, 11, 14]) expectSplitAt(contact(tick));

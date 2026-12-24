@@ -9,7 +9,6 @@ import { decodeMessage, streamQueens } from "../../src/live/format.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
 import { visibleStartBoxes } from "../../web/src/start-boxes.ts";
 import { gridScale } from "../../web/src/grid-scale.ts";
-import { StartBoxes2D } from "../../web/src/start-boxes2d.ts";
 import { startBoxFixture } from "../../web/capture/start-box-fixtures.ts";
 import { START_MAPS } from "../../web/capture/start-boxes.ts";
 
@@ -23,19 +22,18 @@ describe.each(START_MAPS)("finalized %s recording", map => {
     const first = messages[0]!, full = first.full!;
     expect(full.setup.startingQueenIds).toEqual([[0, 1, 2, 3], [0, 1, 2, 3]]);
     expect(streamQueens(full)).toHaveLength(8);
-    const playback = new Playback(), frame = new Frame(), boxes = new StartBoxes2D(10);
+    const playback = new Playback(), frame = new Frame();
     const engine = new NullEngine(), scene = new Scene(engine);
     const ground = new Ground(scene, full.setup.mapW, full.setup.mapH, gridScale(full.setup));
-    const boxes3d = new StartBoxes3D(scene, ground, COLONY_RGB);
+    const boxes = new StartBoxes3D(scene, ground, COLONY_RGB);
     const nests = new Nests(scene, ground, full.setup, 0.4, COLONY_RGB);
     try {
       playback.push(first, 0); playback.push(messages[1]!, 100);
-      playback.sample(250, frame); boxes.update(frame);
+      playback.sample(250, frame);
       expect(frame.tick).toBe(0);
-      expect(boxes.boxes).toEqual(visibleStartBoxes(full.setup));
       expect(streamQueens(frame.board!)).toEqual(streamQueens(full));
-      boxes3d.update(frame); nests.update(streamQueens(frame.board!));
-      expect(boxes3d.boxes).toEqual(boxes.boxes);
+      boxes.update(frame); nests.update(streamQueens(frame.board!));
+      expect(boxes.boxes).toEqual(visibleStartBoxes(full.setup));
       expect(nests.casters).toHaveLength(8);
       for (const q of streamQueens(full)) {
         const suffix = q.id === 0 ? String(q.colony) : `${q.colony}-${q.id}`;
@@ -48,6 +46,6 @@ describe.each(START_MAPS)("finalized %s recording", map => {
       expect(frame.story.filter(e => e.kind === "queen_founded")).toMatchObject([{ colony: 0, queenId: 4 }]);
       expect(streamQueens(frame.board!)).toHaveLength(9);
       expect(frame.board!.setup.startingQueenIds).toEqual([[0, 1, 2, 3], [0, 1, 2, 3]]);
-    } finally { boxes.layer.destroy(); scene.dispose(); engine.dispose(); }
+    } finally { scene.dispose(); engine.dispose(); }
   });
 });

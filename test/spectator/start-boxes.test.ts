@@ -4,7 +4,6 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { OPENING_OUTLINE_PIXELS, openingOutlineWidth, phoneOpeningOutline, projectedOutlineWidth, StartBoxes3D } from "../../web/src/board3d/start-boxes.ts";
 import { project, type Pose } from "../../web/src/board3d/view.ts";
-import { StartBoxes2D } from "../../web/src/start-boxes2d.ts";
 import { visibleStartBoxes, type StartBoxSetup } from "../../web/src/start-boxes.ts";
 
 // Every match plays at grid scale 2: scale 1 and 4 boards no longer play.
@@ -55,28 +54,6 @@ describe.each([2] as const)("grid scale %s", scale => {
     expect(boxes.map(b => [b.width / scale, b.height / scale])).toEqual([[12, 24], [12, 24]]);
     expect(boxes[1]!.x).toBe(s.mapW - boxes[0]!.x - boxes[0]!.width);
     expect(boxes.map(b => [b.x, b.y, b.width, b.height])).toEqual(s.startBoxes!.map(b => [b.x, b.y, b.width, b.height]));
-  });
-
-  it("draws 2D paths from the current delayed setup and clears them on old-match transition", () => {
-    const s = setup(scale), overlay = new StartBoxes2D(10 / scale);
-    try {
-      overlay.update({ board: { setup: s } });
-      expect(overlay.boxes).toEqual(visibleStartBoxes(s));
-      expect(overlay.layer.context.instructions).toHaveLength(6);
-      const bounds = overlay.layer.getLocalBounds();
-      expect(bounds.minX).toBeCloseTo(2 * scale);
-      expect(bounds.maxX).toBeCloseTo(62 * scale);
-      expect(bounds.minY).toBeCloseTo(12 * scale);
-      expect(bounds.maxY).toBeCloseTo(36 * scale);
-      overlay.setTilePx(20 / scale);
-      overlay.update({ board: { setup: s } });
-      expect(overlay.boxes).toHaveLength(2);
-      overlay.update({ board: { setup: { mapW: s.mapW, mapH: s.mapH } } });
-      expect(overlay.boxes).toEqual([]);
-      expect(overlay.layer.context.instructions).toHaveLength(0);
-      overlay.update({ board: null });
-      expect(overlay.layer.context.instructions).toHaveLength(0);
-    } finally { overlay.layer.destroy(); }
   });
 
   it.each([1, 0.75, 0.5])("keeps two buffer pixels through perspective/rotation at render scale %s", renderScale => {
@@ -170,18 +147,15 @@ describe.each([2] as const)("grid scale %s", scale => {
   });
 });
 
-it.each([2] as const)("draws streamed full-height back-quarter rectangles in both renderers at scale %i", scale => {
+it.each([2] as const)("draws streamed full-height back-quarter rectangles at scale %i", scale => {
   const s = setup(scale);
   s.startBoxes = [{ x: 0, y: 0, width: s.mapW / 4, height: s.mapH },
     { x: s.mapW * 3 / 4, y: 0, width: s.mapW / 4, height: s.mapH }];
-  const two = new StartBoxes2D(10 / scale), engine = new NullEngine(), scene = new Scene(engine);
+  const engine = new NullEngine(), scene = new Scene(engine);
   const three = new StartBoxes3D(scene, { heightAt: () => 0 }, [[1, 0, 0], [0, 0, 1]]);
   try {
-    two.update({ board: { setup: s } }); three.update({ board: { setup: s } });
-    expect(two.boxes).toEqual(visibleStartBoxes(s));
+    three.update({ board: { setup: s } });
     expect(three.boxes).toEqual(visibleStartBoxes(s));
-    const bounds = two.layer.getLocalBounds();
-    expect([bounds.minX, bounds.minY, bounds.maxX, bounds.maxY]).toEqual([0, 0, s.mapW, s.mapH]);
     for (const colony of [0, 1] as const) {
       const positions = three.meshes[colony].getVerticesData("position")!, box = s.startBoxes[colony];
       const xs: number[] = [], ys: number[] = [];
@@ -189,5 +163,5 @@ it.each([2] as const)("draws streamed full-height back-quarter rectangles in bot
       expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)])
         .toEqual([box.x, box.x + box.width, 0, s.mapH]);
     }
-  } finally { two.layer.destroy(); scene.dispose(); engine.dispose(); }
+  } finally { scene.dispose(); engine.dispose(); }
 });
