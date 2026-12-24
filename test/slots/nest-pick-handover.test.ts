@@ -15,6 +15,7 @@ import type { Game } from "../../src/mcp/game.ts";
 import { createRatings } from "../../src/rating/ratings.ts";
 import { SHUTDOWN_SAVE_MS, startServer, type GameServer, type SlotWiring } from "../../src/server.ts";
 import { PUBLIC_CONFIG } from "../../src/sim/config.ts";
+import { HANDOVER_SAVE_WAIT_MS } from "../../src/slots/slotServer.ts";
 import { startSpectatedServer } from "../../src/spectator.ts";
 import { retentionWorld, value } from "../identity/retentionStore.ts";
 import { memoryObjects } from "../handover/helpers.ts";
@@ -27,7 +28,8 @@ import { shortConfig, tempDir, TEST_MCP_CONFIG } from "../server/helpers.ts";
 // spectator side: no match stream exists yet). The next same-release server restores it, seats its
 // lobby with the feed, adopts it, and finishes the window when the time it had left runs out, with
 // the picks made so far; the match then plays to its natural result, rated once. A restored start
-// that cannot be resumed ends not played.
+// that cannot be resumed ends not played. A server lost without that save leaves the interim one it made
+// as the window opened and after each pick, which the next server resumes once its wait for a stop-time save ends.
 
 const servers: GameServer[] = [];
 const clients: Client[] = [];
@@ -59,13 +61,13 @@ const ROOT = join(import.meta.dirname, "..", "..");
  * One in-memory store and save store; a rated 1v1 queue match holding public-0. Adoption waits while
  * held; settled without committing, every adoption made while it was held is refused as superseded.
  */
-async function world() {
+async function world(mode: "1v1" | "house-1v1" = "1v1") {
   const w = retentionWorld(Date.now());
   const a = value(await w.ids.claimUsername("PickA")), b = value(await w.ids.claimUsername("PickB"));
   const real = createLobbies(w.store, w.ids, { countdownMs: 300 });
   const ratings = createRatings(w.store, w.ids);
   const lobby = await w.store.transaction(async (read) => {
-    const paired = await real.queuedMatchWrites(read, { mode: "1v1", colonies: [[a.identity], [b.identity]] }, Date.now());
+    const paired = await real.queuedMatchWrites(read, { mode, colonies: [[a.identity], [b.identity]] }, Date.now());
     return { result: paired.lobby, writes: paired.writes };
   });
   expect(lobby.slot).toBe("public-0");
@@ -89,7 +91,7 @@ async function world() {
     },
     matchRunId: async () => (await lobbies.slotHolder("public-0"))?.matchRunId ?? undefined,
     outcome: async () => value(await real.readLobby(lobby.id)).outcome,
-    rated: async () => Promise.all([a, b].map(async (key) => (await ratings.readRating(key.identity.id, "1v1")).ratedMatches)),
+    rated: async () => Promise.all([a, b].map(async (key) => (await ratings.readRating(key.identity.id, mode)).ratedMatches)),
   };
 }
 type World = Awaited<ReturnType<typeof world>>;
@@ -162,11 +164,11 @@ async function joinSeat(server: GameServer, key: string) {
 /** The server's Game: openStart and nestSelection are not on its LiveGame view. */
 const gameOf = (server: GameServer): Game => server.game as Game;
 
-/** A free tile of the agent's start box on the server's open window. */
-function freeTile(server: GameServer, agentId: string): { tileX: number; tileY: number } {
+/** A free tile of the agent's start box on the server's open window, in another row than `not` when given. */
+function freeTile(server: GameServer, agentId: string, not?: { readonly tileY: number }): { tileX: number; tileY: number } {
   const view = gameOf(server).nestSelection(agentId, true)!;
   for (const [dy, row] of view.terrain!.rows.entries()) {
-    const dx = [...row].indexOf(".");
+    const dx = view.box.y + dy === not?.tileY ? -1 : [...row].indexOf(".");
     if (dx >= 0) return { tileX: view.box.x + dx, tileY: view.box.y + dy };
   }
   throw new Error("no free tile");
@@ -191,9 +193,12 @@ async function ownerInWindow(t: World, start: (t: World, name: string, wiring: P
   return { owner, ownerRun, open, agentId: joined.agentId as string, tile, mapId: owner.server.game.startWindowConfig?.terrain?.mapId };
 }
 
-/** The start save the owner's save step wrote, read back through the real save store. */
+/** The start save the owner's save step wrote as it stopped, not an interim one, read back through the real save store. */
 async function startSave(t: World, ownerRun: string): Promise<MatchSave> {
-  const save = await until(async () => (await t.saves.read(t.lobby.id)) ?? undefined);
+  const save = await until(async () => {
+    const latest = await t.saves.read(t.lobby.id);
+    return latest !== null && latest.interim === undefined ? latest : undefined;
+  });
   expect(save).toMatchObject({ format: 1, lobbyId: t.lobby.id, revision: "r1", savedByRunId: ownerRun, tick: 0, spectator: null });
   expect(save.game.phase).toBe("start");
   return save;
@@ -326,6 +331,59 @@ describe("a begun match handed over in its nest-pick window, through real slot s
     expect(await t.rated()).toEqual([0, 0]);
     const call = await seatSession(successor.server);
     expect((await call("join", { key: t.keys[0] })).error.code).toBe("match_not_played");
+  });
+});
+
+describe("a server lost in the nest-pick window without a stop-time save, through real slot servers", { timeout: 90_000 }, () => {
+  it("a rated index match whose seats both picked is resumed by the next same-release server with those picks, played and rated once", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const t = await world("house-1v1");
+    const owner = await slotServer(t, "owner", { heartbeatMs: 600_000 });
+    const ownerRun = await until(t.matchRunId);
+    await until(() => gameOf(owner.server).openStart !== null);
+    // Both seats join and pick; the second then moves its pick.
+    const seats: { readonly agentId: string; tile: { tileX: number; tileY: number } }[] = [];
+    for (const key of t.keys) {
+      const call = await seatSession(owner.server);
+      const { agentId } = await call("join", { key });
+      const tile = freeTile(owner.server, agentId);
+      expect((await call("pick_nest", tile)).error).toBeUndefined();
+      seats.push({ agentId, tile });
+      if (seats.length < 2) continue;
+      const moved = freeTile(owner.server, agentId, tile);
+      expect(moved).not.toEqual(tile);
+      expect((await call("pick_nest", moved)).error).toBeUndefined();
+      seats[1]!.tile = moved;
+    }
+    // The last pick's save commits, then the server is gone: no shutdown signal and no stop-time save.
+    await until(async () => {
+      const game = (await t.saves.read(t.lobby.id))?.game;
+      return game?.phase === "start" && seats.every(({ tile }) => game.start.picks.some(([, x, y]) => x === tile.tileX && y === tile.tileY));
+    });
+    await owner.server.close();
+    servers.splice(servers.indexOf(owner.server), 1);
+    expect(owner.server.game.match).toBeNull();
+
+    const successor = await slotServer(t, "successor", { staleMs: 300 });
+    const successorRun = (await t.lobbies.resolveSlot("public-0"))!.runId;
+    expect(successorRun).not.toBe(ownerRun);
+    // Each seat rejoins its own record, with its last pick, once the successor's wait for a stop-time save is over.
+    for (const [index, { agentId, tile }] of seats.entries()) {
+      const call = await seatSession(successor.server);
+      const back = await until(async () => {
+        const reply = await call("join", { key: t.keys[index]! });
+        return reply.error?.code === "lobby_loading" ? undefined : reply;
+      }, HANDOVER_SAVE_WAIT_MS + 10_000);
+      expect(back.agentId, JSON.stringify(back)).toBe(agentId);
+      expect(gameOf(successor.server).nestSelection(agentId)!.picks.filter((pick) => pick.mine)).toEqual([expect.objectContaining(tile)]);
+    }
+    expect(await t.matchRunId()).toBe(successorRun);
+    expect(successor.told).toEqual(["lobbySeated"]);
+
+    await until(() => successor.server.game.match !== null, WINDOW_MS + 5000);
+    expect(await until(async () => (await t.outcome()) ?? undefined, 30_000)).toMatch(/^(colony_[01]_won|draw)$/);
+    expect(successor.told).toEqual(["lobbySeated", "matchStarted@0"]);
+    expect(await t.rated()).toEqual([1, 1]);
   });
 });
 

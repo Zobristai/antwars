@@ -65,6 +65,8 @@ export interface ServerMode {
   replied?(): void;
   /** Once the server listens. A rejection fails startServer. */
   begin(): void | Promise<void>;
+  /** A seat's nest pick was accepted into the open lobby start. */
+  nestPicked?(): void;
   /** A match runMatch started is now this server's to advance. */
   matchStarted?(seq: number): void;
   /** The current match has its result, published by its final tick. */

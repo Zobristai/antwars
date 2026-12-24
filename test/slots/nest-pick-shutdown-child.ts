@@ -27,6 +27,8 @@ const store = createMatchSaves(w.store, memoryObjects());
 const saves: MatchSaves = {
   async write(save) {
     await store.write(save);
+    // Only the shutdown signal's save is reported, not the open window's interim ones.
+    if (save.interim === true) return;
     const read = (await store.read(save.lobbyId))!;
     const game = read.game;
     process.stdout.write(`SAVED ${JSON.stringify({ lobbyId: read.lobbyId, savedByRunId: read.savedByRunId, revision: read.revision, tick: read.tick,
@@ -34,6 +36,7 @@ const saves: MatchSaves = {
       remainingMs: game.phase === "start" ? game.start.remainingMs : null })}\n`);
   },
   read: (lobbyId) => store.read(lobbyId),
+  dropInterim: (lobbyId, savedByRunId) => store.dropInterim(lobbyId, savedByRunId),
 };
 const server = await startServer({
   port: 0, host: "127.0.0.1", dataDir: tempDir(), mcpConfig: TEST_MCP_CONFIG, startPickWindowMs: 60_000,

@@ -71,8 +71,8 @@ async function world(countdownMs = 300) {
 
 /**
  * The handover save store (createMatchSaves) over the test Firestore and an in-memory bucket.
- * Every object write waits until release() (or fails with release(failure)); begun() counts the
- * saves begun, one game object each.
+ * Every object write of a stop-time save waits until release() (or fails with release(failure)), and begun()
+ * counts those saves, one game object each. The nest-pick window's interim saves go through at once, uncounted.
  */
 function saveStore() {
   const bucket = memoryObjects();
@@ -81,6 +81,7 @@ function saveStore() {
   const released = new Promise<Error | undefined>((resolve) => { release = resolve; });
   const objects: SaveObjects = {
     async put(name, body) {
+      if (name.includes("/interim-")) return bucket.put(name, body);
       names.push(name);
       const failure = await released;
       if (failure !== undefined) throw failure;
@@ -316,6 +317,7 @@ describe("Cloud Run's shutdown signal while the server owns a begun match", { ti
 
   it("closes once its time for the save is up, even while the save is still writing", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
     const w = await world();
     const store = saveStore();
     const owner = await slotServer(w, "owner", { revision: "r1", saves: store.saves });
@@ -323,6 +325,7 @@ describe("Cloud Run's shutdown signal while the server owns a begun match", { ti
     await until(() => (owner.game.match?.state.tick ?? 0) > 0);
     const startedAt = Date.now();
     await owner.shutdown(300);
+    expect(failures.mock.calls.some(([line]) => String(line).includes("has not finished within 300 ms"))).toBe(true);
     expect(Date.now() - startedAt).toBeLessThan(2000);
     expect(store.begun()).toBe(1);
     await expect(fetch(`http://127.0.0.1:${owner.port}/wake`)).rejects.toThrow();
@@ -338,6 +341,94 @@ describe("Cloud Run's shutdown signal while the server owns a begun match", { ti
     await owner.shutdown(5000);
     expect(store.begun()).toBe(0);
     await expect(fetch(`http://127.0.0.1:${owner.port}/wake`)).rejects.toThrow();
+  });
+});
+
+describe("the interim saves of an open nest-pick window", { timeout: 30_000 }, () => {
+  /** A bucket whose first `failing` writes fail. */
+  function flakyBucket(failing: number) {
+    const bucket = memoryObjects();
+    let puts = 0;
+    const objects: SaveObjects = {
+      async put(name, body) {
+        if (puts++ < failing) throw new Error("bucket unavailable");
+        await bucket.put(name, body);
+      },
+      get: (name) => bucket.get(name),
+    };
+    return objects;
+  }
+
+  it("a failed one is logged as an error and tried again while the window is open, until it commits", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await world();
+    const saves = createMatchSaves(w.w.store, flakyBucket(1));
+    const owner = await slotServer(w, "owner", { revision: "r1", saves }, undefined, 60_000);
+    const matchRunId = await begun(w.lobbies);
+    const logged = () => failures.mock.calls.filter(([line]) => String(line).includes("open nest-pick window failed") && String(line).includes("bucket unavailable"));
+    await until(() => logged().length === 1);
+    expect(await saves.read(w.lobby.id)).toBeNull();
+    const save = await until(async () => (await saves.read(w.lobby.id)) ?? undefined);
+    expect(save).toMatchObject({ revision: "r1", savedByRunId: matchRunId, tick: 0, spectator: null, interim: true });
+    expect(save.game.phase).toBe("start");
+    expect(logged()).toHaveLength(1);
+    expect(owner.game.match).toBeNull();
+  });
+
+  it("one still being written when the server stops never replaces the stop-time save", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await world();
+    const bucket = memoryObjects();
+    const interim = Promise.withResolvers<void>();
+    let held = 0;
+    let finished = 0;
+    const saves = createMatchSaves(w.w.store, {
+      async put(name, body) {
+        if (name.includes("/interim-")) { held += 1; await interim.promise; }
+        await bucket.put(name, body);
+      },
+      get: (name) => bucket.get(name),
+    });
+    const watched: typeof saves = { ...saves, write: (save) => saves.write(save).finally(() => { if (save.interim === true) finished += 1; }) };
+    const owner = await slotServer(w, "owner", { revision: "r1", saves: watched }, undefined, 60_000);
+    await until(() => held === 1);
+    await owner.shutdown(5000);
+    const stopped = await saves.read(w.lobby.id);
+    expect(stopped).toMatchObject({ tick: 0, spectator: null });
+    expect(stopped!.interim).toBeUndefined();
+    interim.resolve();
+    await until(() => finished === 1);
+    expect(await saves.read(w.lobby.id)).toEqual(stopped);
+    // The refused interim save is no failure of this server's: its stop-time save stands.
+    expect(failures.mock.calls.filter(([line]) => String(line).includes("nest-pick window"))).toEqual([]);
+  });
+
+  it("is removed once the match starts, so a server lost in mid-match leaves none and the match ends not played, never begun again", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const w = await world();
+    const saves = createMatchSaves(w.w.store, memoryObjects());
+    const owner = await slotServer(w, "owner", { revision: "r1", saves }, undefined, 1000);
+    await until(async () => (await saves.read(w.lobby.id))?.interim === true);
+    await until(() => (owner.game.match?.state.tick ?? 0) > 0);
+    await until(async () => (await saves.read(w.lobby.id)) === null);
+    await owner.close();
+    const newcomer = await slotServer(w, "newcomer", { revision: "r1", staleMs: 200, saves });
+    expect(await until(async () => value(await w.lobbies.readLobby(w.lobby.id)).outcome ?? undefined, 25_000)).toBe("not_played");
+    expect(newcomer.game.match).toBeNull();
+  });
+
+  it("a server that can save none, without a save store or a revision, logs an error as the window opens", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const wiring of [{ revision: "r1" }, { saves: saveStore().saves }] satisfies Wiring[]) {
+      failures.mockClear();
+      const w = await world();
+      const owner = await slotServer(w, "owner", wiring, undefined, 60_000);
+      await until(() => owner.game.startWindowConfig !== null);
+      expect(failures.mock.calls.filter(([line]) => String(line).includes("nest-pick window cannot be saved"))).toHaveLength(1);
+    }
   });
 });
 

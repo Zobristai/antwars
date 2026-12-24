@@ -482,6 +482,7 @@ describe("handover at Wide Plain size with a seated agent", () => {
       };
     };
     const lateSaves: MatchSaves = {
+      dropInterim: (id, savedByRunId) => saves.dropInterim(id, savedByRunId),
       async write(save) {
         const writeAt = Date.now();
         await saves.write(save);

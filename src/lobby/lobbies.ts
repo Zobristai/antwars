@@ -487,7 +487,8 @@ const refuse = (reason: LobbyRefusal) => ({ ok: false, reason }) as const;
 const ok = <T>(value: T) => ({ ok: true, value }) as const;
 const verifierOf = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
-const lobbyPath = (id: string) => `lobbies/${id}`;
+/** The lobby document, whose matchRunId names the run that owns its begun match; the handover save store reads it too. */
+export const lobbyPath = (id: string) => `lobbies/${id}`;
 const seatPointerPath = (identityId: string) => `lobbySeats/${identityId}`;
 const ids = (list: string | undefined) => (list ?? "").split(" ").filter(Boolean);
 const KINDS: readonly LobbyKind[] = ["public", "private"];

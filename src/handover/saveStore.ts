@@ -1,6 +1,7 @@
 /// <reference types="node" />
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { SPECTATOR_SAVE_META_BYTES, type SpectatorSave } from "../live/handover.js";
+import { lobbyPath } from "../lobby/lobbies.js";
 import { createGcsInputStore } from "../records/input-store.js";
 import { createGcsReplayStore } from "../replays/store.js";
 import type { Fields, Store } from "../store/firestore.js";
@@ -16,12 +17,23 @@ export interface MatchSave {
   readonly savedAt: number;
   readonly game: GameSave;
   readonly spectator: SpectatorSave | null;
+  /**
+   * Set on a save of an open nest-pick window made while its server runs on, in case that server is lost. A save
+   * without it is a stop-time save: the match stopped for it, so it is the run's last word on the match.
+   */
+  readonly interim?: true;
 }
 
 /** Saves by lobby. The store does not judge whether a save is resumable; the runner does. */
 export interface MatchSaves {
-  write(save: MatchSave): Promise<void>;                 // all-or-nothing; rejects on any failure
+  /**
+   * All-or-nothing; rejects on any failure. Refused once the lobby names another run as its match's owner; an interim
+   * save is also refused once the same run's stop-time save is stored. Otherwise it replaces the lobby's latest save.
+   */
+  write(save: MatchSave): Promise<void>;
   read(lobbyId: string): Promise<MatchSave | null>;      // latest complete save, digests verified, or null
+  /** Removes the lobby's latest save if it is an interim save by that run; any other save stays. */
+  dropInterim(lobbyId: string, savedByRunId: string): Promise<void>;
 }
 
 /** The bulky parts of a save: objects in the private record-input bucket. */
@@ -49,7 +61,9 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 /**
  * Every bulky part (the encoded game save and each spectator part) is an object under
  * handover/<lobbyId>/<savedByRunId>/, written first; the Firestore manifest matchSaves/<lobbyId>, written
- * last with the same fields every time, is the save's single validity marker. No bucket: write rejects.
+ * last with the same fields every time, is the save's single validity marker. Objects are create-only and a
+ * run saves an open window many times, so each interim save's objects have a folder of their own below that
+ * one. No bucket: write rejects.
  */
 export function createMatchSaves(store: Store, objects: SaveObjects | undefined): MatchSaves {
   return {
@@ -57,7 +71,7 @@ export function createMatchSaves(store: Store, objects: SaveObjects | undefined)
       if (objects === undefined) throw new Error("match saves need ANTWAR_RECORD_INPUT_BUCKET");
       if (save.format !== 1 || !ID.test(save.lobbyId) || !ID.test(save.savedByRunId) || save.tick !== save.game.tick
         || !Number.isSafeInteger(save.savedAt)) throw new Error("invalid match save");
-      const folder = `handover/${save.lobbyId}/${save.savedByRunId}/`;
+      const folder = `handover/${save.lobbyId}/${save.savedByRunId}/${save.interim === true ? `interim-${randomUUID()}/` : ""}`;
       const bodies = new Map<string, Uint8Array>([[`${folder}game`, encodeGameSave(save.game)]]);
       const parts: (ObjectEntry & { readonly name: string })[] = [];
       if (save.spectator !== null) {
@@ -77,10 +91,16 @@ export function createMatchSaves(store: Store, objects: SaveObjects | undefined)
         // Empty for a save without a spectator side; otherwise the JSON list of its parts.
         spectatorParts: save.spectator === null ? "" : JSON.stringify(parts),
         spectatorMeta: save.spectator?.meta ?? "",
+        interim: save.interim === true ? "true" : "",
       };
-      const path = manifestPath(save.lobbyId);
+      const path = manifestPath(save.lobbyId), lobby = lobbyPath(save.lobbyId);
       await store.transaction(async read => {
-        const existing = (await read([path])).get(path) ?? null;
+        const docs = await read([path, lobby]);
+        const existing = docs.get(path) ?? null, owner = docs.get(lobby)?.matchRunId;
+        if (owner && owner !== save.savedByRunId) throw new Error("another run owns the lobby's match");
+        if (save.interim === true && existing !== null && existing.savedByRunId === save.savedByRunId && existing.interim !== "true") {
+          throw new Error("this run's stop-time save is already stored");
+        }
         return { result: undefined, writes: [{ op: existing === null ? "create" : "update", path, fields }] };
       });
     },
@@ -102,7 +122,19 @@ export function createMatchSaves(store: Store, objects: SaveObjects | undefined)
         format: 1, lobbyId: fields.lobbyId!, revision: fields.revision!, savedByRunId: fields.savedByRunId!,
         tick: Number(fields.tick), savedAt: Number(fields.savedAt), game: decodeGameSave(bodies[0]!),
         spectator: parts === null ? null : { meta: fields.spectatorMeta ?? "", parts: new Map(parts.map((part, i) => [part.name, bodies[i + 1]!])) },
+        ...(fields.interim === "true" ? { interim: true as const } : {}),
       };
+    },
+
+    async dropInterim(lobbyId, savedByRunId) {
+      if (!ID.test(lobbyId)) throw new Error("invalid lobby id");
+      const path = manifestPath(lobbyId);
+      await store.transaction(async read => {
+        const existing = (await read([path])).get(path) ?? null;
+        const drop = existing !== null && existing.interim === "true" && existing.savedByRunId === savedByRunId;
+        // Its objects stay in the bucket, as every save's do; without the manifest nothing reads them.
+        return { result: undefined, writes: drop ? [{ op: "delete", path }] : [] };
+      });
     },
   };
 }

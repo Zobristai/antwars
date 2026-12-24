@@ -36,8 +36,11 @@ const store = createMatchSaves(testFirestore().store, {
 });
 const saves: MatchSaves = {
   read: (lobbyId) => store.read(lobbyId),
+  dropInterim: (lobbyId, savedByRunId) => store.dropInterim(lobbyId, savedByRunId),
   async write(save) {
     await store.write(save);
+    // Only the shutdown signal's save is reported, not the nest-pick window's interim ones.
+    if (save.interim === true) return;
     const stored = await store.read(save.lobbyId);
     if (stored === null) throw new Error("the committed save does not read back");
     const { lobbyId, revision, savedByRunId, tick } = stored;
