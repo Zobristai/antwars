@@ -21,7 +21,7 @@ async function capture(abort?: RegExp) {
   };
   const browser = { newContext: async () => context, browserType: () => ({ name: () => "chromium" }) } as unknown as Browser;
   const served = await servePage(browser, {
-    recording: "fixture", width: 390, height: 844, tilt: false,
+    recording: "fixture", width: 390, height: 844,
     webDir: "/__antwar_capture_missing_files__", abort,
   });
   return {

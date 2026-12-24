@@ -135,28 +135,26 @@ async function main() {
   await prepare();
   mkdirSync(dir, { recursive: true });
   const browser = await launchBrowser();
-  const stills: { board: string; scene: string; tick: number; clock: string; path: string; renderer: string; primaryBoard: Awaited<ReturnType<typeof settle3DBoard>> | null }[] = [];
+  const stills: { scene: string; tick: number; clock: string; path: string; renderer: string; primaryBoard: Awaited<ReturnType<typeof settle3DBoard>> }[] = [];
   try {
-    for (const board of ["2d", "3d"] as const) {
-      for (const scene of ["start", "peak"] as const) {
-        const c = await openClient(browser, { recording: `colony-${scene}`, board, width: 1920, height: 1080, tilt: false });
-        try {
-          await c.advance(250);
-          const expected = scene === "start" ? 0 : report.candidate.totalPeak.tick;
-          const primaryBoard = board === "3d" ? await settle3DBoard(c, expected, `${scene}-3d`) : null;
-          const frame = await c.frame();
-          if (frame.playbackTick !== expected) throw new Error(`${scene} rendered tick ${frame.playbackTick}, expected ${expected}`);
-          // The HUD's clock: the 2D board's, or the deck's ("0:00 · 30:00 left").
-          const clock = await c.page.locator(".d2-clock, .d1-clock").innerText();
-          if (scene === "start" && !clock.endsWith("30:00 left")) throw new Error(`start clock is ${JSON.stringify(clock)}, not 30:00 left`);
-          if (c.errors.length) throw new Error(c.errors.join("\n"));
-          const path = join(dir, `${scene}-${board}.png`);
-          await c.page.screenshot({ path });
-          stills.push({ board, scene, tick: frame.playbackTick, clock, path, renderer: c.info.rendererString, primaryBoard });
-        } finally { await c.close(); }
-      }
+    for (const scene of ["start", "peak"] as const) {
+      const c = await openClient(browser, { recording: `colony-${scene}`, width: 1920, height: 1080 });
+      try {
+        await c.advance(250);
+        const expected = scene === "start" ? 0 : report.candidate.totalPeak.tick;
+        const primaryBoard = await settle3DBoard(c, expected, `${scene}-3d`);
+        const frame = await c.frame();
+        if (frame.playbackTick !== expected) throw new Error(`${scene} rendered tick ${frame.playbackTick}, expected ${expected}`);
+        // The deck's clock ("0:00 · 30:00 left").
+        const clock = await c.page.locator(".d1-clock").innerText();
+        if (scene === "start" && !clock.endsWith("30:00 left")) throw new Error(`start clock is ${JSON.stringify(clock)}, not 30:00 left`);
+        if (c.errors.length) throw new Error(c.errors.join("\n"));
+        const path = join(dir, `${scene}-3d.png`);
+        await c.page.screenshot({ path });
+        stills.push({ scene, tick: frame.playbackTick, clock, path, renderer: c.info.rendererString, primaryBoard });
+      } finally { await c.close(); }
     }
-    const phone = await openClient(browser, { recording: "colony-peak", board: "3d", width: 390, height: 844, phone: true, tilt: false });
+    const phone = await openClient(browser, { recording: "colony-peak", width: 390, height: 844, phone: true });
     try {
       await phone.advance(250);
       const primaryBoard = await settle3DBoard(phone, report.candidate.totalPeak.tick, "peak-phone-3d");
@@ -180,7 +178,6 @@ async function main() {
       if (!finalBoard.nonblank) throw new Error(`phone primary board became blank; discarding frame timings: ${JSON.stringify(finalBoard)}`);
       await phone.page.screenshot({ path: join(dir, "peak-phone-3d.png") });
       const frameTime = timing(rawMs);
-      const fallback2d = frameTime.medianMs > 1000 / 30;
       const phoneReport = {
         viewport: { width: 390, height: 844, mobile: true, touch: true, deviceScaleFactor: 1 },
         renderer: phone.info.rendererString,
@@ -190,7 +187,7 @@ async function main() {
         counts: report.candidate.totalPeak.counts,
         frameTime, render: timing(rawRenderMs), update: timing(rawUpdateMs),
         rawMs, rawRenderMs, rawUpdateMs,
-        fallback2dRecommended: fallback2d,
+        slowerThan30Fps: frameTime.medianMs > 1000 / 30,
       };
       const result = { exitCode: report.exitCode, declaredHead: values.head, seed: report.seed, stills, phone: phoneReport };
       writeFileSync(join(dir, "render-report.json"), `${JSON.stringify(result, null, 2)}\n`);

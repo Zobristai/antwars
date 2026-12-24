@@ -70,7 +70,7 @@ describe("capture route image response types", () => {
     const page = { on() {}, addInitScript: async () => {}, clock: { install: async () => {}, pauseAt: async () => {} } };
     const context = { newPage: async () => page, addInitScript: async () => {}, route: async (_pattern: string, handler: (route: Route) => Promise<unknown>) => { handle = handler; } };
     const browser = { newContext: async () => context, browserType: () => ({ name: () => "chromium" }) } as unknown as Browser;
-    await servePage(browser, { recording: "unused", width: 390, height: 844, tilt: false });
+    await servePage(browser, { recording: "unused", width: 390, height: 844 });
     let response: NonNullable<Parameters<Route["fulfill"]>[0]> | undefined;
     if (handle === undefined) throw new Error("capture route was not installed");
     await handle({

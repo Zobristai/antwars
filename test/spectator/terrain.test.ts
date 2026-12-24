@@ -1,4 +1,4 @@
-/** Stream -> Playback -> both real renderer upload boundaries. NullEngine is not pixel proof. */
+/** Stream -> Playback -> the real renderer's upload boundary. NullEngine is not pixel proof. */
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
@@ -6,7 +6,6 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Ray } from "@babylonjs/core/Culling/ray.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { DOMAdapter, RenderTexture } from "pixi.js";
 import { decodeMessage, encodeMessage, SUB_TILE } from "../../src/live/format.ts";
 import { MAPS, rulesConfig } from "../../src/sim/config.ts";
 import { referenceTile } from "../../src/sim/gridScale.ts";
@@ -17,10 +16,9 @@ import { COLONY_RGB, Ground, EDGE_FADE_START_TILES, OFFBOARD_BRIGHTNESS } from "
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { heightAt } from "../../web/src/board3d/noise.ts";
 import { foundingFrame, fitFoundingPose } from "../../web/src/board3d/queen-framing.ts";
-import { Territory } from "../../web/src/territory.ts";
 import { Words } from "../../web/src/words.ts";
-import { BOUNDARY_TILES, WATER_GLSL, WaterMask, mirrorAxis, onBoard } from "../../web/src/terrain.ts";
-import { CAPTURE_ATTEMPTS, alternateTerrainTick, assertStableDryPixels, assertTerrainScene, auditCaptureErrors, boardEdgeTiles, defaultMarginCoverage, dryControls, edgeStepCheck, judgeRenderedPair, marginPairProblems, offboardScreenProbes, retryBlankCapture, selectRenderedPair, spreadQueenFixture, terrainCaptureKey, terrainEvidenceStatus, terrainFixture, type CaptureResult } from "../../web/capture/terrain.ts";
+import { WaterMask, mirrorAxis, onBoard } from "../../web/src/terrain.ts";
+import { CAPTURE_ATTEMPTS, alternateTerrainTick, assertTerrainScene, auditCaptureErrors, boardEdgeTiles, defaultMarginCoverage, edgeStepCheck, judgeRenderedPair, marginPairProblems, offboardScreenProbes, retryBlankCapture, selectRenderedPair, spreadQueenFixture, terrainCaptureKey, terrainEvidenceStatus, terrainFixture, type CaptureResult } from "../../web/capture/terrain.ts";
 
 import { BlankPrimaryBoardError, settle3DBoard } from "../../web/capture/colony-scale.ts";
 import { captureQuery, type ClientPage } from "../../web/capture/browser.ts";
@@ -36,13 +34,10 @@ function frameFor(id: string): Frame {
   return frame;
 }
 let engine: NullEngine, scene: Scene;
-const browserAdapter = DOMAdapter.get();
 beforeEach(() => {
-  // Only Pixi's external precision probe is substituted: no browser/GPU is claimed here.
-  DOMAdapter.set({ ...browserAdapter, createCanvas: () => ({ getContext: () => null }) as unknown as ReturnType<typeof browserAdapter.createCanvas> });
   engine = new NullEngine(); scene = new Scene(engine);
 });
-afterEach(() => { vi.restoreAllMocks(); DOMAdapter.set(browserAdapter); scene.dispose(); engine.dispose(); });
+afterEach(() => { vi.restoreAllMocks(); scene.dispose(); engine.dispose(); });
 
 it("reflects continuous coordinates at all sides/corners, repeating without wrapping opposite shores", () => {
   for (const [value, mirrored] of [[-0.5, 0.5], [-2.5, 2.5], [63.5, 63.5], [64.5, 63.5], [66.5, 61.5], [128.5, 0.5], [-128.5, 0.5]]) {
@@ -67,7 +62,7 @@ it.each(MAPS)("loads the actual $name snapshot through the same recording source
   const snapshot = terrainFixture(config, 2);
   const packets = packMessages([encodeMessage(snapshot)]);
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(Uint8Array.from(packets).buffer));
-  const params = captureQuery({ recording: "terrain-snapshot", board: "3d", tilt: false });
+  const params = captureQuery({ recording: "terrain-snapshot" });
   expect(params.get("recording")).toBe("terrain-snapshot");
   expect(params.has("replay")).toBe(false); // Both shipped renderers select live layout unless ?replay is present.
   const doc = { defaultView: { addEventListener() {} } } as unknown as Document;
@@ -99,13 +94,6 @@ it("rejects empty or wrong-tick scenes before any paint can count as match evide
   for (const delta of [{ waitingVisible: true }, { liveQueens: 0 }, { board: null }]) expect(() => assertTerrainScene({ ...scene, ...delta }, 3100)).toThrow("empty live page");
   expect(() => assertTerrainScene({ ...scene, playbackTick: 0 }, 3100)).toThrow("not the requested match tick");
   expect(() => assertTerrainScene({ ...scene, board: { ...scene.board, tick: 3099 } }, 3100)).toThrow("not the requested match tick");
-});
-
-it("distinguishes unstable or transparent 2D readback from a stable before/after product comparison", () => {
-  const controls: [number, number, number, number][] = [[100, 80, 60, 255], [80, 60, 40, 255]];
-  expect(() => assertStableDryPixels(controls, structuredClone(controls))).not.toThrow();
-  expect(() => assertStableDryPixels(controls, [[0, 0, 0, 0], controls[1]!])).toThrow("unstable within the same build");
-  expect(() => assertStableDryPixels([[0, 0, 0, 0]], [[0, 0, 0, 0]])).toThrow("no opaque visible controls");
 });
 
 describe("projected visible-stage margin", () => {
@@ -168,10 +156,10 @@ it.each(MAPS)("keeps the $name spread-queen scene explicit and gets a genuine un
 
 it("keeps ordinary and spread recordings, images and comparison keys distinct in the real capture wiring", () => {
   const keys = new Set<string>();
-  for (const scenario of ["ordinary", "spread-queens"] as const) for (const view of ["default", "whole-board", "boundary"]) keys.add(terrainCaptureKey(scenario, "3d", 1920, 1080, view));
+  for (const scenario of ["ordinary", "spread-queens"] as const) for (const view of ["default", "whole-board", "boundary"]) keys.add(terrainCaptureKey(scenario, 1920, 1080, view));
   expect(keys.size).toBe(6);
   const source = readFileSync("web/capture/terrain.ts", "utf8");
-  expect(source.match(/const key = terrainCaptureKey\(scenario, board, width, height, view\)/g)).toHaveLength(2);
+  expect(source.match(/const key = terrainCaptureKey\(scenario, width, height, view\)/g)).toHaveLength(2);
   expect(source).toContain('const sceneStem = `${map.id}-${fixture.tick}-${sourceStage}-${scenario}`');
   expect(source.match(/const file = `\$\{sceneStem\}-/g)).toHaveLength(2);
   expect(source).toContain('await captureBuilds(spreadQueenFixture(ordinary), "initial", captures, "spread-queens")');
@@ -232,7 +220,7 @@ describe("capture evidence, not a blank-frame pass", () => {
     await expect(settle3DBoard(captureClient(evaluate, "pixi"), 3100, "default")).rejects.toThrow("requested 3D");
   });
 
-  it("wires shared settling into terrain and redraws atomically for the 2D dry comparison", () => {
+  it("wires shared settling into terrain and samples the frame it settled, never a new draw", () => {
     const source = readFileSync("web/capture/terrain.ts", "utf8");
     expect(source).toContain('import { BlankPrimaryBoardError, settle3DBoard } from "./colony-scale.ts"');
     expect(source).toContain("await settle3DBoard(client, fixture.tick, captureName)");
@@ -247,10 +235,9 @@ describe("capture evidence, not a blank-frame pass", () => {
     expect(source).toContain("const scene = await terrainScene(client, fixture.tick)");
     expect(source.indexOf("const scene = await terrainScene(client, fixture.tick)")).toBeLessThan(source.indexOf("await settle3DBoard(client, fixture.tick, captureName)"));
     expect(source).toContain("if (!(error instanceof BlankPrimaryBoardError)) throw error");
-    expect(source).toContain('samplePixels(client, dryControls(fixture), "tile", true)');
-    expect(source).not.toContain('samplePixels(client, dryControls(fixture), "tile", false)');
-    expect(source).toContain("const frame = draw ? api.frame() : null");
-    expect(source.indexOf("const frame = draw ? api.frame() : null")).toBeLessThan(source.indexOf("gl.readPixels"));
+    const sampling = source.slice(source.indexOf("async function samplePixels("), source.indexOf("async function ringProbe("));
+    expect(sampling).toContain("gl.readPixels");
+    expect(sampling).not.toContain("api.frame(");
   });
 
   it("retries blank frames within a fixed bound, retaining the first actual render and its attempt", async () => {
@@ -389,21 +376,16 @@ it("keeps the default Open Field framing radius despite the flat rendered exteri
 });
 
 describe.each(MAPS)("$name", (map) => {
-  it("uses version-10 half-open water geometry in both renderer uploads, not a name/seed lookup", () => {
+  it("uses version-10 half-open water geometry in the ground's upload, not a name/seed lookup", () => {
     const message = fixture(map.id);
     const roundTrip = decodeMessage(encodeMessage(message));
     expect(roundTrip.full!.setup.terrain).toEqual(message.full!.setup.terrain);
     expect(roundTrip.full!.agents).toEqual([]);
     const f = frameFor(map.id), { mapW: W, mapH: H } = f.board!.setup;
     const ground = new Ground(scene, W, H);
-    const territory = new Territory(W, H, RenderTexture.create({ width: 10, height: 10 }), { w: 100, h: 100, ox: 0, oy: 0, tilePx: 1 });
     const upload3d = vi.spyOn(ground.plugin.textures.water as RawTexture, "update");
-    const source2d = territory.fill.shader!.resources.uWater;
-    const upload2d = vi.spyOn(source2d, "update");
-    ground.update(f, 0); territory.update(f, 0);
+    ground.update(f, 0);
     expect(upload3d).toHaveBeenCalledWith(ground.water.data);
-    expect(upload2d).toHaveBeenCalledTimes(1);
-    expect(territory.water.data).toEqual(ground.water.data);
     let mismatches = 0;
     // The catalog names water in reference tiles; each grid-scale-2 fine tile is water when its reference tile is.
     const setup = f.board!.setup;
@@ -424,21 +406,15 @@ describe.each(MAPS)("$name", (map) => {
     expect(playable).toBeGreaterThan(diffuse.indexOf("vec3 awCol = uOffboardSoil;"));
     expect(diffuse.slice(playable, end)).toContain("mix(awCol, awWaterColour(awMirror), awWet)");
     expect(diffuse.slice(end)).not.toContain("awWaterColour");
-    expect(territory.fill.shader!.glProgram!.fragment).toContain(WATER_GLSL);
-    expect(territory.fill.shader!.glProgram!.fragment).toContain("if (awWaterAt(vUV) > 0.5)");
-    expect(territory.front.shader!.glProgram!.fragment).toContain("if (awWaterAt(vUV) > 0.5) discard");
-    ground.update(f, 1); territory.update(f, 1);
-    expect(upload3d).toHaveBeenCalledTimes(1); expect(upload2d).toHaveBeenCalledTimes(1);
-    // A different streamed shape with the SAME id/name must replace both masks.
+    ground.update(f, 1);
+    expect(upload3d).toHaveBeenCalledTimes(1);
+    // A different streamed shape with the SAME id/name must replace the mask.
     f.board!.setup = { ...f.board!.setup, terrain: { ...f.board!.setup.terrain!, water: [[1, 1, 1, 1]] } };
-    ground.update(f, 2); territory.update(f, 2);
+    ground.update(f, 2);
     expect(ground.water.data.filter((v) => v === 255)).toHaveLength(1);
-    expect(territory.water.data).toEqual(ground.water.data);
     f.board!.setup = { ...f.board!.setup, terrain: undefined };
-    ground.update(f, 3); territory.update(f, 3);
+    ground.update(f, 3);
     expect(ground.water.data.every((v) => v === 0)).toBe(true);
-    expect(territory.water.data.every((v) => v === 0)).toBe(true);
-    territory.fill.destroy(); territory.frontLayer.destroy({ children: true });
   });
 
   it("flattens the exterior, keeps its step/fade, draws no ring actors/marks/labels and is not pickable", () => {
@@ -502,7 +478,7 @@ describe.each(MAPS)("$name", (map) => {
     }
   });
 
-  it("keeps both nests in the unchanged default 3D and 2D frame at desktop and phone sizes", () => {
+  it("keeps both nests in the unchanged default frame at desktop and phone sizes", () => {
     const setup = fixture(map.id).full!.setup;
     const lane = fightLane(setup), keep = queensBox(setup);
     for (const [w, h, area] of [[1920,1080,{x0:24,y0:124,x1:1596,y1:926}], [390,844,{x0:0,y0:177,x1:390,y1:399}]] as const) {
@@ -510,18 +486,11 @@ describe.each(MAPS)("$name", (map) => {
       const bounds = boardBox(pose, setup.mapW, setup.mapH, w, h, keep)!;
       expect(bounds.x0).toBeGreaterThanOrEqual(area.x0 - 0.5); expect(bounds.x1).toBeLessThanOrEqual(area.x1 + 0.5);
       expect(bounds.y0).toBeGreaterThanOrEqual(area.y0 - 0.5); expect(bounds.y1).toBeLessThanOrEqual(area.y1 + 0.5);
-      const camera = new Camera(setup.mapW, setup.mapH, w, h, area, lane, keep);
-      for (const [x, y] of setup.queens) {
-        const [sx, sy] = camera.toScreen(x / 256, y / 256);
-        expect(sx).toBeGreaterThanOrEqual(area.x0); expect(sx).toBeLessThanOrEqual(area.x1);
-        expect(sy).toBeGreaterThanOrEqual(area.y0); expect(sy).toBeLessThanOrEqual(area.y1);
-      }
     }
-    expect(dryControls(fixture(map.id)).length).toBeGreaterThan(0);
   });
 });
 
-it("preserves legacy camera defaults and bounds legacy 2D dry shading to the boundary band", () => {
+it("preserves legacy camera defaults", () => {
   // Source hashes cannot describe compatibility once new recordings carry a scale.
   // Old recordings must follow the original scale-one path; camera/view suites pin its behavior.
   const setup = fixture("open-field").full!.setup;
@@ -535,9 +504,4 @@ it("preserves legacy camera defaults and bounds legacy 2D dry shading to the bou
     expect(viewPose(name, setup.mapW, setup.mapH, 1200, 800, legacy.view, area, lane, keep, 1))
       .toEqual(viewPose(name, setup.mapW, setup.mapH, 1200, 800, legacy.view, area, lane, keep));
   }
-  const source = readFileSync("web/src/territory.ts", "utf8");
-  expect(BOUNDARY_TILES).toBe(1.25);
-  expect(source).toContain("return smoothstep(0.0, ${BOUNDARY_TILES.toFixed(2)}, min(edge.x, edge.y));");
-  expect(source).toContain("colour, awBoundaryWeight(uv)");
-  expect(source).toContain("return texture(uWater, (cell + 0.5) / uMap).r");
 });
