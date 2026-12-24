@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -108,4 +109,16 @@ it("adds 3D nest meshes for new queens, reuses them, keeps a lost queen's nest a
     nests.update([]);
     for (const name of ["queen0", "mound0", "rim0"]) expect(scene.getMeshByName(name)?.isEnabled(), name).toBe(false);
   } finally { scene.dispose(); engine.dispose(); }
+});
+
+// Regression caught: the board drawn over its own queen emblems, or the ants over them.
+it("lays the queen emblems' canvas over the 3D board's, so they are above the ants", () => {
+  const board = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
+  const under = board.indexOf("document.body.appendChild(canvas);"), over = board.indexOf("document.body.append(pixi.canvas);");
+  expect(under).toBeGreaterThan(-1);
+  expect(over).toBeGreaterThan(under);
+  // The later canvas is positioned and the board's own is not, so the page paints it on top.
+  expect(board).toMatch(/pixi\.canvas\.style\.cssText \+= ";position:fixed;/);
+  expect(board).not.toMatch(/(?<!pixi\.)\bcanvas\.style\.(position|zIndex|cssText)/);
+  expect(board).toContain("pixi.stage.addChild(markers.layer,");
 });
