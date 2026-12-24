@@ -280,15 +280,18 @@ it("keeps incremental replay precedence, bounded catch-up and the recording cloc
   } finally { source.close(); }
 });
 
-it("all three renderer paths adopt prepared live arrivals and choose buffering from the resolved source", () => {
+it("the board and the page without one adopt prepared live arrivals and choose buffering from the resolved source", () => {
   const page = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
+  const from = page.indexOf("async function startWithoutBoard(");
+  expect(from).toBeGreaterThan(-1);
+  const boardless = page.slice(from, page.indexOf("\n}\n", from));
   const relief = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
-  for (const [source, routes] of [[page, 2], [relief, 1]] as const) {
-    expect(source.match(/live: !input.recorded/g)).toHaveLength(routes);
-    expect(source.match(/input.take\(realMs\)/g)).toHaveLength(routes);
-    expect(source.match(/playback.pushPrepared\(arrival.prepared, arrival.at\)/g)).toHaveLength(routes);
-    expect(source.match(/else playback.push\(arrival.m, arrival.at\)/g)).toHaveLength(routes);
-    expect(source.match(/input.now\(realMs\)/g)).toHaveLength(routes);
+  for (const source of [boardless, relief]) {
+    expect(source.match(/live: !input.recorded/g)).toHaveLength(1);
+    expect(source.match(/input.take\(realMs\)/g)).toHaveLength(1);
+    expect(source.match(/playback.pushPrepared\(arrival.prepared, arrival.at\)/g)).toHaveLength(1);
+    expect(source.match(/else playback.push\(arrival.m, arrival.at\)/g)).toHaveLength(1);
+    expect(source.match(/input.now\(realMs\)/g)).toHaveLength(1);
   }
 });
 
