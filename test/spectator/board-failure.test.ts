@@ -57,19 +57,19 @@ const failedPanel = (page: Page) => page.waitForFunction(([selector, text]) =>
 const WITHOUT_BOARD = new URL(withoutBoardUrl(`${ORIGIN}/?replay=${FREE_FOR_ALL_REPLAY}`)).search;
 const position = (page: Page) => page.locator(SLIDER).inputValue().then(Number);
 const seekable = (page: Page) => page.waitForFunction(selector => Number(document.querySelector<HTMLInputElement>(selector)?.max) > 0, SLIDER);
-const landed = (page: Page, ms: number) => page.waitForFunction(([selector, ms]) =>
-  document.querySelector<HTMLInputElement>(selector as string)?.value === String(ms) && !!document.querySelector('.aw-replay-controls[aria-busy="false"]'), [SLIDER, ms] as const);
+const landed = (page: Page, ms: number, timeout?: number) => page.waitForFunction(([selector, ms]) =>
+  document.querySelector<HTMLInputElement>(selector as string)?.value === String(ms) && !!document.querySelector('.aw-replay-controls[aria-busy="false"]'), [SLIDER, ms] as const, { timeout });
 /** The score shows the match's figures (Territory, from every recording's board). */
 const scored = (page: Page) => expect.poll(() => page.locator(".sb-gauge").filter({ hasText: "Territory" }).locator(".sb-value").first().textContent()).toMatch(/\d/);
 /** The page's animation clock has stopped: from here on only a seek moves the replay. */
 const stopped = (page: Page) => page.waitForFunction(() => performance.now() >= 1000);
-const seek = async (page: Page, ms: number) => {
+const seek = async (page: Page, ms: number, landingTimeout?: number) => {
   await seekable(page);
   // Until the clock stops the replay plays on, past the position it was sent to.
   await stopped(page);
   // The controls say they are seeking from the page's next frame on: before it, the seek could be taken for landed.
   await page.locator(SLIDER).evaluate((el, ms) => new Promise(next => { const input = el as HTMLInputElement; input.value = String(ms); input.dispatchEvent(new Event("change", { bubbles: true })); requestAnimationFrame(next); }), ms);
-  await landed(page, ms);
+  await landed(page, ms, landingTimeout);
 };
 const renderer = async (page: Page) => {
   await page.waitForFunction(() => !!window.__antwar);
@@ -237,14 +237,17 @@ it("a graphics context lost again within a minute is not reloaded on 3D: the boa
   const { page, documents, close } = await open(withWebgl, 390, page => page.addInitScript(([key, at]) => sessionStorage.setItem(key!, at!), [CONTEXT_LOST_KEY, JSON.stringify([loss(FREE_FOR_ALL_REPLAY, NOW.getTime() - 59_000)])]));
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
-    await seek(page, SEEK_MS);
+    // SwiftShader can block the landing frame for over a minute after the controls clear aria-busy.
+    // Allow for that paint only on this setup seek, not on recovery or the later boardless seek.
+    await seek(page, SEEK_MS, 90_000);
     const address = page.url();
     await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    expect(documents).toEqual([address, withoutBoardUrl(address)]);
     await worksWithoutBoard(page, SEEK_MS);
     expect(documents).toEqual([address, withoutBoardUrl(address)]);
     expect(page.url()).toBe(address);
   } finally { await close(); }
-}, TIMEOUT);
+}, 180_000);
 
 it("a graphics context lost on the next replay opened in the tab within a minute is that replay's first and reloads on 3D; back on the first replay, it is the second", async () => {
   const { page, documents, close } = await open(withWebgl, 390);
