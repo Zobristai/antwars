@@ -8,7 +8,7 @@ import { BitmapText, Container, Graphics, GraphicsPath, Matrix, Texture, type Re
 import { CONNECTING_LINE, ENDED_LINE, GLYPHS, RECONNECTING_LINE, TIP_EDGE, TOUCH_TARGET_PX, agentGlyph, agentHandle, agentModel, badgeAnchors, badgeRadiusPx, glyphPolygon, linkLine, MARK_DOT, tipBand, tipFit, tipHeight, tipRect } from "../../web/src/compose.ts";
 import { OPEN_COPY } from "../../web/src/story.ts";
 import { readFileSync } from "node:fs";
-import { DIM_TINT, SOLDIER_SCALE } from "../../web/src/ants.ts";
+import { DIM_TINT, FALLEN_TINT, SOLDIER_SCALE } from "../../web/src/ants.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { agentHues, agentShade, cssColour } from "../../web/src/squads.ts";
 import { CASTE_ICON_PATH } from "../../web/src/ui/deck/icons.ts";
@@ -1517,6 +1517,14 @@ describe("agent badges", () => {
   });
 });
 
+/** The 3D ants on a bare board of this size, and their meshes by name. */
+function on3D([w, h]: readonly [number, number], colours: readonly (readonly number[])[], run: (ants: Ants3D, herd: (name: string) => Mesh) => void) {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    run(new Ants3D(scene, new Ground3D(scene, w, h), 0.5, colours), (name) => scene.getMeshByName(name) as Mesh);
+  } finally { scene.dispose(); engine.dispose(); }
+}
+
 describe("the selected squad leads", () => {
   const renderer = { generateTexture: () => Texture.WHITE } as unknown as Renderer;
   it("selects the squad hovered in the roster, else the one pointed at or tapped on the board", () => {
@@ -1539,6 +1547,46 @@ describe("the selected squad leads", () => {
     const frame = { count: 3, x: new Float32Array([1, 2, 3]), y: new Float32Array([1, 2, 3]), agent: new Int16Array([0, 1, 0]), alpha: new Float32Array([1, 1, 1]), board: { agents: [{ colony: 0 }, { colony: 1 }] } } as unknown as Frame;
     squads.focused = 0;
     expect(squads.updateRings(frame, 1)).toBe(2);
+  });
+
+  // Regression caught: squad ants tinted only while selected, a free ant taking a hue, a dimmed squad losing its hue,
+  // the selected squad dimmed with the rest, or a selection showing through a fallen colony's dimming.
+  it("tints every ant's body on the 3D board: the selected squad keeps its hue, every other ant is dimmed, a fallen colony's ants are darkened whatever is selected, and no hues leaves all plain", () => {
+    on3D([8, 8], COLONY_RGB, (ants, herd) => {
+      const f = new Frame();
+      f.ensure(4);
+      f.count = 4;
+      f.id.set([1, 2, 3, 4]);
+      f.x.set([1, 3, 5, 7]);
+      f.y.fill(4);
+      f.alpha.fill(1);
+      // Colony 0's squad 0 and a free ant; colony 1's squad 1 and a free ant.
+      f.colony.set([0, 0, 1, 1]);
+      f.agent.set([0, -1, 1, -1]);
+      const channels = (tint: number) => [16, 8, 0].map((shift) => ((tint >> shift) & 255) / 255);
+      const hues = [0x00ff80, 0xff4000];
+      const [green, red] = hues.map((hue) => channels(hue).map((v) => 0.35 + 0.95 * v)) as [number[], number[]];
+      const plain = [1, 1, 1], dim = channels(DIM_TINT), fallen = channels(FALLEN_TINT);
+      const dimmed = (own: number[]) => own.map((v, ch) => v * dim[ch]!);
+      const tints = (...expected: number[][]) => {
+        const drawn = ["ants0", "ants1"].flatMap((name) => {
+          const mesh = herd(name), rgba = mesh.getVertexBuffer("instanceColor")!.getFloatData(mesh.thinInstanceCount, true)!;
+          return Array.from({ length: mesh.thinInstanceCount }, (_, k) => [...rgba.slice(k * 4, k * 4 + 3)]);
+        });
+        expect(drawn).toHaveLength(expected.length);
+        drawn.forEach((rgb, i) => rgb.forEach((v, ch) => expect(v, `ant ${i + 1}, channel ${ch}`).toBeCloseTo(expected[i]![ch]!, 5)));
+      };
+      ants.update(f, -1, hues);
+      tints(green, plain, red, plain);
+      ants.update(f, 1, hues);
+      tints(dimmed(green), dim, red, dim);
+      ants.update(f, 1, hues, [false, true]);
+      tints(dimmed(green), dim, fallen, fallen);
+      ants.update(f, -1, hues);
+      tints(green, plain, red, plain);
+      ants.update(f);
+      tints(plain, plain, plain, plain);
+    });
   });
 });
 
@@ -1564,23 +1612,73 @@ describe("each ant's caste", () => {
     const pb = new Playback(), frame = new Frame(), last = messages.at(-1)!;
     for (const m of messages) pb.push(m, m.tick * TICK_MS);
     pb.sample(last.tick * TICK_MS + 60_000, frame);
-    return { last, frame };
+    frame.alpha.fill(1); // Full grown: only caste is left to set an ant's size.
+    return { messages, last, frame };
+  };
+  /** Every worker and soldier the 3D board draws stands at its caste's one scale, the same along, up and across. */
+  const expectScales = (herd: (name: string) => Mesh, castes: readonly number[]) => {
+    for (const [kind, caste, scale] of [["ants", 0, 0.5], ["soldiers", 1, 0.5 * SOLDIER_SCALE]] as const) {
+      let count = 0;
+      for (const colony of [0, 1]) {
+        const mesh = herd(`${kind}${colony}`), data = mesh._thinInstanceDataStorage.matrixData!;
+        count += mesh.thinInstanceCount;
+        for (let at = 0; at < mesh.thinInstanceCount * 16; at += 16) for (const axis of [0, 4, 8]) {
+          expect(Math.hypot(data[at + axis]!, data[at + axis + 1]!, data[at + axis + 2]!), `${kind}${colony} ${at / 16}`).toBeCloseTo(scale, 5);
+        }
+      }
+      expect(count).toBe(castes.filter((c) => c === caste).length);
+    }
   };
 
-  it("is carried from the stream into the frame, soldiers and workers alike", () => {
-    const { last, frame } = lastFrame(RULES_V4_CONFIG, 1200);
+  it("is carried from the stream into the frame, soldiers and workers alike, and gives every ant on the 3D board its caste's one size, also when castes swap", () => {
+    const { messages, last, frame } = lastFrame(RULES_V4_CONFIG, 1200);
     expect(frame.count).toBe(last.ants.count);
     const castes = [...frame.caste.subarray(0, frame.count)];
     expect(castes).toEqual([...(last.ants.caste ?? new Uint8Array(last.ants.count))]);
     expect(castes).toContain(0);
     expect(castes).toContain(1);
+    const { mapW, mapH } = messages[0]!.full!.setup;
+    on3D([mapW, mapH], COLONY_RGB, (ants, herd) => {
+      ants.update(frame);
+      expectScales(herd, castes);
+      // An ant that changes caste takes the other size, and no other ant's changes.
+      const swapped = castes.map((c) => 1 - c);
+      frame.caste.set(swapped);
+      ants.update(frame);
+      expectScales(herd, swapped);
+    });
   }, 60_000);
 
-  it("is a worker's for every ant with the rules switch off", () => {
-    const { frame } = lastFrame(DEFAULT_CONFIG, 300);
+  it("is a worker's for every ant with the rules switch off, all at a worker's size on the 3D board", () => {
+    const { messages, frame } = lastFrame(DEFAULT_CONFIG, 300);
     expect(frame.count).toBeGreaterThan(0);
-    expect([...frame.caste.subarray(0, frame.count)].every((c) => c === 0)).toBe(true);
+    const castes = [...frame.caste.subarray(0, frame.count)];
+    expect(castes.every((c) => c === 0)).toBe(true);
+    const { mapW, mapH } = messages[0]!.full!.setup;
+    on3D([mapW, mapH], COLONY_RGB, (ants, herd) => {
+      ants.update(frame);
+      expectScales(herd, castes);
+    });
   }, 60_000);
+
+  // Regression caught: a soldier's head left pale, or in another colony's colour.
+  it("fills each colony's soldier heads on the 3D board with exactly that colony's colour", () => {
+    const colours = [...COLONY_RGB, [1, 0x1e / 255, 0x1e / 255], [0, 0x90 / 255, 0x78 / 255]];
+    on3D([8, 8], colours, (_ants, herd) => {
+      colours.forEach((rgb, colony) => {
+        const mesh = herd(`soldiers${colony}`), positions = mesh.getVerticesData("position")!, colors = mesh.getVerticesData("color")!;
+        let points = 0;
+        for (let i = 0; i < positions.length / 3; i++) {
+          // The head's own surface (ants3d.ts buildAntGeometry).
+          const x = (positions[i * 3]! - 0.27) / 0.14, y = (positions[i * 3 + 1]! - 0.2) / 0.085, z = positions[i * 3 + 2]! / 0.15;
+          if (Math.abs(Math.hypot(x, y, z) - 1) > 1e-4) continue;
+          points++;
+          rgb.forEach((v, ch) => expect(colors[i * 4 + ch], `colony ${colony}, channel ${ch}`).toBeCloseTo(v, 5));
+        }
+        expect(points).toBeGreaterThan(20);
+      });
+    });
+  });
 
   // Regression caught: a soldier drawn at another size, or an ant that has just hatched appearing at full size at once.
   it("draws a soldier at twice a worker's length on the 3D board, and a hatching ant growing to its full size", () => {

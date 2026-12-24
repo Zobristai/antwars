@@ -5,7 +5,8 @@ import type { StreamSetup } from "../../src/live/format.ts";
 import { Camera, fightLane, queensBox, type Box } from "../../web/src/camera.ts";
 import { openingBounds, openingPhase, OPENING_MARGIN } from "../../web/src/start-framing.ts";
 import { fitOpeningPose } from "../../web/src/board3d/start-framing.ts";
-import { fallPose, poseAfterResize, project, viewPose } from "../../web/src/board3d/view.ts";
+import { foundingFrame, fitFoundingPose } from "../../web/src/board3d/queen-framing.ts";
+import { fallPose, poseAfterResize, project, viewPose, type Pose } from "../../web/src/board3d/view.ts";
 
 // Every match plays at grid scale 2: scale 1 and 4 boards no longer play.
 function board(scale: 2 = 2) {
@@ -95,6 +96,60 @@ describe.each([2] as const)("physical scale %s", scale => {
       expect(poseAfterResize(moved, pose, base)).toBe(moved);
     }
   });
+});
+
+// Regression caught: the start area cut off after the window or the HUD around the board changes size.
+it.each(["tilted", "top"] as const)("refits the %s opening view to a new viewport, then to a smaller board area, and keeps a view the viewer has moved", name => {
+  const b = board(), bounds = openingBounds(b)!, { mapW, mapH } = b.setup, scale = 2;
+  const founding = foundingFrame(mapW, mapH, () => 0);
+  const plain = (screen: typeof screens[number]) => viewPose(name, mapW, mapH, screen.w, screen.h, camera(b, screen).view,
+    screen.area, fightLane(b.setup), queensBox(b.setup), scale);
+  const [desk, phone] = screens as [typeof screens[number], typeof screens[number]];
+  // As the page builds it (main3d.ts openingDefaultPose): the tilted view keeps the angles it first opened at.
+  const opening = (screen: typeof screens[number]) => fitOpeningPose(
+    fitFoundingPose(name === "tilted" ? plain(desk) : plain(screen), founding, screen.w, screen.h, screen.area, scale),
+    bounds, mapH, screen.w, screen.h, screen.area, scale);
+  const holds = (pose: Pose, { w, h, area }: typeof screens[number]) =>
+    [bounds.x0, bounds.x1].every(x => [bounds.y0, bounds.y1].every(y => [-2 * scale, 6 * scale].every(z => {
+      const p = project(pose, w, h, [x, z, mapH - y]);
+      return p !== null && p[0] >= area.x0 + OPENING_MARGIN - 1e-6 && p[0] <= area.x1 - OPENING_MARGIN + 1e-6 &&
+        p[1] >= area.y0 + OPENING_MARGIN - 1e-6 && p[1] <= area.y1 - OPENING_MARGIN + 1e-6;
+    })));
+  let shown = opening(desk);
+  expect(holds(shown, desk)).toBe(true);
+  const narrower = { ...phone, area: { ...phone.area, x1: phone.area.x1 - 50 } };
+  for (const screen of [phone, narrower]) {
+    expect(holds(shown, screen)).toBe(false); // Left as it was, the view would cut the start area off.
+    const refitted = poseAfterResize(shown, shown, opening(screen));
+    expect(holds(refitted, screen)).toBe(true);
+    const moved = { ...shown, radius: shown.radius / 2 };
+    expect(poseAfterResize(moved, shown, opening(screen))).toBe(moved);
+    shown = refitted;
+  }
+});
+
+it("wires the opening refit into both of the page's paths: a resized window, and a HUD that moved around the board", () => {
+  const three = readFileSync("web/src/board3d/main3d.ts", "utf8");
+  const body = (name: string) => {
+    const from = three.indexOf(`  const ${name} = (`);
+    expect(from, name).toBeGreaterThan(-1);
+    return three.slice(from, three.indexOf("\n  };", from));
+  };
+  const inOrder = (text: string, ...steps: string[]) => steps.reduce((from, step) => {
+    const at = text.indexOf(step, from);
+    expect(at, step).toBeGreaterThan(-1);
+    return at + step.length;
+  }, 0);
+  const refitSteps = ["fitCam.resize(w, h, overlays.boardArea(w, h));", "const next = openingDefaultPose(viewName);",
+    "const pose = poseAfterResize(before, lastDefault ?? next, next);", "applyPose(pose);", "if (pose === next) lastDefault = next;"];
+  expect(three).toContain('window.addEventListener("resize", () => { resized = true; areaStale = true; });');
+  // The window kept its size, so only the HUD moved: the area's own refit.
+  inOrder(body("refit"), "if (window.innerWidth === w && window.innerHeight === h) {", "refitArea();", "return;",
+    "const before = camPose();", "w = window.innerWidth;", "h = window.innerHeight;", ...refitSteps);
+  inOrder(body("refitArea"), "const before = camPose();", ...refitSteps);
+  expect(three).toContain("if (areaStale && board) refitArea();");
+  // The view both paths ask for is fitted to the size and board area of that moment.
+  expect(body("openingDefaultPose")).toContain("fitOpeningPose(base, bounds, H, w, h, overlays.boardArea(w, h), scale, extent)");
 });
 
 it("bounds moved boxes on an asymmetric future map without substituting fixed coordinates", () => {
