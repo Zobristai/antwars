@@ -1,4 +1,4 @@
-// The icon masks as Pixi textures, one load shared by both boards and the HUD's DOM icons.
+// The icon masks as Pixi textures, one load shared by the board and the HUD's DOM icons.
 import { Assets, type Texture } from "pixi.js";
 import { iconSet, type IconKey } from "./set.ts";
 import { IconMasks } from "./masks.ts";

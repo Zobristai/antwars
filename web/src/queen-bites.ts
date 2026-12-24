@@ -1,5 +1,5 @@
 /**
- * The bite cues at a queen fight, the same on both boards, drawn in screen space above the emblems (Frame.queenPulse,
+ * The bite cues at a queen fight, drawn in screen space above the emblems (Frame.queenPulse,
  * stream version 32; nothing on recordings without it):
  * - her bite: four corner brackets in her colony colour round the ant she bites, the zone brackets' stroke, sized
  *   clamp(1.15 × its drawn body, 16, 64) CSS px, and under them a name tab naming that ant's colony ("Lake Hodges");
@@ -105,7 +105,7 @@ function boxLeader(box: Rect, tab: Rect): [number, number, number, number] {
 }
 
 /**
- * This frame's placement, the same on both boards: each fighting queen in colony then queen-id order, count stacks
+ * This frame's placement: each fighting queen in colony then queen-id order, count stacks
  * first, then the brackets and tabs. blocked: the HUD panels. Returns what is drawn, and the rects the marks' layout
  * keeps clear of.
  */
@@ -213,7 +213,7 @@ function labelParts(layer: Container) {
   return { stackPlates, stackTexts, tabPlates, tabTexts };
 }
 
-/** The queen bite cues' screen layer (layoutCues), for both boards. */
+/** The queen bite cues' screen layer (layoutCues). */
 export class QueenBiteCues {
   readonly layer = new Container();
   private readonly sparks = new Graphics();

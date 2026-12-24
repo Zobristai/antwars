@@ -2,12 +2,11 @@ import type { StreamFlyer } from "../../src/live/format.ts";
 import { WALK_FRAME_MS, type Frame, type FlightTiming } from "./buffer.ts";
 import { easeInOut, reducedMotion } from "./camera.ts";
 
-/** Airborne height above the ground point: 2D ant lengths and 3D tiles, respectively. */
-export const AIR_LIFT_2D_LENGTHS = 0.75;
+/** Airborne height above the ground point, in tiles. */
 export const AIR_LIFT_3D_TILES = 0.6;
 const TRANSITION_MS = 300;
 
-/** Sample the same body pose for both boards. No state carries over a join or seek. */
+/** Sample a flyer's body pose. No state carries over a join or seek. */
 export class FlightPoses {
   private timing: ReadonlyMap<number, FlightTiming> | null = null;
   private clock = 0;

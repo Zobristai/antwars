@@ -20,8 +20,7 @@ export const SMELL_TILES = 8;
 /** Full view, or one colony's view by its id (0 and 1, or 0 to 3 in a four-colony match). */
 export type TeamChoice = "full" | number;
 
-/** Unseen ground lies under the page background (#121719) at this opacity, on both boards. */
-export const FOG_RGB = [0x12, 0x17, 0x19] as const;
+/** Unseen ground lies under the page background (#121719) at this opacity. */
 export const FOG_ALPHA = 0.62;
 
 /** Tiles within radius of any ant of the colony: createVisibility's range, from stream ants. */
