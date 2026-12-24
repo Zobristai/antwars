@@ -240,11 +240,12 @@ fb=$(pinned https://github.com/firebase/firebase-tools/releases/download/v15.35.
 mv -- "$fb" "$d/tools/bin/firebase"
 chmod 700 -- "$d/tools/bin/firebase"
 
-jre=$(pinned https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%2B9/OpenJDK21U-jre_x64_linux_hotspot_21.0.13_9.tar.gz \
-  a535a1df9c6284d9618872984e026ae0352d1f7e9e0605425c0e6114f47351dd OpenJDK21U-jre_x64_linux_hotspot_21.0.13_9.tar.gz)
+# The Java version, URL and SHA-256 that CI's jobs use too.
+. "$(dirname -- "${BASH_SOURCE[0]}")/java-pin.sh"
+jre=$(pinned "$java_url" "$java_sha256" "$java_file")
 mkdir -- "$d/tools/jre"
 tar -xzf "$jre" -C "$d/tools/jre"
-export JAVA_HOME="$d/tools/jre/jdk-21.0.13+9-jre"
+export JAVA_HOME="$d/tools/jre/$java_dir"
 export PATH="$d/tools/bin:$JAVA_HOME/bin:$PATH"
 rm -f -- "$gl" "$jre"
 
