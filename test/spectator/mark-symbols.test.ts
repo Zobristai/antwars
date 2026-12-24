@@ -130,12 +130,10 @@ describe("mark labels", () => {
     expect(words.labelsVisible).toBe(true);
   });
 
-  it("wires the capture option into both real board entry points", () => {
-    for (const file of ["main.ts", "board3d/main3d.ts"]) {
-      const source = readFileSync(new URL(`../../web/src/${file}`, import.meta.url), "utf8");
-      expect(source).toContain("words.setLabelsVisible(o.markLabels)");
-      expect(source).toContain("markLabels: words.labelsVisible");
-    }
+  it("wires the capture option into the board's entry point", () => {
+    const board = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
+    expect(board).toContain("words.setLabelsVisible(o.markLabels)");
+    expect(board).toContain("markLabels: words.labelsVisible");
     const source = readFileSync(new URL("../../web/src/words.ts", import.meta.url), "utf8");
     expect(source).toContain('" /-.,:!?\'+·"');
   });

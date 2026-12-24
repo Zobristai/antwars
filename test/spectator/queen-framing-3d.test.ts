@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Ground } from "../../web/src/board3d/ground.ts";
-import { foundingAspect, foundingFrame, foundingProjection, fitFoundingPose, NEST_FRAME_MARGIN } from "../../web/src/board3d/queen-framing.ts";
+import { foundingFrame, foundingProjection, fitFoundingPose, NEST_FRAME_MARGIN } from "../../web/src/board3d/queen-framing.ts";
 import { HERO_ALPHA, TOP_BETA, project, projector, type Area, type Pose } from "../../web/src/board3d/view.ts";
 import { QUEEN_FRAME_TILES } from "../../web/src/buffer.ts";
 import { nestZoneRect } from "../../web/src/words.ts";
@@ -17,7 +17,13 @@ const scene = new Scene(engine);
 const ground = new Ground(scene, 128, 96, 2);
 const frame = foundingFrame(128, 96, (x, y) => ground.heightAt(x, y));
 const base: Pose = { alpha: HERO_ALPHA, beta: TOP_BETA, radius: 300, target: [64, 0, 48] };
-const aspect = foundingAspect(frame, base);
+/** The envelope's own width over height, measured at a square viewport in the board's fixed orientation. */
+const aspect = (() => {
+  const size = 1024;
+  const pose = fitFoundingPose({ ...base, radius: 128 * 2 }, frame, size, size, { x0: 0, y0: 0, x1: size, y1: size });
+  const box = foundingProjection(frame, pose, size, size)!;
+  return (box.x1 - box.x0 + 2 * NEST_FRAME_MARGIN) / (box.y1 - box.y0 + 2 * NEST_FRAME_MARGIN);
+})();
 afterAll(() => { scene.dispose(); engine.dispose(); });
 
 const viewports = [[1920, 1080, 1548, 837, 24, 163], [1366, 768, 994, 505.75, 24, 182.25],

@@ -62,7 +62,7 @@ describe("capture renderer selection", () => {
 });
 
 describe("entrypoint wiring", () => {
-  it("both renderers share prepared live intake, recorded intake and presentation helpers", () => {
+  it("the board and the page without one share prepared live intake, recorded intake and presentation helpers", () => {
     for (const path of ["../../web/src/main.ts", "../../web/src/board3d/main3d.ts"]) {
       const source = readFileSync(new URL(path, import.meta.url), "utf8");
       expect(source).toMatch(/import \{[^}]*\bopenSource\b[^}]*\} from "\.\.?\/source\.ts"/);
@@ -75,17 +75,21 @@ describe("entrypoint wiring", () => {
       expect(source).not.toMatch(/loadRecording\(|REPLAY_PATH/);
       expect(source).toContain("modeCopy(mode, board.agents.length, ended, location.pathname, input.storedId, board.setup.rated, input.delaySeconds)");
       expect(source).toContain("excerptEnded(frame.tick, input.lastTick)");
-      // The stills tap a mark on its label where one is drawn (a label tap opens the mark, never the ant beneath): both boards expose the drawn labels.
-      expect(source).toContain("markLabels: () => (words.layer.visible ? words.drawnLabels() : [])");
     }
+    // The stills tap a mark on its label where one is drawn (a label tap opens the mark, never the ant beneath): the board exposes the drawn labels.
+    expect(readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8")).toContain("markLabels: () => (words.layer.visible ? words.drawnLabels() : [])");
   });
 
   // Regression caught in the baseline-4498ec4 stills: without WebGL the page showed its message and nothing
-  // else worked. The page now reads its source and mounts the HUD with the message in its window.
-  it("without WebGL the rest of the page works: the message's starter mounts the HUD with the message", () => {
+  // else worked. The page now reads its source and mounts the HUD with the message in its window, and the stills' WebGL-off
+  // pass requires the deck's first colony card shown, its heading whole and clear on the screen.
+  it("without WebGL the rest of the page works: the message's starter mounts the HUD with the message, and the stills pass requires the colony card", () => {
     const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
     expect(main).toMatch(/show: \(\) => \{[^}]*startWithoutBoard\(showNeedsWebGL\(document\)\)/);
     expect(main).toMatch(/async function startWithoutBoard\([^)]*\)[\s\S]*new Overlays\(document\.body[\s\S]*overlays\.update\(frame\)[\s\S]*overlays\.mountHud\(\{ deck: false, replay: controls\?\.el \?\? null, teamView: null, waiting: message \}\)/);
+    const stills = readFileSync(new URL("../../web/capture/stills.ts", import.meta.url), "utf8");
+    expect(stills).toContain(`page.waitForSelector("#d1-team-0"`);
+    expect(stills).toContain("the colony card is not shown");
   });
 
   it("a lost context, a throw and a slow 3D board each take their own path, and none of them another board", () => {
@@ -104,7 +108,5 @@ describe("entrypoint wiring", () => {
     expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');
     expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
     expect(main).toContain("contextLost, failed: reloadWithoutBoard, matchKnown: id => { shownMatch = id; }, keepMatch: keep => { handOver = keep; }, isRecoveryReload: () => recovering");
-    // Nothing starts the 2D board.
-    expect(main).not.toMatch(/(?<!async function )\bstart\(/);
   });
 });

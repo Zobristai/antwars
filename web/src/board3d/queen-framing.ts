@@ -76,16 +76,3 @@ export function fitFoundingPose(base: Pose, frame: FoundingFrame, w: number, h: 
   }
   return at(hi);
 }
-
-/** A renderer-owned ratio, independent of the measured stage or live queen count.
- * Measure the fixed envelope at a canonical square viewport and the view's fixed
- * orientation. The stage allocator then gives leftover space back to its own layout.
- */
-export function foundingAspect(frame: FoundingFrame, orientation: Pick<Pose, "alpha" | "beta">): number {
-  const size = 1024;
-  const base: Pose = { ...orientation, radius: Math.max(frame.mapW, frame.mapH) * 2,
-    target: [frame.mapW / 2, 0, frame.mapH / 2] };
-  const pose = fitFoundingPose(base, frame, size, size, { x0: 0, y0: 0, x1: size, y1: size });
-  const box = foundingProjection(frame, pose, size, size)!;
-  return (box.x1 - box.x0 + 2 * NEST_FRAME_MARGIN) / (box.y1 - box.y0 + 2 * NEST_FRAME_MARGIN);
-}

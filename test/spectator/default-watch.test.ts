@@ -32,14 +32,14 @@ it("Matches renders only catalog-live and saved-recording rows, including a trul
   mounted.destroy();
 });
 
-it("2D, 3D and boardless use the same source and advance through its automatic-only selection hook", () => {
-  const two = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
+it("the board and the page without one use the same source and advance through its automatic-only selection hook", () => {
+  const page = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
   const three = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
-  expect(two.match(/await openSource\(/g)).toHaveLength(2);
-  expect(two.match(/input.nextMatch\(\)/g)).toHaveLength(2);
+  expect(page.match(/await openSource\(/g)).toHaveLength(1);
+  expect(page.match(/input.nextMatch\(\)/g)).toHaveLength(1);
   expect(three.match(/await openSource\(/g)).toHaveLength(1);
   expect(three.match(/input.nextMatch\(\)/g)).toHaveLength(1);
-  expect(two + three).not.toContain("link.reopen()");
+  expect(page + three).not.toContain("link.reopen()");
 });
 
 it("no user-served module contains a retired main-match request path", () => {
