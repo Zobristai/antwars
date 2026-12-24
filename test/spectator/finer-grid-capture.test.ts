@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
-import { captureFinerGridCase, captureMatchedZoom, zoomDifference } from "../../web/capture/finer-grid.ts";
+import { captureFinerGridCase, captureMatchedZoom, wholeBoardButton, zoomDifference } from "../../web/capture/finer-grid.ts";
 import type { ScaleImage } from "../../web/capture/finer-grid-measurements.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateManifest, inspectRecording, detourAnts, assertVisibleDetour, prepareFinerGridFrame, restoreFinerGridHome, assertReturnedHome, returnedHomeEvidence, scaleContext, edgesVisible, type CaptureManifest } from "../../web/capture/finer-grid.ts";
@@ -13,6 +13,8 @@ import { terrainFixture } from "../../web/capture/terrain.ts";
 import { rulesConfig } from "../../src/sim/config.ts";
 import { encodeMessage } from "../../src/live/format.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
+import { PAGE_COPY } from "../../web/src/story.ts";
+import { OVERVIEW_LABEL } from "../../web/src/ui/hud.ts";
 
 const pin = { path: "recording.bin", sha256: "a".repeat(64) };
 function manifest(): CaptureManifest {
@@ -22,6 +24,10 @@ function manifest(): CaptureManifest {
     { name: "old", kind: "legacy", recording: pin, ticks: [1500, 1600] },
   ] };
 }
+
+/** Playwright's button lookup by name over `names`: a whole-string pattern, or a string that matches any part unless exact. */
+const buttons = (names: readonly string[], click = async () => {}) => (_role: string, { name, exact }: { name: string | RegExp; exact?: boolean }) =>
+  ({ count: async () => names.filter(n => name instanceof RegExp ? name.test(n) : exact ? n === name : n.toLowerCase().includes(name.toLowerCase())).length, click });
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -116,6 +122,12 @@ describe("matched physical zoom", () => {
 });
 
 describe("camera and screenshot evidence retention", () => {
+  it("finds the page's whole-board button under either of its names, and nothing else", async () => {
+    const count = (...names: string[]) => wholeBoardButton({ getByRole: buttons(names) } as unknown as Parameters<typeof wholeBoardButton>[0]).count();
+    expect(await count(OVERVIEW_LABEL, PAGE_COPY.zoomOut, PAGE_COPY.zoomIn)).toBe(1);
+    expect(await count(PAGE_COPY.wholeBoard, PAGE_COPY.zoomOut, PAGE_COPY.zoomIn)).toBe(1);
+    expect(await count(PAGE_COPY.zoomOut, "Whole board of another match")).toBe(0);
+  });
   it("runs the real readback callback, retains failed home values and screenshot pins", async () => {
     const background = [0, 0, 0, 255], canvasBox = { left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600 };
     const area = { ...canvasBox, top: 100, bottom: 500 };
@@ -146,7 +158,7 @@ describe("camera and screenshot evidence retention", () => {
     const page = { clock, on: vi.fn(), goto: vi.fn(), waitForFunction: vi.fn(),
       evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg),
       screenshot: vi.fn().mockResolvedValue(bytes),
-      getByRole: () => ({ count: async () => 1, click: async () => { view = { ox: 60, oy: 130, tilePx: 2 }; } }),
+      getByRole: buttons([OVERVIEW_LABEL, PAGE_COPY.zoomOut, PAGE_COPY.zoomIn], async () => { view = { ox: 60, oy: 130, tilePx: 2 }; }),
     };
     const context = { newPage: async () => page, route: vi.fn(), close: vi.fn(), addInitScript: async (script: () => void) => script() };
     const browser = { newContext: vi.fn().mockResolvedValue(context), version: () => "test-engine" };

@@ -30,6 +30,9 @@ export async function prepareFinerGridFrame(client: ClientPage, tick: number, sc
   return { frame, primaryBoard };
 }
 
+/** The board's whole-map button: "Whole board, from above" on the 3D page, "Whole board" where a page offers no view from above. */
+export const wholeBoardButton = (page: Pick<Page, "getByRole">) => page.getByRole("button", { name: /^Whole board(, from above)?$/ });
+
 type HomeView = { view: { ox: number; oy: number; tilePx: number }; camera: ReturnType<Antwar3dApi["camera"]> };
 export async function restoreFinerGridHome(page: Pick<Page, "evaluate">, initial: HomeView): Promise<void> {
   await page.evaluate((view) => { (window.__antwar as Antwar3dApi).setView(view); }, initial.camera.view);
@@ -272,7 +275,7 @@ export async function captureFinerGridCase(browser: Browser, browserName: "chrom
       const initial = await observe(tick, "default");
       observations.push(initial);
       if (c.kind === "map") {
-        const whole = page.getByRole("button", { name: "Whole board", exact: true });
+        const whole = wholeBoardButton(page);
         assert.equal(await whole.count(), 1, "Whole-board capture control is missing or ambiguous");
         await whole.click();
         observations.push(await observe(tick, "whole-board"));
