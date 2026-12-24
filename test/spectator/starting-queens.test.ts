@@ -4,7 +4,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
 import { Nests } from "../../web/src/board3d/nests.ts";
-import { QueenHomes } from "../../web/src/effects.ts";
+import { markerParticles } from "../../web/src/board3d/markers3d.ts";
 import { PUBLIC_CONFIG } from "../../src/sim/config.ts";
 import { createMatch } from "../../src/sim/map.ts";
 import { NEW_MATCH_GRID_SCALE } from "../../src/sim/gridScale.ts";
@@ -104,15 +104,18 @@ it("places every nest at its finalized coordinates before drawing, moving keyed 
     expect(originalQueen.position.x).toBe(previousPosition.x + 1);
     expect(originalQueen.position.z).toBe(previousPosition.z - 1);
     originalQueen.position.subtract(originalMound.position).asArray().forEach((value, axis) => expect(value).toBeCloseTo(queenOffset.asArray()[axis]!, 10));
-    const playback = new Playback(), frame = new Frame(), homes = new QueenHomes(10);
-    playback.push({ tick: 0, full, ants, events: [] }, 0); playback.sample(250, frame); homes.update(frame);
-    expect(homes.zones).toHaveLength(6);
+    const playback = new Playback(), frame = new Frame();
+    playback.push({ tick: 0, full, ants, events: [] }, 0); playback.sample(250, frame);
+    const particles = markerParticles(frame, (x, y) => [x, y], true).particles, emblems = particles.filter(p => p.kind.startsWith("queen"));
+    expect(emblems).toHaveLength(6);
     for (const [index, q] of full.queens!.entries()) {
-      const zone = homes.zones[index]!;
-      expect((zone.x0 + zone.x1) / 2).toBe(q.x / 256);
-      expect((zone.y0 + zone.y1) / 2).toBe(q.y / 256);
+      expect(emblems[index]).toMatchObject({ kind: `queen${q.colony}`, x: q.x / 256, y: q.y / 256 });
+      // Her zone's eight bracket lines are drawn just before her emblem, and centre on her.
+      const at = particles.indexOf(emblems[index]!), arms = particles.slice(at - 8, at);
+      expect(arms.map(p => p.kind)).toEqual(Array(8).fill("line"));
+      expect(arms.reduce((sum, p) => sum + p.x, 0) / 8).toBeCloseTo(q.x / 256, 6);
+      expect(arms.reduce((sum, p) => sum + p.y, 0) / 8).toBeCloseTo(q.y / 256, 6);
     }
-    homes.layer.destroy(); homes.emblems.destroy();
   } finally { scene.dispose(); engine.dispose(); }
 });
 

@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { Texture, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { decodeMessage, SUB_TILE, type StreamMessage } from "../../src/live/format.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { BODY_TURN_SPEED_DEGREES_PER_SECOND, Pivots, type TravelFrame } from "../../web/src/pivot.ts";
-import { Ants } from "../../web/src/ants.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
@@ -39,7 +37,7 @@ function pose(f: Frame, id = 1): number[] {
 }
 
 for (const fps of [30, 60]) describe(`${fps} fps shared body facing`, () => {
-  it("caps actual particles and matrices through stationary, walking, bites, retargets and recovery", () => {
+  it("caps the drawn matrices through stationary, walking, bites, retargets and recovery", () => {
     const rows = Array.from({ length: 81 }, (_, tick) => message(tick, {
       full: tick === 0,
       heading: tick < 10 ? 0 : tick < 20 ? 128 : tick < 50 ? 0 : 128,
@@ -47,10 +45,9 @@ for (const fps of [30, 60]) describe(`${fps} fps shared body facing`, () => {
       fight: tick === 30 ? 2 : tick === 40 ? 3 : undefined, far: tick >= 50,
     }));
     const original = structuredClone(rows), pb = new Playback(), f = new Frame();
-    const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
-    const ants = new Ants(renderer, 10, 10), engine = new NullEngine(), scene = new Scene(engine);
+    const engine = new NullEngine(), scene = new Scene(engine);
     const ants3d = new Ants3D(scene, new Ground(scene, full.setup.mapW, full.setup.mapH), 0.5, COLONY_RGB);
-    const previous: ({ at: number; h: number } | undefined)[] = [];
+    let previous: { at: number; h: number } | undefined;
     let next = 0, moving = 0, stationaryTurns = 0, biting = 0, retargeted = false, recovered = false;
     try {
       for (let k = 0; k <= 8 * fps; k++) {
@@ -58,20 +55,17 @@ for (const fps of [30, 60]) describe(`${fps} fps shared body facing`, () => {
         while (next < rows.length && rows[next]!.tick * 100 <= at + RENDER_DELAY_MS + 1e-7) {
           const m = rows[next++]!; pb.push(m, m.tick * 100);
         }
-        sample(pb, at, f); ants.update(f); ants3d.update(f);
-        const i = f.id.subarray(0, f.count).indexOf(1), particle = ants.antLayer.particleChildren[i]!;
+        sample(pb, at, f); ants3d.update(f);
+        const i = f.id.subarray(0, f.count).indexOf(1);
         const matrix = (scene.getMeshByName("ants0") as Mesh)._thinInstanceDataStorage.matrixData!;
-        const headings = [particle.rotation, -Math.atan2(matrix[2]!, matrix[0]!)];
-        for (let model = 0; model < headings.length; model++) {
-          const h = headings[model]!, before = previous[model];
-          expect(delta(h, f.drawRotation![i]!)).toBeCloseTo(0, 5);
-          if (before && f.renderMs > before.at) {
-            const change = Math.abs(delta(before.h, h));
-            expect(change).toBeLessThanOrEqual(cap * (f.renderMs - before.at) + 1e-6);
-            if (f.renderMs >= 1000 && f.renderMs < 1900 && change > 1e-6) stationaryTurns++;
-          }
-          previous[model] = { at: f.renderMs, h };
+        const h = -Math.atan2(matrix[2]!, matrix[0]!);
+        expect(delta(h, f.drawRotation![i]!)).toBeCloseTo(0, 5);
+        if (previous && f.renderMs > previous.at) {
+          const change = Math.abs(delta(previous.h, h));
+          expect(change).toBeLessThanOrEqual(cap * (f.renderMs - previous.at) + 1e-6);
+          if (f.renderMs >= 1000 && f.renderMs < 1900 && change > 1e-6) stationaryTurns++;
         }
+        previous = { at: f.renderMs, h };
         if (f.walk[i]) moving++;
         const pair = f.engagements.find(p => p.a === 1);
         if (pair) biting++;
@@ -406,44 +400,40 @@ for (const fps of [30, 60]) it(`recorded worker 3463 completes near-half-turns a
       heading: Uint8Array.of(heading), colony: Uint8Array.of(1), agent: Int16Array.of(-1),
       caste: Uint8Array.of(0), carrying: Uint8Array.of(carrying) },
   }));
-  const pb = new Playback(), f = new Frame(), renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
-  const ants = new Ants(renderer, 10, 10), engine = new NullEngine(), scene = new Scene(engine);
+  const pb = new Playback(), f = new Frame();
+  const engine = new NullEngine(), scene = new Scene(engine);
   const ants3d = new Ants3D(scene, new Ground(scene, board.setup.mapW, board.setup.mapH), 0.5, COLONY_RGB);
-  const turns = new Map<number, number[]>(), boundaries = [861400, 862000, 862600, 863200, 863800, 864400];
+  const turns = new Map<number, number>(), boundaries = [861400, 862000, 862600, 863200, 863800, 864400];
   let next = 0, maximumTrail = 0;
-  let previousHeadings: number[] | null = null;
-  const unwrapped = [0, 0];
+  let previousHeading: number | null = null, unwrapped = 0;
   try {
     for (let k = 0; k <= 6 * fps; k++) {
       const at = 859000 + k * 1000 / fps;
       while (next < rows.length && rows[next]!.tick * 100 <= at + RENDER_DELAY_MS + 1e-7) {
         const m = rows[next++]!; pb.push(m, m.tick * 100);
       }
-      sample(pb, at, f); ants.update(f); ants3d.update(f);
+      sample(pb, at, f); ants3d.update(f);
       const a = rows[f.tick - 8590]!, b = rows[Math.min(rows.length - 1, f.tick - 8590 + 1)]!;
       expect(f.x[0]).toBeCloseTo((a.ants.x[0]! + (b.ants.x[0]! - a.ants.x[0]!) * f.blend) / SUB_TILE, 5);
       expect(f.y[0]).toBeCloseTo((a.ants.y[0]! + (b.ants.y[0]! - a.ants.y[0]!) * f.blend) / SUB_TILE, 5);
       expect(f.carrying[0]).toBe(a.ants.carrying![0]);
-      const p = ants.antLayer.particleChildren[0]!, m = (scene.getMeshByName("ants1") as Mesh)._thinInstanceDataStorage.matrixData!;
-      maximumTrail = Math.max(maximumTrail, Math.hypot(p.x - f.x[0]!, p.y - f.y[0]!),
-        Math.hypot(m[12]! - f.x[0]!, board.setup.mapH - m[14]! - f.y[0]!));
-      const headings = [p.rotation, -Math.atan2(m[2]!, m[0]!)];
-      if (previousHeadings) for (let model = 0; model < 2; model++) unwrapped[model]! += delta(previousHeadings[model]!, headings[model]!);
-      previousHeadings = headings;
+      const m = (scene.getMeshByName("ants1") as Mesh)._thinInstanceDataStorage.matrixData!;
+      maximumTrail = Math.max(maximumTrail, Math.hypot(m[12]! - f.x[0]!, board.setup.mapH - m[14]! - f.y[0]!));
+      const heading = -Math.atan2(m[2]!, m[0]!);
+      if (previousHeading !== null) unwrapped += delta(previousHeading, heading);
+      previousHeading = heading;
       const boundary = boundaries.find(t => Math.abs(f.renderMs - t) < 1e-6);
-      if (boundary !== undefined) turns.set(boundary, [...unwrapped]);
+      if (boundary !== undefined) turns.set(boundary, unwrapped);
     }
     expect(maximumTrail).toBeLessThanOrEqual(0.50001);
-    for (let model = 0; model < 2; model++) {
-      let previousChange: number | null = null;
-      for (let i = 1; i < boundaries.length; i++) {
-        // Unwrap individual frame increments above, NEVER this entire arc:
-        // a physical -180.003-degree turn must not become positive here.
-        const change = turns.get(boundaries[i]!)![model]! - turns.get(boundaries[i - 1]!)![model]!;
-        expect(Math.abs(change) * 180 / Math.PI).toBeCloseTo(180, 0);
-        if (previousChange !== null) expect(Math.sign(change)).toBe(-Math.sign(previousChange));
-        previousChange = change;
-      }
+    let previousChange: number | null = null;
+    for (let i = 1; i < boundaries.length; i++) {
+      // Unwrap individual frame increments above, NEVER this entire arc:
+      // a physical -180.003-degree turn must not become positive here.
+      const change = turns.get(boundaries[i]!)! - turns.get(boundaries[i - 1]!)!;
+      expect(Math.abs(change) * 180 / Math.PI).toBeCloseTo(180, 0);
+      if (previousChange !== null) expect(Math.sign(change)).toBe(-Math.sign(previousChange));
+      previousChange = change;
     }
   } finally { scene.dispose(); engine.dispose(); }
 });

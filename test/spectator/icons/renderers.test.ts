@@ -1,7 +1,6 @@
 // Board icon wiring against test-only mask sets; the shipped set's loading is in masks.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Container, DOMAdapter, Graphics, RenderTexture, Sprite, Texture, type Renderer } from "pixi.js";
-import { iconKeys } from "../../../web/src/icons/set.ts";
 vi.mock("pixi.js", async importOriginal => {
   const actual = await importOriginal<typeof import("pixi.js")>();
   return { ...actual, Assets: { load: vi.fn(async () => actual.Texture.WHITE) } };
@@ -28,7 +27,6 @@ const { iconMasks } = textures;
 const useIcons = (textures as unknown as { useIcons(id: string | null): Promise<void> }).useIcons;
 import { IconSprites } from "../../../web/src/icons/sprites.ts";
 import { BoardMarkers3D } from "../../../web/src/board3d/markers3d.ts";
-import { QueenHomes } from "../../../web/src/effects.ts";
 import { Words } from "../../../web/src/words.ts";
 import { Frame } from "../../../web/src/buffer.ts";
 import { colonyTint } from "../../../web/src/colony-palette.ts";
@@ -109,12 +107,6 @@ describe("board masks", () => {
     (words as unknown as { casteIcon(c: string, x: number, y: number, shade: number, alpha: number): void }).casteIcon("worker", 1, 2, 0xffb000, 1);
     expect(icons.children.filter(s => s.visible)).toHaveLength(18);
     expect((icons.children.at(-1) as Sprite).width).toBe(14);
-  });
-  it("keeps the 2D emblem graphics independent of the crown sprite layer", () => {
-    const homes = new QueenHomes(10);
-    expect(homes.emblems).toBeInstanceOf(Graphics); expect(homes.emblems.children).toEqual([]);
-    expect(homes.crownIcons).toBeInstanceOf(Container);
-    expect(iconKeys).toContain("crown");
   });
   it("fades one precomposed two-mask sprite, preserving outlines, pooling and the original one-mask path", async () => {
     await useIcons("two-tone");
