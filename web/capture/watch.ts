@@ -3,7 +3,8 @@
  * browser keeps the page open on the live stream at the server's configured
  * delay and saves a screenshot at least once a minute, each recorded in
  * shots.json with its stream tick (the page's playback tick), its playback time
- * and the client's frame times. It stops once the page shows the match result,
+ * and that frame's update and render times. The page runs in capture mode: it
+ * follows the stream in real time and draws the board only for a screenshot. It stops once the page shows the match result,
  * with a last screenshot.
  *
  *   npm run watch -- --url http://127.0.0.1:PORT --logs DIR --out DIR [--every S] [--check] [--timeout-minutes M]
@@ -25,9 +26,9 @@ import { colonyNamesOf } from "../../src/sim/colonyNames.ts";
 import { asTwoColony } from "../../src/sim/types.ts";
 import { replaySteps } from "../../test/tools/summary.ts";
 import { loadReplayFile } from "../../src/live/replayOptions.ts";
+import { boardStill } from "./board-page.ts";
 import { frameOf, openPage, pollResult, type ResultPoll } from "./live-check.ts";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { settle3DBoard } from "./page-polish.ts";
 
 interface Shot {
   file: string;
@@ -36,7 +37,7 @@ interface Shot {
   streamTick: number;
   /** The frame's playback time, ms of match time. */
   playbackMs: number;
-  /** The client's own frame-time readout (?frametime=1). */
+  /** The drawn frame's client update and render times. */
   frameTimes: string;
 }
 
@@ -103,14 +104,17 @@ async function main(): Promise<void> {
     loadReplayFile(log, { holds: values.holds });
   }
 
-  const p = await openPage(base, 1920, 1080, `?frametime=1&lobby=${encodeURIComponent(lobbyId)}&watch=1`);
+  const p = await openPage(base, 1920, 1080, `?capture=1&lobby=${encodeURIComponent(lobbyId)}&watch=1`);
   const { page } = p;
   const shots: Shot[] = [];
   const shoot = async (label: string): Promise<Shot> => {
+    // The ground's shader compiles on the first draws, and this page draws only here.
+    if (!shots.length && !(await settle3DBoard(page, p.info, "watch")).last.nonblank) throw new Error("watch: the board stayed blank");
     const f = await frameOf(page);
-    const frameTimes = (await page.evaluate(() => window.__antwarCapture.frameTimes()).catch(() => null)) ?? "";
+    const frameTimes = f.updateMs === undefined || f.renderMs === undefined ? "" : `update ${f.updateMs.toFixed(1)} ms, render ${f.renderMs.toFixed(1)} ms`;
     const file = `${String(shots.length + 1).padStart(3, "0")}-${label}-tick${f.playbackTick}.png`;
-    writeFileSync(join(out, file), await page.screenshot({ type: "png" }));
+    // An older client can reload onto its 2D board mid-match; then the watch stops and writes no image of it.
+    writeFileSync(join(out, file), await boardStill(page, { type: "png" }));
     const shot = { file, at: new Date().toISOString(), streamTick: f.playbackTick, playbackMs: Math.round(f.playbackMs), frameTimes };
     shots.push(shot);
     writeFileSync(join(out, "shots.json"), `${JSON.stringify({ url: `${base}/`, lobbyId, match: seq, rendererString: p.info.rendererString, everySeconds: everyMs / 1000, shots }, null, 1)}\n`);
@@ -120,23 +124,13 @@ async function main(): Promise<void> {
 
   let polls: ResultPoll[] = [];
   try {
-    let done = false;
-    const shooter = (async () => {
-      let next = Date.now();
-      while (!done) {
-        if (Date.now() >= next) {
-          await shoot("live");
-          next += everyMs;
-        }
-        await sleep(250);
-      }
-    })();
-    try {
-      polls = await pollResult(page, () => null, timeoutMs);
-    } finally {
-      done = true;
-      await shooter;
-    }
+    let next = Date.now();
+    // Between polls, never beside them: a poll moves the HUD on without the board.
+    polls = await pollResult(page, () => null, timeoutMs, async () => {
+      if (Date.now() < next) return;
+      await shoot("live");
+      next += everyMs;
+    });
     await shoot("result");
 
     if (!values.check || seq === null) return;

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
-import { DOMAdapter, RenderTexture } from "pixi.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { MAPS, rulesConfig, type SimConfig } from "../../src/sim/config.ts";
 import { createMatch } from "../../src/sim/map.ts";
 import { SpectatorRecorder } from "../../src/live/model.ts";
@@ -13,19 +13,16 @@ import { packMessages, unpackMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
 import { Ground } from "../../web/src/board3d/ground.ts";
 import { Rocks3D } from "../../web/src/board3d/rocks.ts";
-import { ROCK_GLSL, WaterMask } from "../../web/src/terrain.ts";
-import { Territory } from "../../web/src/territory.ts";
-import { dryControls, terrainPhaseFixture, terrainRecordingName } from "../../web/capture/terrain.ts";
+import { WaterMask } from "../../web/src/terrain.ts";
+import { terrainPhaseFixture, terrainRecordingName } from "../../web/capture/terrain.ts";
 import { playable } from "../playable.ts";
 import { rules27Redesign } from "../rules27.ts";
 
 let engine: NullEngine, scene: Scene;
-const adapter = DOMAdapter.get();
 beforeEach(() => {
-  DOMAdapter.set({ ...adapter, createCanvas: () => ({ getContext: () => null }) as unknown as ReturnType<typeof adapter.createCanvas> });
   engine = new NullEngine(); scene = new Scene(engine);
 });
-afterEach(() => { vi.restoreAllMocks(); DOMAdapter.set(adapter); scene.dispose(); engine.dispose(); });
+afterEach(() => { vi.restoreAllMocks(); scene.dispose(); engine.dispose(); });
 
 function fixture(mapId: string, base: SimConfig = rulesConfig("redesign")) {
   const state = createMatch(7001, playable({ ...base, terrain: { ...base.terrain!, mapId } }));
@@ -36,7 +33,7 @@ function fixture(mapId: string, base: SimConfig = rulesConfig("redesign")) {
   return { message, frame };
 }
 
-describe.each(MAPS)("$name rocks on both boards", map => {
+describe.each(MAPS)("$name rocks", map => {
   // Every stream setup carries grid scale 2 and so encodes at the grid-scale stream version: a pre-rocks
   // (version 10/11) baseline reading of the projection is no longer possible. The water-only projection keeps that format.
   it("encodes a water-only projection without changing any candidate bytes or non-rock state", () => {
@@ -60,58 +57,56 @@ describe.each(MAPS)("$name rocks on both boards", map => {
       expect(encodeMessage(message)).toEqual(candidateBytes);
       expect(message).toEqual(untouched);
       expect(after.full!.setup.terrain!.rocks).toEqual(untouched.full!.setup.terrain!.rocks);
-      // The comparison uses these same candidate-derived dry coordinates on both sides.
-      const mask = new WaterMask(message.full.setup.mapW, message.full.setup.mapH);
-      mask.update(decoded.full!.setup.terrain);
-      for (const [x, y] of dryControls(message)) expect(mask.data[(Math.floor(y) * message.full.setup.mapW + Math.floor(x)) * 4]).toBe(0);
+      // The projection keeps every water tile and no rock footprint.
+      const { mapW, mapH } = message.full.setup, projected = new WaterMask(mapW, mapH), whole = new WaterMask(mapW, mapH);
+      projected.update(decoded.full!.setup.terrain); whole.update(message.full.setup.terrain);
+      const channel = (mask: WaterMask, c: number) => mask.data.filter((_, i) => i % 4 === c);
+      expect(channel(projected, 0)).toEqual(channel(whole, 0));
+      expect(channel(whole, 1).some(v => v !== 0)).toBe(true);
+      expect(channel(projected, 1).every(v => v === 0)).toBe(true);
     }
   });
 
   it("uploads streamed footprints/appearance, rebuilds same-name geometry, and clears old rocks", () => {
-    const { message, frame } = fixture(map.id), setup = frame.board!.setup;
+    const { frame } = fixture(map.id), setup = frame.board!.setup;
     const ground = new Ground(scene, setup.mapW, setup.mapH), rocks = new Rocks3D(scene, ground);
-    const territory = new Territory(setup.mapW, setup.mapH, RenderTexture.create({ width: 10, height: 10 }), { w: 100, h: 100, ox: 0, oy: 0, tilePx: 1 });
-    try {
-      const writes = vi.spyOn(rocks.mesh, "setVerticesData");
-      const uploads = vi.spyOn(territory.fill.shader!.resources.uWater, "update");
-      rocks.update(frame); territory.update(frame, 0);
-      expect(rocks.mesh.isEnabled()).toBe(true); expect(rocks.mesh.isPickable).toBe(false);
-      expect(uploads).toHaveBeenCalledTimes(1);
-      const positions = rocks.mesh.getVerticesData("position")!;
-      const footprints = setup.terrain!.rocks!;
-      expect(positions.length).toBe(footprints.length * 216);
-      for (const [i, [x, y, w, h, appearance]] of footprints.entries()) {
-        for (let at = i * 216; at < (i + 1) * 216; at += 3) {
-          expect(positions[at]!).toBeGreaterThanOrEqual(x); expect(positions[at]!).toBeLessThanOrEqual(x + w);
-          const ty = setup.mapH - positions[at + 2]!;
-          expect(ty).toBeGreaterThanOrEqual(y); expect(ty).toBeLessThanOrEqual(y + h);
-        }
-        for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-          const at = ((y + dy) * setup.mapW + x + dx) * 4;
-          expect(Array.from(territory.water.data.slice(at, at + 4))).toEqual([0, w | (h << 4), dx | (dy << 4), appearance]);
-        }
+    const writes = vi.spyOn(rocks.mesh, "setVerticesData");
+    const uploads = vi.spyOn(ground.plugin.textures.water as RawTexture, "update");
+    rocks.update(frame); ground.update(frame, 0);
+    expect(rocks.mesh.isEnabled()).toBe(true); expect(rocks.mesh.isPickable).toBe(false);
+    expect(uploads).toHaveBeenCalledTimes(1);
+    const positions = rocks.mesh.getVerticesData("position")!;
+    const footprints = setup.terrain!.rocks!;
+    expect(positions.length).toBe(footprints.length * 216);
+    for (const [i, [x, y, w, h, appearance]] of footprints.entries()) {
+      for (let at = i * 216; at < (i + 1) * 216; at += 3) {
+        expect(positions[at]!).toBeGreaterThanOrEqual(x); expect(positions[at]!).toBeLessThanOrEqual(x + w);
+        const ty = setup.mapH - positions[at + 2]!;
+        expect(ty).toBeGreaterThanOrEqual(y); expect(ty).toBeLessThanOrEqual(y + h);
       }
-      const writeCount = writes.mock.calls.length;
-      rocks.update(frame); territory.update(frame, 1);
-      expect(writes).toHaveBeenCalledTimes(writeCount); expect(uploads).toHaveBeenCalledTimes(1);
-      const controls = dryControls(message);
-      for (const [x, y] of controls) expect(territory.water.data[(Math.floor(y) * setup.mapW + Math.floor(x)) * 4 + 1]).toBe(0);
-      expect(territory.fill.shader!.glProgram!.fragment).toContain(ROCK_GLSL);
-      expect(territory.front.shader!.glProgram!.fragment).toContain("if (awRockAt(vUV) > 0.5) discard");
+      for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+        const at = ((y + dy) * setup.mapW + x + dx) * 4;
+        expect(Array.from(ground.water.data.slice(at, at + 4))).toEqual([0, w | (h << 4), dx | (dy << 4), appearance]);
+      }
+    }
+    const writeCount = writes.mock.calls.length;
+    rocks.update(frame); ground.update(frame, 1);
+    expect(writes).toHaveBeenCalledTimes(writeCount); expect(uploads).toHaveBeenCalledTimes(1);
+    const footprint = footprints.reduce((n, [, , w, h]) => n + w * h, 0);
+    expect(ground.water.data.filter((v, i) => i % 4 === 1 && v !== 0)).toHaveLength(footprint);
 
-      const changed: NonNullable<StreamSetup["terrain"]> = { mapId: map.id, mapName: map.name, water: [], rocks: [[3, 4, 1, 3, 77]] };
-      frame.board!.setup = { ...setup, terrain: changed };
-      rocks.update(frame); territory.update(frame, 2);
-      expect(rocks.mesh.getVerticesData("position")!.length).toBe(216);
-      expect(Array.from(territory.water.data).filter((v, i) => i % 4 === 1 && v !== 0)).toHaveLength(3);
-      const previous = [...rocks.mesh.getVerticesData("position")!];
-      frame.board!.setup = { ...setup, terrain: { ...changed, rocks: [[3, 4, 1, 3, 15]] } };
-      rocks.update(frame); territory.update(frame, 3);
-      expect([...rocks.mesh.getVerticesData("position")!]).not.toEqual(previous);
-      frame.board!.setup = { ...setup, terrain: undefined };
-      rocks.update(frame); territory.update(frame, 4);
-      expect(rocks.mesh.isEnabled()).toBe(false); expect(territory.water.data.every(v => v === 0)).toBe(true);
-    } finally { territory.fill.destroy(); territory.frontLayer.destroy({ children: true }); }
+    const changed: NonNullable<StreamSetup["terrain"]> = { mapId: map.id, mapName: map.name, water: [], rocks: [[3, 4, 1, 3, 77]] };
+    frame.board!.setup = { ...setup, terrain: changed };
+    rocks.update(frame); ground.update(frame, 2);
+    expect(rocks.mesh.getVerticesData("position")!.length).toBe(216);
+    expect(Array.from(ground.water.data).filter((v, i) => i % 4 === 1 && v !== 0)).toHaveLength(3);
+    const previous = [...rocks.mesh.getVerticesData("position")!];
+    frame.board!.setup = { ...setup, terrain: { ...changed, rocks: [[3, 4, 1, 3, 15]] } };
+    rocks.update(frame); ground.update(frame, 3);
+    expect([...rocks.mesh.getVerticesData("position")!]).not.toEqual(previous);
+    frame.board!.setup = { ...setup, terrain: undefined };
+    rocks.update(frame); ground.update(frame, 4);
+    expect(rocks.mesh.isEnabled()).toBe(false); expect(ground.water.data.every(v => v === 0)).toBe(true);
   });
 });
 
@@ -131,7 +126,6 @@ it("keeps before and after recording paths distinct and wires each client to its
   expect(source.indexOf('writeFileSync(join(RECORDING_DIR, `${name}.bin`)')).toBeLessThan(source.indexOf("const client = await openTerrainClient"));
   expect(source).toContain("{ recording: name, width, height");
   expect(source).toContain('phase === "after" ? { centres: rockCentres');
-  expect(source).toContain("samplePixels(client, dryControls(fixture), \"tile\", true)");
 });
 
 it.each([2, 4])("keeps scaled rock footprints and every local coordinate at scale %i", (scale) => {
