@@ -1,6 +1,6 @@
 /** Static start-state fixtures; no agent joins, house players or playtests.
  * Run by hand: node --import ./src/ts-resolve.mjs web/capture/terrain.ts --out out/terrain --dist web/dist
- * Optional --baseline-dist captures matching before/after views and checks unchanged 2D dry pixels.
+ * Optional --baseline-dist captures matching before/after views.
  * --live-layout --tick 3100 uses the existing snapshot-recording path in the shipped live-page layout.
  * Default framing is always captured first, then the shipped Whole board control, then the ring probe.
  * Blank 3D views get bounded attempts, then a re-shoot after the other views warm the renderer.
@@ -24,8 +24,9 @@ import type { Antwar3dApi } from "../src/board3d/main3d.ts";
 import type { FrameResult } from "../src/main.ts";
 import { type Area } from "../src/board3d/view.ts";
 import { boardPixelCheck, boundedReady } from "./page-polish.ts";
-import { BOUNDARY_TILES, WaterMask } from "../src/terrain.ts";
+import { WaterMask } from "../src/terrain.ts";
 import { BlankPrimaryBoardError, settle3DBoard } from "./colony-scale.ts";
+import { boardStill, requireBoard } from "./board-page.ts";
 import { RECORDING_DIR, WEB_DIR, checkRenderer, launchBrowser, servePage, type ClientPage, type OpenOptions } from "./browser.ts";
 
 /** An honest simulation snapshot, not a manufactured history. No inputs or agent joins. */
@@ -80,21 +81,6 @@ async function terrainScene(client: ClientPage, expectedTick: number): Promise<T
   });
   assertTerrainScene(scene, expectedTick);
   return scene;
-}
-
-/** Deterministic dry controls outside the changed boundary band; no water-tile comparisons. */
-export function dryControls(message: StreamMessage): [number, number][] {
-  const setup = message.full!.setup;
-  const mask = new WaterMask(setup.mapW, setup.mapH);
-  mask.update(setup.terrain);
-  const out: [number, number][] = [];
-  for (let y = 3; y < setup.mapH - BOUNDARY_TILES; y += 7) {
-    for (let x = 3; x < setup.mapW - BOUNDARY_TILES; x += 7) {
-      const at = (y * setup.mapW + x) * 4;
-      if (mask.data[at] === 0 && mask.data[at + 1] === 0) out.push([x + 0.5, y + 0.5]);
-    }
-  }
-  return out;
 }
 
 /** A labelled static visual fixture, not a simulated history: only the original
@@ -191,8 +177,8 @@ export function defaultMarginCoverage(map: string, qualifyingDefaultPairs: numbe
   return qualifyingDefaultPairs > 0 ? [] : [`${map}: no verified default 3D margin frame`];
 }
 
-export function terrainCaptureKey(scenario: "ordinary" | "spread-queens", board: "3d" | "2d", width: number, height: number, view: string): string {
-  return `${scenario}-${board}-${width}x${height}-${view}`;
+export function terrainCaptureKey(scenario: "ordinary" | "spread-queens", width: number, height: number, view: string): string {
+  return `${scenario}-${width}x${height}-${view}`;
 }
 
 interface ResourceResponse { method: string; path: string; status: number; url: string }
@@ -243,11 +229,10 @@ async function openTerrainClient(browser: Browser, options: OpenOptions, record:
   try {
     // Same snapshot-loading route as board-parity/openClient; ?recording keeps the live layout.
     await page.goto(url);
-    const info = await boundedReady(page.evaluate(() => window.__antwar.ready), "terrain client");
+    const info = await boundedReady(requireBoard(page), "terrain client");
     const mismatch = checkRenderer(info.rendererString, options.requireRenderer);
     if (mismatch) throw mismatch;
     if (!info.webgl2) throw new Error(`client is not on WebGL2 (renderer ${info.rendererName})`);
-    await page.evaluate((tilt) => window.__antwar.setOptions({ tilt }), options.tilt);
     return {
       page, info,
       get errors() { return auditCaptureErrors(errors, responses).fatal.map((error) => `${error.kind} error: ${error.message}`); },
@@ -327,14 +312,12 @@ export function edgeStepCheck(pairs: readonly { inside: Pixel; outside: Pixel }[
   return { clear: usable.length >= 8 && ratio !== null && ratio <= 0.9 && darkerFraction >= 0.75, comparisons: usable.length, luminanceRatio: ratio, darkerFraction };
 }
 
-/** One draw and one GPU readback, not a new render for every samplePixel call.
- * Use actual canvas scaling, including quality tiers. draw=false inspects the SAME
- * preserved frame that passed the paint check and is saved to the screenshot.
+/** One GPU readback of the preserved frame that passed the paint check and is saved to the screenshot, never a new
+ * render. Uses actual canvas scaling, including quality tiers.
  */
-async function samplePixels(client: ClientPage, points: [number, number][], space: "tile" | "screen" = "tile", draw = true) {
-  return client.page.evaluate(({ points, space, draw }) => {
+async function samplePixels(client: ClientPage, points: [number, number][], space: "tile" | "screen") {
+  return client.page.evaluate(({ points, space }) => {
     const api = window.__antwar;
-    const frame = draw ? api.frame() : null;
     const canvas = document.querySelector("canvas")!;
     const gl = canvas.getContext("webgl2");
     if (!gl) throw new Error("primary canvas has no WebGL2 context");
@@ -349,8 +332,8 @@ async function samplePixels(client: ClientPage, points: [number, number][], spac
       const offset = (py * width + px) * 4;
       return [rgba[offset]!, rgba[offset + 1]!, rgba[offset + 2]!, rgba[offset + 3]!];
     });
-    return { frame, pixels };
-  }, { points, space, draw });
+    return { pixels };
+  }, { points, space });
 }
 
 async function ringProbe(client: ClientPage) {
@@ -376,15 +359,10 @@ async function boundaryPixels(client: ClientPage, stage: Area) {
     const inside = screen[i]!, outside = screen[i + 1]!;
     if (visible(inside) && visible(outside) && Math.hypot(inside[0] - outside[0], inside[1] - outside[1]) >= 2) controls.push(inside, outside);
   }
-  const { pixels } = await samplePixels(client, controls, "screen", false);
+  const { pixels } = await samplePixels(client, controls, "screen");
   const pairs: { inside: Pixel; outside: Pixel }[] = [];
   for (let i = 0; i < pixels.length; i += 2) if (pixels[i] && pixels[i + 1]) pairs.push({ inside: pixels[i]!, outside: pixels[i + 1]! });
   return { ...edgeStepCheck(pairs), pairs, controls };
-}
-
-export function assertStableDryPixels(first: readonly (Pixel | null)[], second: readonly (Pixel | null)[]): void {
-  if (!first.some((pixel) => pixel !== null && pixel[3] >= 250)) throw new Error("2D dry readback has no opaque visible controls");
-  if (JSON.stringify(first) !== JSON.stringify(second)) throw new Error("2D dry readback is unstable within the same build at a frozen match tick; not product-comparison evidence");
 }
 
 export function marginPairProblems(before: Pick<CapturedView, "outside" | "boundary">, after: Pick<CapturedView, "outside" | "boundary">): string[] {
@@ -409,7 +387,6 @@ interface CapturedView {
   fixtureQueens: readonly (readonly [number, number])[];
   scene: TerrainScene;
   projection: ReturnType<typeof window.__antwar.view>;
-  dryRepeat: (Pixel | null)[] | null;
   fixtureTick: number;
   frame: FrameResult;
   paint: ReturnType<typeof boardPixelCheck> | null;
@@ -418,7 +395,6 @@ interface CapturedView {
   outside: MarginReport & { outline: [number, number][]; pixels: (Pixel | null)[] };
   boundary: Awaited<ReturnType<typeof boundaryPixels>> | null;
   ring: Awaited<ReturnType<typeof ringProbe>> | null;
-  dry: (Pixel | null)[] | null;
 }
 
 async function main(): Promise<void> {
@@ -450,76 +426,68 @@ async function main(): Promise<void> {
       const needsAlternative = new Set<string>();
       const captureBuilds = async (fixture: StreamMessage, sourceStage: "initial" | "alternate-tick", target: Map<string, CaptureResult<CapturedView>>, scenario: typeof scenarios[number] = "ordinary") => {
         const sceneStem = `${map.id}-${fixture.tick}-${sourceStage}-${scenario}`;
-        for (const { phase, dist } of builds) for (const [width, height] of sizes) for (const board of ["3d", "2d"] as const) {
-          if (scenario === "spread-queens" && board === "2d") continue;
-          if (sourceStage === "alternate-tick" && (board !== "3d" || !["default", "whole-board"].some((view) => needsAlternative.has(`${scenario}-${board}-${width}x${height}-${view}`)))) continue;
+        for (const { phase, dist } of builds) for (const [width, height] of sizes) {
+          if (sourceStage === "alternate-tick" && !["default", "whole-board"].some((view) => needsAlternative.has(terrainCaptureKey(scenario, width, height, view)))) continue;
           const name = terrainRecordingName(map.id, fixture.tick, scenario, phase);
           const phaseFixture = terrainPhaseFixture(fixture, phase), encoded = encodeMessage(phaseFixture);
           const streamVersion = encoded[2]!;
           if (phase === "before" && streamVersion > TERRITORY_WIN_STREAM_VERSION) throw new Error(`baseline cannot read stream version ${streamVersion}`);
           // Separate files prevent the candidate's rock format reaching the old baseline.
           writeFileSync(join(RECORDING_DIR, `${name}.bin`), phase === "after" ? packMessages([encodeMessage(fixture)]) : packMessages([encoded]));
-          const client = await openTerrainClient(browser, { recording: name, width, height, phone: width !== 1920, tilt: false, board, webDir: dist, rules: config },
-            (audit) => errorAudits.push({ map: map.id, fixtureTick: fixture.tick, sourceStage, phase, dist, board, viewport: [width, height], ...audit }));
+          const client = await openTerrainClient(browser, { recording: name, width, height, phone: width !== 1920, webDir: dist, rules: config },
+            (audit) => errorAudits.push({ map: map.id, fixtureTick: fixture.tick, sourceStage, phase, dist, viewport: [width, height], ...audit }));
           try {
-            if (board === "3d" && !client.info.rendererName.includes("babylon")) throw new Error("3D capture fell back to 2D");
             await client.advance(2000);
             await client.frame(); await client.frame();
             const save = async (view: typeof views[number], shotStage = "first") => {
-              const key = terrainCaptureKey(scenario, board, width, height, view);
+              const key = terrainCaptureKey(scenario, width, height, view);
               const captureName = `${map.id} ${key} ${phase} tick-${fixture.tick} ${sourceStage} ${shotStage}`;
               const result = await retryBlankCapture<CapturedView>(captureName, async (attempt) => {
                 const scene = await terrainScene(client, fixture.tick);
                 let paint: ReturnType<typeof boardPixelCheck> | null = null;
                 let frame: FrameResult;
-                if (board === "3d") {
-                  try {
-                    // Reuse colony-scale's real draws and event-loop turns unchanged.
-                    // Only exhausted blank paint is retryable; execution errors stay fatal.
-                    const settled = await settle3DBoard(client, fixture.tick, captureName);
-                    paint = settled.last;
-                    frame = await client.frame(false);
-                  } catch (error) {
-                    if (!(error instanceof BlankPrimaryBoardError)) throw error;
-                    const file = `${sceneStem}-${shotStage}-${board}-${width}-${view}-${phase}-blank-${attempt}.png`;
-                    writeFileSync(join(out, file), await client.page.screenshot());
-                    const geometry = await client.page.evaluate(() => {
-                      const rect = (element: Element | null) => element ? { x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height } : null;
-                      const canvas = document.querySelector("canvas");
-                      const a = window.__antwarCapture.boardArea();
-                      return { stage: { x: a.x0, y: a.y0, width: a.x1 - a.x0, height: a.y1 - a.y0 }, canvas: rect(canvas), projection: window.__antwar.view(), camera: (window.__antwar as Antwar3dApi).camera() };
-                    });
-                    shots.push({ name: captureName, status: "blank-attempt", attempt, file, scene, geometry, paint: error.last, draws: error.attempts, renderer: client.info.rendererString });
-                    return null;
-                  }
-                } else frame = await client.frame();
+                try {
+                  // Reuse colony-scale's real draws and event-loop turns unchanged.
+                  // Only exhausted blank paint is retryable; execution errors stay fatal.
+                  const settled = await settle3DBoard(client, fixture.tick, captureName);
+                  paint = settled.last;
+                  frame = await client.frame(false);
+                } catch (error) {
+                  if (!(error instanceof BlankPrimaryBoardError)) throw error;
+                  const file = `${sceneStem}-${shotStage}-${width}-${view}-${phase}-blank-${attempt}.png`;
+                  writeFileSync(join(out, file), await boardStill(client.page, {}));
+                  const geometry = await client.page.evaluate(() => {
+                    const rect = (element: Element | null) => element ? { x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height } : null;
+                    const canvas = document.querySelector("canvas");
+                    const a = window.__antwarCapture.boardArea();
+                    return { stage: { x: a.x0, y: a.y0, width: a.x1 - a.x0, height: a.y1 - a.y0 }, canvas: rect(canvas), projection: window.__antwar.view(), camera: (window.__antwar as Antwar3dApi).camera() };
+                  });
+                  await requireBoard(client.page);
+                  shots.push({ name: captureName, status: "blank-attempt", attempt, file, scene, geometry, paint: error.last, draws: error.attempts, renderer: client.info.rendererString });
+                  return null;
+                }
                 // Do not redraw between the successful paint check, measurements and image.
-                const camera = board === "3d" ? await client.page.evaluate(() => (window.__antwar as Antwar3dApi).camera()) : null;
+                const camera = await client.page.evaluate(() => (window.__antwar as Antwar3dApi).camera());
                 const layout = await client.page.evaluate(() => {
                   const a = window.__antwarCapture.boardArea();
                   return { stage: { x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1 } };
                 });
-                const outline = board === "3d" ? await client.page.evaluate((tiles) => tiles.map(([x, y]) => window.__antwar.tileToScreen(x, y)), boardEdgeTiles(client.info.mapW, client.info.mapH)) : [];
+                const outline = await client.page.evaluate((tiles) => tiles.map(([x, y]) => window.__antwar.tileToScreen(x, y)), boardEdgeTiles(client.info.mapW, client.info.mapH));
                 const visibleStage = { x0: Math.max(0, layout.stage.x0), y0: Math.max(0, layout.stage.y0), x1: Math.min(width, layout.stage.x1), y1: Math.min(height, layout.stage.y1) };
-                const margin: MarginReport = board === "3d" ? offboardScreenProbes(outline, visibleStage) : { status: "no-margin-in-frame", area: 0, points: [] };
-                const outside = { ...margin, outline, pixels: board === "3d" ? (await samplePixels(client, margin.points, "screen", false)).pixels : [] };
-                const boundary = board === "3d" && (view === "boundary" || margin.status !== "no-margin-in-frame") ? await boundaryPixels(client, visibleStage) : null;
-                const ring = board === "3d" && view === "boundary" ? await ringProbe(client) : null;
-                const dry = board === "2d" && view === "boundary" ? (await samplePixels(client, dryControls(fixture), "tile", true)).pixels : null;
-                const dryRepeat = dry ? (await samplePixels(client, dryControls(fixture), "tile", true)).pixels : null;
+                const margin = offboardScreenProbes(outline, visibleStage);
+                const outside = { ...margin, outline, pixels: (await samplePixels(client, margin.points, "screen")).pixels };
+                const boundary = view === "boundary" || margin.status !== "no-margin-in-frame" ? await boundaryPixels(client, visibleStage) : null;
+                const ring = view === "boundary" ? await ringProbe(client) : null;
                 const projection = await client.page.evaluate(() => window.__antwar.view());
-                if (dry && dryRepeat) {
-                  shots.push({ name: captureName, status: "2d-readback-control", phase, scene, projection, layout, dry, dryRepeat });
-                  assertStableDryPixels(dry, dryRepeat);
-                }
                 const rockCentres = (fixture.full!.setup.terrain?.rocks ?? []).map(([x, y, w, h]): [number, number] => [x + w / 2, y + h / 2]);
-                const rocks = phase === "after" ? { centres: rockCentres, pixels: (await samplePixels(client, rockCentres, "tile", false)).pixels } : undefined;
-                const file = `${sceneStem}-${shotStage}-${board}-${width}-${view}-${phase}.png`;
-                writeFileSync(join(out, file), await client.page.screenshot());
-                const value: CapturedView = { file, scenario, fixtureQueens: fixture.full!.setup.queens, scene, projection, dryRepeat, fixtureTick: fixture.tick, frame: frame!, paint, camera, layout, outside, boundary, ring, dry };
+                const rocks = phase === "after" ? { centres: rockCentres, pixels: (await samplePixels(client, rockCentres, "tile")).pixels } : undefined;
+                const file = `${sceneStem}-${shotStage}-${width}-${view}-${phase}.png`;
+                // An older build can reload onto its 2D board at any point before here; then nothing is written.
+                writeFileSync(join(out, file), await boardStill(client.page, {}));
+                const value: CapturedView = { file, scenario, fixtureQueens: fixture.full!.setup.queens, scene, projection, fixtureTick: fixture.tick, frame: frame!, paint, camera, layout, outside, boundary, ring };
                 shots.push({ name: captureName, status: "rendered", attempt, sourceStage, shotStage, phase, dist, recording: name, streamVersion,
                   fixtureProjection: phase === "before" ? "water-only baseline projection; all non-rock state retained" : "unchanged candidate snapshot",
-                  map: phaseFixture.full!.setup.terrain, board, viewport: [width, height], view, ...value, renderer: client.info.rendererString, rocks });
+                  map: phaseFixture.full!.setup.terrain, viewport: [width, height], view, ...value, renderer: client.info.rendererString, rocks });
                 return value;
               });
               target.set(`${phase}-${key}`, result);
@@ -528,29 +496,29 @@ async function main(): Promise<void> {
             await save("default");
             // A blank default never prevents trying the actual Whole board control and top boundary.
             await client.page.evaluate(() => {
-              const whole = [...document.querySelectorAll("button")].find((button) => button.textContent === "Whole board");
+              const whole = document.querySelector<HTMLElement>('button[aria-label^="Whole board"]');
               if (!whole) throw new Error("Whole board control is missing");
               whole.click();
             });
             await save("whole-board");
             // A separate diagnostic, not a replacement for either default framing. Keep enough
             // pixels per tile to read the edge step, with the outside ring in view on both sizes.
-            await client.page.evaluate((mode) => {
-              const api = window.__antwar;
-              if (mode === "3d") (api as Antwar3dApi).setView("top");
+            await client.page.evaluate(() => {
+              const api = window.__antwar as Antwar3dApi;
+              api.setView("top");
               api.zoomAt(0.5, innerWidth / 2, innerHeight / 2);
-            }, board);
+            });
             await save("boundary");
             // The first default-distance tilted draw can be blank under SwiftShader
             // while close/top views paint. Restore the shipped default, not a close-up,
             // and re-shoot only unrendered views after those other draws have warmed it.
-            if (board === "3d") for (const view of ["default", "whole-board"] as const) {
-              if (target.get(`${phase}-${scenario}-${board}-${width}x${height}-${view}`)?.status !== "unrendered") continue;
+            for (const view of ["default", "whole-board"] as const) {
+              if (target.get(`${phase}-${terrainCaptureKey(scenario, width, height, view)}`)?.status !== "unrendered") continue;
               await client.page.evaluate((view) => {
                 (window.__antwar as Antwar3dApi).setView("tilted");
                 window.__antwar.frame();
                 if (view === "whole-board") {
-                  const whole = [...document.querySelectorAll("button")].find((button) => button.textContent === "Whole board");
+                  const whole = document.querySelector<HTMLElement>('button[aria-label^="Whole board"]');
                   if (!whole) throw new Error("Whole board control is missing");
                   whole.click();
                 }
@@ -566,7 +534,7 @@ async function main(): Promise<void> {
       await captureBuilds(spreadQueenFixture(ordinary), "initial", captures, "spread-queens");
       if (map.id === "open-field") {
         for (const [width, height] of sizes) for (const view of ["default", "whole-board"]) {
-          const key = `ordinary-3d-${width}x${height}-${view}`;
+          const key = terrainCaptureKey("ordinary", width, height, view);
           if (captures.get(`before-${key}`)?.status === "unrendered" || captures.get(`after-${key}`)?.status === "unrendered") needsAlternative.add(key);
         }
         const alternativeTick = alternateTerrainTick(tick, config.matchTicks);
@@ -583,31 +551,26 @@ async function main(): Promise<void> {
       }
       // Judge only matching rendered pairs. A blank BEFORE cannot fail the run or
       // suppress the other build, maps, sizes or views; it remains named and incomplete.
-      for (const scenario of scenarios) for (const [width, height] of sizes) for (const board of ["3d", "2d"] as const) for (const view of views) {
-        if (scenario === "spread-queens" && board === "2d") continue;
-        const key = terrainCaptureKey(scenario, board, width, height, view);
+      for (const scenario of scenarios) for (const [width, height] of sizes) for (const view of views) {
+        const key = terrainCaptureKey(scenario, width, height, view);
         const pair = judgeRenderedPair(`${map.id} ${key}`, captures.get(`before-${key}`), captures.get(`after-${key}`), (before, after) => {
           const issues: string[] = [];
           if (JSON.stringify(before.camera) !== JSON.stringify(after.camera) || JSON.stringify(before.projection) !== JSON.stringify(after.projection) || JSON.stringify(before.layout) !== JSON.stringify(after.layout)) issues.push("before/after camera, projection or layout changed");
           if (before.fixtureTick !== after.fixtureTick || before.frame.playbackTick !== after.frame.playbackTick) issues.push("before/after fixture or playback tick changed");
-          if (board === "3d" && view !== "boundary") issues.push(...marginPairProblems(before, after));
-          if (board === "3d" && view === "boundary") {
+          if (view !== "boundary") issues.push(...marginPairProblems(before, after));
+          if (view === "boundary") {
             for (const [phase, capture] of [["before", before], ["after", after]] as const) {
               if (!capture.boundary?.clear) issues.push(`${phase}: playable edge step is not clear in rendered boundary controls`);
               const ring = capture.ring;
               if (!ring || ring.ant !== null || ring.click !== null || ring.marks !== 0 || ring.labels !== 0) issues.push(`${phase}: terrain ring gained an ant, mark, label or selection`);
             }
           }
-          if (board === "2d" && view === "boundary") {
-            if (!before.dry || !after.dry || after.dry.filter((p) => p !== null).length === 0) issues.push("no visible dry interior comparison controls");
-            else if (JSON.stringify(before.dry) !== JSON.stringify(after.dry)) issues.push("dry interior differs from the baseline");
-          }
           return issues;
         });
         pairs.push(pair);
         problems.push(...pair.problems.map((problem) => `${pair.name}: ${problem}`));
         const after = captures.get(`after-${key}`);
-        if (board === "3d" && view === "default" && pair.status === "passed" && after?.status === "rendered" && after.value.outside.status === "margin-present") qualifyingDefaultPairs++;
+        if (view === "default" && pair.status === "passed" && after?.status === "rendered" && after.value.outside.status === "margin-present") qualifyingDefaultPairs++;
       }
       const coverage = defaultMarginCoverage(map.id, qualifyingDefaultPairs);
       if (coverage.length) { pairs.push({ name: `${map.id} default margin coverage`, status: "failed", missing: [], problems: coverage }); problems.push(...coverage); }
@@ -620,7 +583,7 @@ async function main(): Promise<void> {
     finally {
       const status = terrainEvidenceStatus(pairs, executionError);
       const unrendered = pairs.filter((pair) => pair.status === "unrendered");
-      const realGpuLookRequired = unrendered.filter((pair) => pair.name.startsWith("open-field ") && pair.name.includes("3d-") && !pair.name.endsWith("-boundary")).map(({ name }) => name);
+      const realGpuLookRequired = unrendered.filter((pair) => pair.name.startsWith("open-field ") && !pair.name.endsWith("-boundary")).map(({ name }) => name);
       // Exit zero for an exhausted blank BEFORE is not a coverage pass. Consumers must
       // read status and every named missing view; other real failures still exit nonzero.
       writeFileSync(join(out, "terrain.json"), JSON.stringify({ task: values.task ?? "terrain", status

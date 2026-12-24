@@ -7,7 +7,7 @@ import { parseShard, shardUnits } from "../../web/capture/stills.ts";
 describe("stills --shard", () => {
   // A 3D run with every fixture and the WebKit pass, in the run's order (stills.ts main: units).
   const viewports = ["1080p", "desktop", "phone", "landscape", "phone360", "result360x800", "territory360x800", "territory1280x800", "phone664"];
-  const passes = ["tablet1024x768", "tablet1133x744", "house-models", "first-impression", "queens", "empty-server", "feed-drop", "result-screen", "motion-countdown", "motion", "fallback-3d-code-fails-to-load", "fallback-3d-context-lost", "fallback-3d-too-slow", "emulated-phone", "board-area"];
+  const passes = ["tablet1024x768", "tablet1133x744", "house-models", "first-impression", "queens", "empty-server", "feed-drop", "result-screen", "motion-countdown", "motion", "board-code-fails-to-load", "board-context-lost", "board-too-slow", "emulated-phone", "board-area"];
   const webkit = ["phone", "landscape", "phone360", "result360x800", "territory360x800", "territory1280x800", "phone664", "house-models", "tablet1024x768", "tablet1133x744", "first-impression", "empty-server", "feed-drop", "result-screen", "motion-countdown", "motion"].map((unit) => `webkit-${unit}`);
   const units = [...viewports, ...passes, ...webkit, "webgl-off"];
 

@@ -29,7 +29,7 @@ describe("motion check: boxes outside lists hold their place", () => {
     const found = failures(samples);
     expect(found.map((c) => [c.at, c.delta])).toEqual([[15_000, [0, -1.94, 0, 0]], [38_000, [0, -1.94, 0, 0]]]);
     expect(motionChanges(samples).max.get(CARD)).toEqual([0, -1.94, 0, 0]);
-    expect(motionProblem("motion 2d-phone", found[0]!)).toBe("motion 2d-phone: div.aw-overlays:1 > div.aw-top.aw-bug:3 moved/resized by x 0, y -1.94, width 0, height 0 px at 15.00 s");
+    expect(motionProblem("motion 3d-phone", found[0]!)).toBe("motion 3d-phone: div.aw-overlays:1 > div.aw-top.aw-bug:3 moved/resized by x 0, y -1.94, width 0, height 0 px at 15.00 s");
   });
 
   it("passes a box that stays within 1 px, and one that never moves", () => {
