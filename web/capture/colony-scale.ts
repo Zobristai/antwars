@@ -145,8 +145,8 @@ async function main() {
         const primaryBoard = await settle3DBoard(c, expected, `${scene}-3d`);
         const frame = await c.frame();
         if (frame.playbackTick !== expected) throw new Error(`${scene} rendered tick ${frame.playbackTick}, expected ${expected}`);
-        // The deck's clock ("0:00 · 30:00 left").
-        const clock = await c.page.locator(".d1-clock").innerText();
+        // The deck's clock ("0:00 · 30:00 left") as written: its styles show it in capitals.
+        const clock = await c.page.locator(".d1-clock").textContent() ?? "";
         if (scene === "start" && !clock.endsWith("30:00 left")) throw new Error(`start clock is ${JSON.stringify(clock)}, not 30:00 left`);
         if (c.errors.length) throw new Error(c.errors.join("\n"));
         const path = join(dir, `${scene}-3d.png`);
