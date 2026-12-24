@@ -37,19 +37,20 @@ import { scale2Packets, storedHistory } from "./scale2-recording.ts";
 
 type Viewport = readonly [string, readonly [number, number], boolean];
 
+/** The HUD's status line as shown: the deck's mode line (the legend), then the match's facts (the metadata cells). */
+const statusText = (page: Page) => page.evaluate(() => [...document.querySelectorAll(".d1-legend, .sb-meta-item")].filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" · "));
+
 /** What a mask or a lost class would change: the body's own box, the waiting panel, the notice and the page's line. */
-function pageState(c: ClientPage) {
-  return c.page.evaluate(() => {
+async function pageState(c: ClientPage) {
+  return { ...await c.page.evaluate(() => {
     const body = getComputedStyle(document.body);
     const waiting = document.getElementById("aw-waiting");
     return {
       body: { radius: body.borderTopLeftRadius, padding: body.paddingLeft, classes: document.body.className },
       waiting: waiting && !waiting.hidden ? waiting.textContent?.replace(/\s+/g, " ").trim() ?? "" : null,
       notice: document.getElementById("aw-match-status")?.textContent ?? null,
-      // The HUD's status line: the 2D board's, or the deck's legend.
-      line: document.querySelector(".d2-status, .d1-legend")?.textContent?.replace(/\s+/g, " ").trim() ?? null,
     };
-  });
+  }), line: await statusText(c.page) };
 }
 
 /** A server that has played lists its finished-match recordings (/live/replays): the scene serves two, as the live server would. */
@@ -66,40 +67,36 @@ export const IPHONE_VIEWPORT: Viewport = ["iphone15", [393, 659], true];
 export const LANDSCAPE_SMALL_VIEWPORT: Viewport = ["landscape667", [667, 375], true];
 
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
+/** One of the match's facts (a metadata cell): its words with its own line boxes, so a visible fact never stands in for a hidden one. */
+export interface Fact { text: string; boxes: Rect[] | null }
 /**
- * The status line's items as laid out, each as its line boxes (an item may wrap): the mode line, the recording's date
- * and Back to live. On the 2D board they are .d2-mode-label, .d2-mode-detail and .d2-back; on the deck the mode line is
- * the legend's words (.d1-legend), whose last item is the date, and Back to live is .d1-back. An item not laid out, or
- * cut to no width, is null.
+ * The status line's items as laid out, each as its line boxes (an item may wrap): the mode line, each of the match's
+ * facts and Back to live. The mode line is the legend's words (.d1-legend), the facts are the metadata cells
+ * (.sb-meta-item), whose last is the recording's date, and Back to live is .d1-back. An item hidden, not laid out, or cut
+ * to no width, has null boxes.
  */
 export interface StatusRows {
   label: Rect[] | null;
-  date: Rect[] | null;
-  dateText: string;
-  /** The deck: the date is the mode line's last item, laid out with it, so it has no box of its own. */
-  dateInLine: boolean;
+  facts: Fact[];
   back: Rect[] | null;
   /** Whether the topmost element at Back to live's centre is Back to live; null when it is not laid out. */
   backUncovered: boolean | null;
   screen: Rect;
 }
 
-function statusRows(c: ClientPage): Promise<StatusRows> {
+export function statusRows(c: ClientPage): Promise<StatusRows> {
   return c.page.evaluate(() => {
     const boxes = (...es: (Element | null)[]) => {
-      const rs = es.flatMap((e) => (e ? [...e.getClientRects()] : [])).filter((r) => r.width > 0.5 && r.height > 0.5);
+      const rs = es.flatMap((e) => (e?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? [...e.getClientRects()] : [])).filter((r) => r.width > 0.5 && r.height > 0.5);
       return rs.length ? rs.map((r) => ({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom })) : null;
     };
     const legend = document.querySelector(".d1-legend");
-    const link = document.querySelector<HTMLElement>(legend ? ".d1-back" : ".d2-back");
+    const link = document.querySelector<HTMLElement>(".d1-back");
     const back = link && !link.hidden ? boxes(link) : null;
     const top = back ? document.elementFromPoint((back[0]!.x0 + back[0]!.x1) / 2, (back[0]!.y0 + back[0]!.y1) / 2) : null;
-    const rest = legend?.querySelector(".d1-legend-rest")?.textContent ?? "";
     return {
-      label: legend ? boxes(legend.querySelector(".d1-mode"), legend.querySelector(".d1-legend-rest")) : boxes(document.querySelector(".d2-mode-label")),
-      date: legend ? null : boxes(document.querySelector(".d2-mode-detail")),
-      dateText: legend ? (rest.split("·").at(-1) ?? "").trim() : document.querySelector(".d2-mode-detail")?.textContent ?? "",
-      dateInLine: legend !== null,
+      label: legend ? boxes(legend.querySelector(".d1-mode"), legend.querySelector(".d1-legend-rest")) : null,
+      facts: [...document.querySelectorAll(".sb-meta-item")].map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), boxes: boxes(e) })),
       back,
       backUncovered: back === null ? null : top !== null && link!.contains(top),
       screen: { x0: 0, y0: 0, x1: window.innerWidth, y1: window.innerHeight },
@@ -110,22 +107,29 @@ function statusRows(c: ClientPage): Promise<StatusRows> {
 const overlap = (a: Rect, b: Rect) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0.5 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5;
 const onScreen = (a: Rect, s: Rect) => a.x0 >= s.x0 - 0.5 && a.y0 >= s.y0 - 0.5 && a.x1 <= s.x1 + 0.5 && a.y1 <= s.y1 + 0.5;
 
+/** The items by name, each fact on its own. */
+const rowItems = (s: StatusRows): (readonly [string, Rect[] | null])[] => [["the mode line", s.label], ...s.facts.map((f) => [`"${f.text}"`, f.boxes] as const), ["Back to live", s.back]];
+
 /**
- * The status line's failures, for the idle line or a viewer-opened recording: the mode line laid out; a recording's
- * date (on the deck, the legend's last item) and Back to live laid out, Back to live uncovered at its centre; the idle
- * line without Back to live; each item whole on screen; and none of them over another.
+ * The status line's failures, for the idle line or a viewer-opened recording: the mode line laid out; every fact laid
+ * out, a recording's date (the last one) and the idle line's reason among them; a recording's Back to live laid out and
+ * uncovered at its centre, and none on the idle line; each item whole on screen; and none of them over another.
  */
 export function statusRowProblems(s: StatusRows, recording: boolean): string[] {
   const found: string[] = [];
   if (s.label === null) found.push("no mode line");
   if (recording) {
     // The date alone, "15 Oct 2026" ("— Recorded match" dropped).
-    const laidOut = s.dateInLine ? s.label !== null : s.date !== null;
-    if (!laidOut || !/^\d{1,2} [A-Z][a-z]{2} \d{4}$/.test(s.dateText)) found.push(`no date line (it reads "${s.dateText}")`);
+    const date = s.facts.at(-1)?.text ?? "";
+    if (!/^\d{1,2} [A-Z][a-z]{2} \d{4}$/.test(date)) found.push(`no date line (it reads "${date}")`);
     if (s.back === null) found.push("no Back to live");
     else if (s.backUncovered === false) found.push("Back to live is covered at its centre");
-  } else if (s.back !== null) found.push("the idle line shows Back to live");
-  const items = [["the mode line", s.label], ["the date", s.date], ["Back to live", s.back]] as const;
+  } else {
+    if (!s.facts.some((f) => f.text === FALLBACK_LABEL.idle)) found.push(`the idle line does not say "${FALLBACK_LABEL.idle}"`);
+    if (s.back !== null) found.push("the idle line shows Back to live");
+  }
+  for (const f of s.facts) if (f.boxes === null) found.push(`"${f.text}" is not laid out`);
+  const items = rowItems(s);
   for (const [name, r] of items) if (r !== null && !r.every((b) => onScreen(b, s.screen))) found.push(`${name} is not whole on screen`);
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
@@ -166,7 +170,7 @@ export async function captureEmptyServer(browser: Browser, viewports: readonly V
       }
       if (cold.waiting !== "Antwars Connecting…") found.push(`cold: the waiting panel says "${cold.waiting}", not the wordmark and Connecting…`);
       if (playing.waiting !== null) found.push("playing: the waiting panel is still up");
-      if (!playing.line?.includes(FALLBACK_LABEL.idle)) found.push(`playing: the page's line is "${playing.line}", not the no-match recording line`);
+      if (!playing.line.includes(FALLBACK_LABEL.idle)) found.push(`playing: the page's line is "${playing.line}", not the no-match recording line`);
       if (frame.playbackTick > firstTick + 1) found.push(`playing: the recording opened at tick ${frame.playbackTick}, not its first (${firstTick})`);
       found.push(...statusRowProblems(idleRows, false).map((p) => `idle: ${p}`), ...held(idleRows, idleLater).map((p) => `idle: ${p}`));
       await c.close();
@@ -218,11 +222,12 @@ export async function rowsLater(c: ClientPage): Promise<StatusRows> {
 }
 
 /** The status line's items where they were (1 px, as the motion check). */
-function held(before: StatusRows, after: StatusRows): string[] {
+export function held(before: StatusRows, after: StatusRows): string[] {
   const moved: string[] = [];
-  for (const key of ["label", "date", "back"] as const) {
-    const a = before[key];
-    const b = after[key];
+  const was = new Map(rowItems(before)), is = new Map(rowItems(after));
+  for (const key of new Set([...was.keys(), ...is.keys()])) {
+    const a = was.get(key) ?? null;
+    const b = is.get(key) ?? null;
     if ((a === null) !== (b === null)) moved.push(`${key} ${a === null ? "appeared" : "went"} during play`);
     else if (a !== null && b !== null && (a.length !== b.length || a.some((r, i) => [r.x0 - b[i]!.x0, r.y0 - b[i]!.y0, r.x1 - b[i]!.x1, r.y1 - b[i]!.y1].some((d) => Math.abs(d) > 1)))) moved.push(`${key} moved during play (top ${a[0]!.y0.toFixed(1)} to ${b[0]!.y0.toFixed(1)})`);
   }
@@ -289,8 +294,8 @@ async function within<T>(work: Promise<T>, what: string, ms = 20_000): Promise<T
 /** The dropped live page: its connection line, that line's contrast on the page, and anything covering the last frame. */
 function dropState(page: Page) {
   return page.evaluate(() => {
-    // The HUD's connection line: the 2D board's, or the deck's legend.
-    const link = document.querySelector<HTMLElement>(".d2-connection") ?? document.querySelector<HTMLElement>(".d1-legend");
+    // The HUD's connection line: the deck's legend.
+    const link = document.querySelector<HTMLElement>(".d1-legend");
     const waiting = document.getElementById("aw-waiting");
     const rgba = (css: string) => (css.match(/[\d.]+/g) ?? []).map(Number);
     const channel = (c: number) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
@@ -306,7 +311,7 @@ function dropState(page: Page) {
       contrast: (light! + 0.05) / (dark! + 0.05),
       waiting: !!waiting && !waiting.hidden,
       notice: document.getElementById("aw-match-status") !== null,
-      recording: document.querySelector(".d2-status.is-replay") !== null || document.querySelector(".d1-mode")?.textContent === "RECORDING",
+      recording: document.querySelector(".d1-mode")?.textContent === "RECORDING",
     };
   });
 }
@@ -340,10 +345,10 @@ export async function captureFeedDrop(browser: Browser, viewports: readonly View
       const after = await within(requireBoard(page), `${name}: the recording`);
       await page.waitForTimeout(500);
       await page.evaluate(() => window.__antwar.frame());
-      const line = await page.evaluate(() => document.querySelector(".d2-status, .d1-legend")?.textContent?.replace(/\s+/g, " ").trim() ?? null);
+      const line = await statusText(page);
       writeFileSync(join(out, `${name}-no-match.jpg`), await boardStill(page, { type: "jpeg", quality: 82 }));
       if (!after.source.startsWith(`replay /replays/${defaultStoredRecording().id}`)) found.push(`with no match running, the page did not play the recording (source ${after.source})`);
-      if (!line?.includes(FALLBACK_LABEL.idle)) found.push(`with no match running, the line is ${JSON.stringify(line)}`);
+      if (!line.includes(FALLBACK_LABEL.idle)) found.push(`with no match running, the line is ${JSON.stringify(line)}`);
       results.push({ name, viewport: vp, drop, recording: { source: after.source, line } });
     } catch (e) {
       found.push(e instanceof Error ? e.stack ?? e.message : String(e));

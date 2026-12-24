@@ -73,7 +73,7 @@ describe("same-tick first-frame paint readiness", () => {
   it.each([0, 1, 1500])("settles at tick %s, retaining paint evidence without redrawing or moving time", async tick => {
     const c = captureClient(tick);
     c.evaluate.mockResolvedValueOnce(blank).mockResolvedValue(painted);
-    const result = await prepareStartFrame(c.client, "3d", tick, "opening");
+    const result = await prepareStartFrame(c.client, tick, "opening");
     expect(c.evaluate).toHaveBeenCalledTimes(2);
     expect(c.frame).toHaveBeenCalledExactlyOnceWith(false);
     expect(c.advance).not.toHaveBeenCalled();
@@ -83,20 +83,13 @@ describe("same-tick first-frame paint readiness", () => {
       first: { nonblank: false }, last: { nonblank: true } });
   });
 
-  it("leaves 2D drawing on its existing path", async () => {
-    const c = captureClient();
-    expect((await prepareStartFrame(c.client, "2d", 0, "opening")).primaryBoard).toBeNull();
-    expect(c.frame).toHaveBeenCalledExactlyOnceWith(true);
-    expect(c.evaluate).not.toHaveBeenCalled();
-  });
-
   it("rejects tick substitution and readback errors rather than retrying another scene", async () => {
     const c = captureClient(1);
-    await expect(prepareStartFrame(c.client, "3d", 0, "opening")).rejects.toThrow("requested playback tick");
+    await expect(prepareStartFrame(c.client, 0, "opening")).rejects.toThrow("requested playback tick");
     expect(c.evaluate).not.toHaveBeenCalled();
     c.frame.mockResolvedValue({ playbackTick: 0 });
     c.evaluate.mockRejectedValue(new Error("WebGL readback failed"));
-    await expect(prepareStartFrame(c.client, "3d", 0, "opening")).rejects.toThrow("WebGL readback failed");
+    await expect(prepareStartFrame(c.client, 0, "opening")).rejects.toThrow("WebGL readback failed");
     expect(c.advance).not.toHaveBeenCalled();
   });
 
@@ -104,7 +97,7 @@ describe("same-tick first-frame paint readiness", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const c = captureClient();
     c.evaluate.mockResolvedValue(blank);
-    const result = prepareStartFrame(c.client, "3d", 0, "opening");
+    const result = prepareStartFrame(c.client, 0, "opening");
     const rejected = expect(result).rejects.toBeInstanceOf(BlankPrimaryBoardError);
     await vi.advanceTimersByTimeAsync(20_001);
     await rejected;

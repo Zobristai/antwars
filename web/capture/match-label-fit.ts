@@ -1,6 +1,6 @@
 /** Local match-page label diagnostic. No service requests leave the browser.
  * Required arguments: --dist DIR --recording FILE --tick N --font FAMILY --out DIR --browser FILE --label NAME
- * Optional: --replay, --width 390|1280, --board 2d|3d. Output paths are supplied only by --out.
+ * Optional: --replay, --width 390|1280. Output paths are supplied only by --out.
  * Run separately under a fontconfig configuration resolving system-ui to the requested face.
  * The manifest retains actual CDP fonts, raw geometry and conservative box-based tight fits.
  * Shrink-to-fit items have zero measured spare; this is not a claim that their parent cannot grow.
@@ -11,13 +11,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { chromium, type Page } from "playwright-core";
+import { chromium } from "playwright-core";
 import { decodeMessage } from "../../src/live/format.ts";
 import { unpackMessages } from "../../src/live/snapshot.ts";
 import { RENDER_DELAY_MS } from "../src/buffer.ts";
+import { boardStill, requireBoard } from "./board-page.ts";
+import { settle3DBoard } from "./page-polish.ts";
 import { CHROMIUM_FLAGS, checkRenderer, servePage } from "./browser.ts";
 
-export const FIT_TARGETS = ".d1-glabel, .d1-back, .d1-name, .d1-crow-name, .d1-cap-what, .d1-cap-who, .d2-name-text, .d2-qname, .d2-slabel, .d2-back-text, .d2-toast-what, .d2-toast-who";
+export const FIT_TARGETS = ".d1-glabel, .d1-back, .d1-name, .d1-crow-name, .d1-cap-what, .d1-cap-who";
 export interface TextFit { text: string; target: boolean; lines: number; clipped: boolean; outside: boolean }
 /** Replay controls seek from the recording's opening tick, including a mid-match excerpt. */
 export function recordingPositionMs(tick: number, firstTick: number, ticksPerSecond: number): number {
@@ -29,48 +31,10 @@ export function fitProblems(items: readonly TextFit[]): string[] {
   return items.filter(i => i.target && (i.lines > 1 || i.clipped || i.outside)).map(i => `${i.text}: ${i.lines} lines; clipped=${i.clipped}; outside=${i.outside}`);
 }
 
-export function nameTapPoints(box: { x: number; y: number; width: number; height: number }) {
-  assert(box.width > 2 && box.height > 0, "name must have a visible interior");
-  return [
-    { edge: "left", x: box.x + 1, y: box.y + box.height / 2 },
-    { edge: "right", x: box.x + box.width - 1, y: box.y + box.height / 2 },
-  ];
-}
-
-/** Use physical coordinates, not a click on the underlying half: names can cross its boundary. */
-async function checkNameDrawers(page: Page, touch: boolean) {
-  const checks = [];
-  const reset = async () => {
-    await page.locator(".d2-half.c0").focus();
-    await page.keyboard.press("Escape");
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.mouse.move(0, 0);
-    for (const colony of [0, 1]) assert.equal(await page.locator(`.d2-half.c${colony}`).getAttribute("aria-expanded"), "false", "drawer reset failed");
-  };
-  for (const colony of [0, 1]) {
-    const name = page.locator(`.d2-name.c${colony} .d2-name-text`);
-    const chevron = page.locator(`.d2-name.c${colony} .d2-chevron`);
-    const box = await name.boundingBox(), arrow = await chevron.boundingBox();
-    assert(box && arrow, "name and chevron must be visible");
-    const points = [...nameTapPoints(box), { edge: "chevron", x: arrow.x + arrow.width / 2, y: arrow.y + arrow.height / 2 }];
-    for (const point of points) {
-      await reset();
-      if (touch) await page.touchscreen.tap(point.x, point.y);
-      else await page.mouse.click(point.x, point.y);
-      const expanded = await Promise.all([0, 1].map(c => page.locator(`.d2-half.c${c}`).getAttribute("aria-expanded")));
-      const visible = await Promise.all([0, 1].map(c => page.locator(`#d2-drawer-${c}`).isVisible()));
-      checks.push({ colony, text: await name.innerText(), ...point, input: touch ? "touch" : "mouse", expanded, visible,
-        passed: expanded[colony] === "true" && expanded[1 - colony] === "false" && visible[colony] && !visible[1 - colony] });
-    }
-  }
-  await reset();
-  return checks;
-}
-
 /** Evaluated in the page, so keep every dependency inside this function. */
 export function measureLabels(targets: string) {
   const elements = [...document.querySelectorAll<HTMLElement>("body *")].filter(e => {
-    if (e.matches("script, style, option") || e.closest(".d1-sr, .d2-sr, [hidden]")) return false;
+    if (e.matches("script, style, option") || e.closest(".d1-sr, [hidden]")) return false;
     const box = e.getBoundingClientRect();
     // Column headers replace these screen-reader labels visually, not semantically.
     if (getComputedStyle(e).clipPath === "inset(50%)" && box.width <= 1 && box.height <= 1) return false;
@@ -88,7 +52,7 @@ export function measureLabels(targets: string) {
     const cs = getComputedStyle(e), box = e.getBoundingClientRect();
     const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), rects: DOMRect[] = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (!n.textContent?.trim() || n.parentElement?.closest(".d1-sr, .d2-sr, [hidden]") || !n.parentElement?.checkVisibility({ visibilityProperty: true })) continue;
+      if (!n.textContent?.trim() || n.parentElement?.closest(".d1-sr, [hidden]") || !n.parentElement?.checkVisibility({ visibilityProperty: true })) continue;
       const range = document.createRange(); range.selectNodeContents(n);
       rects.push(...[...range.getClientRects()].filter(r => r.width > 0 && r.height > 0));
     }
@@ -141,12 +105,11 @@ async function capture(): Promise<void> {
   const { values: a } = parseArgs({ options: {
     dist: { type: "string" }, recording: { type: "string" }, tick: { type: "string" }, font: { type: "string" },
     out: { type: "string" }, browser: { type: "string" }, label: { type: "string" }, replay: { type: "boolean" },
-    width: { type: "string" }, board: { type: "string" }, "expect-fit": { type: "boolean" },
+    width: { type: "string" }, "expect-fit": { type: "boolean" },
   } });
   for (const key of ["dist", "recording", "tick", "font", "out", "browser", "label"] as const) assert(a[key], `--${key} required`);
   assert(/^[a-z0-9-]+$/.test(a.label!), "label must be a filename-safe name");
   assert(!a.width || ["390", "1280"].includes(a.width));
-  assert(!a.board || ["2d", "3d"].includes(a.board));
   const tick = Number(a.tick); assert(Number.isInteger(tick) && tick >= 0);
   const bytes = await readFile(a.recording!), packets = unpackMessages(bytes);
   const first = decodeMessage(packets[0]!), last = decodeMessage(packets.at(-1)!);
@@ -157,9 +120,9 @@ async function capture(): Promise<void> {
   const browser = await chromium.launch({ executablePath: a.browser!, args: CHROMIUM_FLAGS });
   const runs: unknown[] = [];
   try {
-    for (const board of (a.board ? [a.board] : ["2d", "3d"]) as ("2d" | "3d")[]) for (const width of a.width ? [Number(a.width)] : [390, 1280]) {
+    for (const width of a.width ? [Number(a.width)] : [390, 1280]) {
       const height = width === 390 ? 844 : 800;
-      const { page, errors, url } = await servePage(browser, { recording: "fixture", replay: a.replay, stored, width, height, tilt: true, webDir: resolve(a.dist!), board, phone: width === 390 });
+      const { page, errors, url } = await servePage(browser, { recording: "fixture", replay: a.replay, stored, width, height, webDir: resolve(a.dist!), phone: width === 390 });
       try {
         const context = page.context(), blocked: string[] = [];
         await context.route("**/*", async (route) => {
@@ -170,8 +133,7 @@ async function capture(): Promise<void> {
           return route.fallback();
         });
         await page.goto(url);
-        await page.waitForFunction(() => !!window.__antwar?.ready);
-        const info = await page.evaluate(() => window.__antwar.ready);
+        const info = await requireBoard(page);
         assert.equal(checkRenderer(info.rendererString), null);
         if (a.replay) {
           for (let i = 0; i < 120; i++) {
@@ -196,6 +158,8 @@ async function capture(): Promise<void> {
           let now = 0; const end = RENDER_DELAY_MS + targetMs;
           while (now < end) { const step = Math.min(1000, end - now); await page.clock.runFor(step); await page.evaluate(() => window.__antwar.frame(false)); now += step; }
         }
+        // The ground's shader compiles on the first draws.
+        assert((await settle3DBoard(page, info, `${a.label}-${width}`)).last.nonblank, "the board stayed blank");
         const frame = await page.evaluate(() => window.__antwar.frame(true));
         assert(Math.abs((frame.playbackTick ?? -100) - tick) <= 1, `wrong tick: ${frame.playbackTick}, expected ${tick}`);
         await page.evaluate(() => document.fonts.ready);
@@ -211,18 +175,17 @@ async function capture(): Promise<void> {
         const wrongFonts = fonts.filter(f => !items[f.index]!.cssFamily.includes("Mono") && f.fonts.some(font => !font.familyName.startsWith(a.font!)));
         assert.equal(wrongFonts.length, 0, `unexpected proportional font: ${JSON.stringify(wrongFonts)}`);
         assert(fonts.some(f => f.fonts.some(font => font.familyName.startsWith(a.font!))), "requested font not reported");
-        const name = `${a.label}-${board}-${width}`;
-        const shot = `${name}.png`; await page.screenshot({ path: join(out, shot) });
+        const name = `${a.label}-3d-${width}`;
+        // --dist can serve an older build, which can reload onto its 2D board at any point before here; then nothing is written.
+        const shot = `${name}.png`; await writeFile(join(out, shot), await boardStill(page, {}));
         const shots = [shot];
-        if (width === 390 && board === "3d") {
-          await page.evaluate(() => { const hud = document.querySelector(".aw-hud")!; hud.scrollTop = hud.scrollHeight; });
-          const lower = `${name}-lower.png`; await page.screenshot({ path: join(out, lower) }); shots.push(lower);
+        if (width === 390) {
+          await page.evaluate(() => { const below = document.querySelector(".d1-below")!; below.scrollTop = below.scrollHeight; });
+          const lower = `${name}-lower.png`; await writeFile(join(out, lower), await boardStill(page, {})); shots.push(lower);
         }
         const problems = [...fitProblems(items), ...items.filter(i => i.target && i.overlaps.length).map(i => `${i.text}: overlapping item indices ${i.overlaps.join(",")}`)];
-        const drawerChecks = board === "2d" && await page.locator('.d2-half.c0').isVisible() ? await checkNameDrawers(page, width === 390) : [];
-        for (const check of drawerChecks) if (!check.passed) problems.push(`${check.text} ${check.edge}: wrong drawer after ${check.input}`);
-        runs.push({ name, board, width, height, tick: frame.playbackTick, requestedFont: a.font, browser: browser.version(), renderer: info.rendererString,
-          drawerChecked: drawerChecks.length > 0, drawerChecks, items, fonts, tightFits: items.filter(i => i.inventory && (i.spare === null || i.spare < 8)), problems, errors, blocked,
+        runs.push({ name, width, height, tick: frame.playbackTick, requestedFont: a.font, browser: browser.version(), renderer: info.rendererString,
+          items, fonts, tightFits: items.filter(i => i.inventory && (i.spare === null || i.spare < 8)), problems, errors, blocked,
           shots: await Promise.all(shots.map(async file => ({ file, sha256: createHash("sha256").update(await readFile(join(out, file))).digest("hex") }))) });
         console.log(`${name}: ${problems.length} target fit problems`);
       } finally { await page.context().close(); }

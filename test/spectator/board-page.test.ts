@@ -43,7 +43,7 @@ it("fails when the page has no board at all", async () => {
 });
 
 it("refuses the status line of a page that reloads onto 2D in the ten seconds after its last still", async () => {
-  vi.stubGlobal("document", { querySelector: () => null });
+  vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [] });
   const playing = (at: number, onto: string) => {
     const { page, load } = pageOn("babylon 9.30.0 webgl2");
     let played = 0;
