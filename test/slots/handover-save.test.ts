@@ -467,16 +467,18 @@ describe("the interim saves of an open nest-pick window", { timeout: 30_000 }, (
     expect(await store.read(w.lobby.id)).toEqual(stopped);
   });
 
-  it("a server that can save none, without a save store or a revision, logs an error as the window opens", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
+  it.each([
+    { title: "given a save store but no revision logs an error", wiring: () => ({ saves: saveStore().saves }), errors: 1, lines: 0 },
+    { title: "given no save store logs an ordinary line", wiring: () => ({ revision: "r1" }), errors: 0, lines: 1 },
+  ])("a server that can save no window, $title as it opens", async ({ wiring, errors, lines }) => {
+    const ordinary = vi.spyOn(console, "log").mockImplementation(() => {});
     const failures = vi.spyOn(console, "error").mockImplementation(() => {});
-    for (const wiring of [{ revision: "r1" }, { saves: saveStore().saves }] satisfies Wiring[]) {
-      failures.mockClear();
-      const w = await world();
-      const owner = await slotServer(w, "owner", wiring, undefined, 60_000);
-      await until(() => owner.game.startWindowConfig !== null);
-      expect(failures.mock.calls.filter(([line]) => String(line).includes("nest-pick window cannot be saved"))).toHaveLength(1);
-    }
+    const unsaved = (spy: typeof failures) => spy.mock.calls.filter(([line]) => String(line).includes("nest-pick window cannot be saved"));
+    const w = await world();
+    const owner = await slotServer(w, "owner", wiring(), undefined, 60_000);
+    await until(() => owner.game.startWindowConfig !== null);
+    expect(unsaved(failures)).toHaveLength(errors);
+    expect(unsaved(ordinary)).toHaveLength(lines);
   });
 });
 

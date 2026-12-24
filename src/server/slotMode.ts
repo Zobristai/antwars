@@ -155,6 +155,15 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
   /** True while the operator stop's terminal tick runs, so its result is recorded as stopped, never as natural. */
   let stopping = false;
 
+  /**
+   * Reports that a nest-pick window cannot be saved here. An error on a server given a save store, as main.ts gives every
+   * slot server: it was meant to hand its matches over. One started without a store never was, so it logs an ordinary line.
+   */
+  function reportUnsaved(line: string): void {
+    if (wiring.saves === undefined) console.log(line);
+    else console.error(line);
+  }
+
   /** The game's nest-pick window is open for play here: its lobby's start is this server's to save, from now. */
   function windowOpened(lobbyId: string): void {
     picking = lobbyId;
@@ -162,7 +171,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
     windowSaves = null;
     const slot = wiring.slot, revision = wiring.revision, saves = wiring.saves;
     if (revision === undefined || saves === undefined) {
-      console.error(`antwar slot ${slot}: lobby ${lobbyId}'s nest-pick window cannot be saved: this server has no save store or revision; if it is lost or replaced, the match is not played`);
+      reportUnsaved(`antwar slot ${slot}: lobby ${lobbyId}'s nest-pick window cannot be saved: this server has no save store or revision; if it is lost or replaced, the match is not played`);
       return;
     }
     /** True once the latest save committed, so the first save, a failing streak and its end are each logged once. */
@@ -258,7 +267,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
       // A server configured without a save store or revision makes no save no server could resume:
       // its open start ends here not played, as before such starts were saved.
       if (start !== null && (wiring.revision === undefined || wiring.saves === undefined)) {
-        console.error(`antwar slot ${slot}: ${trigger}; lobby ${start.lobbyId}'s nest-pick start is not saved: this server has no save store or revision`);
+        reportUnsaved(`antwar slot ${slot}: ${trigger}; lobby ${start.lobbyId}'s nest-pick start is not saved: this server has no save store or revision`);
         return false;
       }
       const seq = game.match?.seq;

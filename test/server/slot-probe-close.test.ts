@@ -40,9 +40,7 @@ describe("slot server closed with a self-probe in flight", () => {
       async heartbeat() { return true; },
     } as unknown as Lobbies;
     const server = await startServer({ port: 0, host: "127.0.0.1", dataDir: tempDir(), seed: 1, simConfig: PUBLIC_CONFIG,
-      slot: { slot: "probe-close-test", publicUrl: origin, lobbies, identities: {} as Identities, pollMs: 5, heartbeatMs: 10,
-        // A slot server without a revision and a save store logs an error of its own as the nest-pick window opens.
-        revision: "r1", saves: { write: async () => {}, read: async () => null, settle: async () => null, endInterim: async () => {} } } });
+      slot: { slot: "probe-close-test", publicUrl: origin, lobbies, identities: {} as Identities, pollMs: 5, heartbeatMs: 10 } });
     try {
       const by = Date.now() + 10_000;
       while (wakes === 0) {
