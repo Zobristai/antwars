@@ -19,7 +19,8 @@ if (target !== "chromium" && target !== "webkit") throw new Error("Choose --brow
 const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (!/^[a-f0-9]{40}$/.test(values["expected-head"] ?? "") || values["expected-head"] !== head) throw new Error("--expected-head must equal this checkout's exact HEAD");
 if (execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()) throw new Error("Browser acceptance requires a clean committed checkout");
-const seed = Number(values.seed ?? 42);
+// A seed whose three matches (seed to seed + 2) keep the fixture's 30 ticks: Wide Plain and Four Lanes set their own length.
+const seed = Number(values.seed ?? 43);
 if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Invalid fixture seed");
 const output = resolve(values.out ?? `out/spectator-${target}`); mkdirSync(output, { recursive: true });
 const secrets = new Set<string>();
@@ -33,8 +34,8 @@ function assert(value: unknown, message: string): asserts value { if (!value) th
 async function waitText(page: Page, selector: string, text: string) {
   await until(async () => (await page.locator(selector).count()) > 0 && (await page.locator(selector).first().textContent())?.includes(text) === true, 45_000);
 }
-/** The HUD's parts these checks read: the 2D board's, or the deck's. */
-const ROSTER = ".d2-agent-list, .d1-agents", AGENT = ".d2-agent-item, .d1-agent-item", RATINGS = ".d1-ratings", STATUS = ".d2-status, .d1-legend";
+/** The HUD's parts these checks read. */
+const ROSTER = ".d1-agents", AGENT = ".d1-agent-item", RATINGS = ".d1-ratings", STATUS = ".d1-legend", FACTS = ".sb-metadata";
 /** A part of the HUD shown with some text: an agent's rating or model label. */
 async function waitShown(page: Page, selector: string) {
   await until(async () => (await page.locator(selector).count()) > 0 && ((await page.locator(selector).first().textContent()) ?? "").trim() !== "", 45_000);
@@ -76,7 +77,7 @@ async function withResultTiming(page: Page, world: Awaited<ReturnType<typeof cre
 
 try {
   browser = target === "chromium" ? await launchBrowser() : await webkit.launch();
-  for (const mode of ["2d", "3d", "boardless"] as const) {
+  for (const mode of ["3d", "boardless"] as const) {
     const world = await createSpectatorWorld();
     const context = await browser.newContext(target === "webkit" ? { ...devices["iPhone 15"] } : { viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
     const page = await context.newPage(); page.setDefaultTimeout(45_000);
@@ -97,14 +98,13 @@ try {
         return (original as (...args: unknown[]) => RenderingContext | null).apply(this, [kind, ...args]);
       } as typeof original;
     });
-    const queryMode = mode === "3d" ? "3d" : "2d";
     const images: string[] = [], resultTimings: ResultTiming[] = [], reconnectChecks: ReconnectCheck[] = [];
     try {
       let navigations = 0; page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations++; });
       const selected = await world.start("public", true, seed);
       // The public matches panel is retired: a match is opened by its lobby link.
       const selectedResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/watch/live/${selected.lobbyId}` && response.status() === 200);
-      await page.goto(`${world.origins[1]}/?board=${queryMode}&watch=1&lobby=${selected.lobbyId}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${world.origins[1]}/?watch=1&lobby=${selected.lobbyId}`, { waitUntil: "domcontentloaded" });
       await selectedResponse;
       await assertNoRetiredChrome(page);
       const chosenNavigations = navigations;
@@ -114,17 +114,17 @@ try {
       assert((await page.locator(AGENT).count()) === 0, "Rated board/player state appeared before its 300-second floor");
       await withResultTiming(page, world, selected, "public-rated-attached", resultTimings, () => selected.play());
       await waitText(page, ROSTER, world.displayNames[0]!);
-      await waitShown(page, ".d2-agent-elo, .d1-elo");
-      await waitShown(page, ".d2-agent-sub, .d1-model");
+      await waitShown(page, `${AGENT} .d1-elo`);
+      await waitShown(page, `${AGENT} .d1-model`);
       await page.locator(AGENT).first().waitFor({ state: "visible" });
-      images.push(await shot(page, `${mode}-players`));
       let renderer = "boardless";
       if (mode !== "boardless") {
         const info = await page.evaluate(() => window.__antwar.ready); renderer = info.rendererName;
-        assert(mode !== "3d" || renderer.startsWith("babylon"), "Requested 3D fell back to another renderer");
+        assert(renderer.startsWith("babylon"), "The board started on another renderer");
       } else await waitText(page, "body", "The game view needs WebGL");
+      images.push(await shot(page, `${mode}-players`));
       await page.locator(RATINGS).waitFor({ state: "visible" });
-      await waitText(page, RATINGS, "→");
+      await waitText(page, `${RATINGS} .rd-numbers`, "(");
       for (const name of world.displayNames) await waitText(page, RATINGS, name);
       assert(navigations === chosenNavigations, "Selected playback reloaded while its slot was reused");
       images.push(await shot(page, `${mode}-rated-result`));
@@ -133,19 +133,19 @@ try {
       images.push(await shot(page, `${mode}-reconnected-result`));
 
       await withResultTiming(page, world, successor, "public-unrated-late", resultTimings, async () => {
-        await page.goto(`${world.origins[1]}/?board=${queryMode}&watch=1&lobby=${successor.lobbyId}`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${world.origins[1]}/?watch=1&lobby=${successor.lobbyId}`, { waitUntil: "domcontentloaded" });
         await assertNoRetiredChrome(page);
       });
-      await waitText(page, STATUS, "unrated match");
-      await waitText(page, STATUS, "60 s behind the match");
+      await waitText(page, FACTS, "unrated match");
+      await waitText(page, FACTS, "60\u00a0s policy delay");
       await page.locator(RATINGS).waitFor({ state: "visible" });
-      await waitText(page, RATINGS, "no rating change");
+      await waitText(page, ".rd-note", "no rating changes");
       images.push(await shot(page, `${mode}-unrated-result`));
 
       const privateMatch = await world.start("private", true, seed + 2);
       assert(privateMatch.inviteToken, "Private fixture has no invite"); secrets.add(privateMatch.inviteToken);
       const privateResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/watch/live/${privateMatch.lobbyId}` && response.status() === 200);
-      await page.goto(`${world.origins[0]}/?board=${queryMode}&watch=1&lobby=${privateMatch.lobbyId}#invite=${encodeURIComponent(privateMatch.inviteToken)}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${world.origins[0]}/?watch=1&lobby=${privateMatch.lobbyId}#invite=${encodeURIComponent(privateMatch.inviteToken)}`, { waitUntil: "domcontentloaded" });
       await privateResponse;
       await assertNoRetiredChrome(page);
       // Live auto-selection reads the public catalog; a private match never appears in it.
@@ -166,14 +166,14 @@ try {
       const fresh = await world.renew(privateMatch.lobbyId); secrets.add(fresh);
       const bytes = await context.request.get(recordingRoute, { headers: { "x-antwar-invite": fresh } });
       assert(bytes.status() === 200 && bytes.headers()["cache-control"] === "no-store", "Fresh invite did not open a noncached recording");
-      await page.goto(`${world.origins[0]}/?board=${queryMode}&watch=1&lobby=${privateMatch.lobbyId}&replay=${replayId}#invite=${encodeURIComponent(fresh)}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${world.origins[0]}/?watch=1&lobby=${privateMatch.lobbyId}&replay=${replayId}#invite=${encodeURIComponent(fresh)}`, { waitUntil: "domcontentloaded" });
       await assertNoRetiredChrome(page);
       await waitText(page, ROSTER, world.displayNames[0]!);
       await waitText(page, STATUS, "RECORDING");
       images.push(await shot(page, `${mode}-private-recording`));
       const renewedLive = page.waitForResponse(response => new URL(response.url()).pathname === `/watch/live/${privateMatch.lobbyId}` && response.status() === 200);
       await withResultTiming(page, world, privateMatch, "private-renewed-late", resultTimings, async () => {
-        await page.goto(`${world.origins[0]}/?board=${queryMode}&watch=1&lobby=${privateMatch.lobbyId}#invite=${encodeURIComponent(fresh)}`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${world.origins[0]}/?watch=1&lobby=${privateMatch.lobbyId}#invite=${encodeURIComponent(fresh)}`, { waitUntil: "domcontentloaded" });
       });
       await renewedLive;
       await assertNoRetiredChrome(page);

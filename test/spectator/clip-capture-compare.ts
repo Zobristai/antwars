@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
+import { requireBoard } from "../../web/capture/board-page.ts";
 import { checkRenderer, chromiumLaunch, launchBrowser, OUT_DIR, REPO_ROOT, servePage, stepClipFrame } from "../../web/capture/browser.ts";
 import { Mp4Encoder, decodeVideo } from "../../web/capture/ffmpeg.ts";
 import { readFixtures } from "../../web/render-check/serve.ts";
@@ -20,13 +21,12 @@ const id = "2026-11-17T08-55-08-583Z-151632020035470", firstTick = 6000, lastTic
 const fps = 30, speed = 4, frames = 33, start = 1250, width = 1920, height = 1080;
 const out = join(OUT_DIR, "clip-compare");
 async function open(browser: Browser, bytes: Buffer) {
-  const { page, url, errors } = await servePage(browser, { recording: "", board: "3d", replay: true, stored: { bytes, id, lastTick }, width, height, tilt: false });
+  const { page, url, errors } = await servePage(browser, { recording: "", replay: true, stored: { bytes, id, lastTick }, width, height });
   await page.route(`**/watch/ratings/${id}`, r => r.fulfill({ json: { ratings: [] } }));
   const u = new URL(url); u.searchParams.set("replay", id);
   await page.goto(u.href);
-  await page.waitForFunction(() => !!window.__antwar, null, { timeout: 60_000 });
-  const info = await page.evaluate(() => window.__antwar.ready);
-  assert(info.webgl2 && info.rendererName.startsWith("babylon"));
+  const info = await requireBoard(page);
+  assert(info.webgl2);
   assert.equal(checkRenderer(info.rendererString, undefined, browser), null);
   let r = await page.evaluate(() => window.__antwar.frame(false));
   for (let i = 0; r.clockMs < start && i < 30; i++) {
@@ -40,7 +40,7 @@ async function open(browser: Browser, bytes: Buffer) {
     await page.waitForTimeout(500);
   }
   const crop = { x: 0, y: 0, width, height: await page.locator(".d1-lane").evaluate(el => Math.floor(el.getBoundingClientRect().top / 2) * 2) };
-  const state = () => page.evaluate(() => ({ quality: (window.__antwar as Antwar3dApi).quality(), board: new URL(location.href).searchParams.get("board"), legend: document.querySelector(".d1-legend")?.textContent }));
+  const state = () => page.evaluate(() => ({ quality: (window.__antwar as Antwar3dApi).quality(), legend: document.querySelector(".d1-legend")?.textContent }));
   // Each full 3D draw on this capture page finishes with one single-pixel GPU sync.
   const readbacks = await page.evaluateHandle(() => {
     const count = { n: 0 };
@@ -174,7 +174,7 @@ async function main() {
         assert.equal(r!.clockMs, to);
         assert.equal(r!.playbackMs, to - RENDER_DELAY_MS + firstTick * TICK_MS);
         assert.equal(r!.playbackTick, Math.floor(r!.playbackMs / TICK_MS));
-        assert.equal(state.quality.tier, 0); assert.equal(state.board, "3d"); assert.match(state.legend!, /recording/i);
+        assert.equal(state.quality.tier, 0); assert.match(state.legend!, /recording/i);
         const { board, dom } = await captureLayers(c.page, c.crop);
         assert(board.length > 400_000, "board should be settled and painted");
         console.log(JSON.stringify({ k, mode, draws: observedDraws, clock: r!.clockMs, tick: r!.playbackTick, tier: state.quality.tier, seconds: times[mode].at(-1) }));
@@ -183,7 +183,7 @@ async function main() {
         if (mode === "after") jpegs.push(jpeg);
         from = to;
       }
-      assert.deepEqual(c.errors, []); await c.page.context().close();
+      await requireBoard(c.page); assert.deepEqual(c.errors, []); await c.page.context().close();
     }
     compareSavedFrames(dir, frames);
     const file = join(dir, "clip.mp4"), encoder = new Mp4Encoder(file, fps, 4_000_000);

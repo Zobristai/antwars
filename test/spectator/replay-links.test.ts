@@ -18,7 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("gives plain replay no bundled path and uses only same-origin stored paths for ids", () => {
   expect(() => replayPath(new URLSearchParams("replay"))).toThrow("This replay link has no match id.");
   expect(replayPath(new URLSearchParams(`replay=${id}`))).toBe(`/replays/${id}`);
-  expect(captureQuery({ replay: true, recording: "unused", tilt: false }).get("replay")).toBe("");
+  expect(captureQuery({ replay: true, recording: "unused" }).get("replay")).toBe("");
   for (const invalid of ["1", "../agents.bin", "https://storage.googleapis.com/file", "2026-02-30T13-58-00-000Z-12", "2026-10-18T25-58-00-000Z-12", "2026-10-18T13-58-00-000Z-0", "2026-10-18T13-58-00-000Z-9007199254740992"]) {
     expect(() => replayPath(new URLSearchParams({ replay: invalid }))).toThrow(/invalid/);
     expect(replayDate(invalid) !== null).toBe(isReplayId(invalid));

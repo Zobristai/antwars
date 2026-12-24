@@ -43,9 +43,8 @@ const TYPES: Record<string, string> = {
  * build from before them (9c689f1 and older), which a script loads through --dist, --baseline-dist or a live origin.
  * Each tests for the member when called, so after the script's own readiness wait; without window.__antwar they throw
  * as a direct call does.
- * - boardArea on an older build: the mounted HUD's window by that HUD's own rule at 9c689f1. The 3D deck (ui/deck/hud.ts
- *   230-235) clamps the window's top below the legend; the 2D and no-board HUD (ui/hud.ts 703-708) takes the lane off
- *   its bottom. Either falls back to the whole screen; so does no HUD, as Overlays.area() does.
+ * - boardArea on an older build: the mounted deck's window by its own rule at 9c689f1 (ui/deck/hud.ts 230-235), which
+ *   clamps the window's top below the legend. It falls back to the whole screen; so does no HUD, as Overlays.area() does.
  * - frameTimes on an older build: the ?frametime=1 readout element, .aw-frametimes, the base scripts read.
  */
 export interface CaptureReaders {
@@ -75,12 +74,6 @@ function installCaptureReaders(): void {
         const r = deck.getBoundingClientRect();
         const top = Math.max(r.top, document.querySelector(".d1-legend")!.getBoundingClientRect().bottom);
         return r.width > 0 && r.bottom - top > 0 ? { x0: r.left, y0: top, x1: r.right, y1: r.bottom } : whole();
-      }
-      const hole = document.querySelector(".d2-window");
-      if (hole) {
-        const r = hole.getBoundingClientRect();
-        const laneH = document.querySelector(".d2-lane")!.getBoundingClientRect().height;
-        return r.width > 0 && r.height > laneH ? { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom - laneH } : whole();
       }
       return whole();
     },
@@ -197,10 +190,6 @@ export interface OpenOptions {
    * narrow the check: SwiftShader is always required.
    */
   requireRenderer?: string;
-  /** Named in the address when given. The page has one board and no tilt-shift, and ignores both; an older build served
-   * through webDir still obeys them. Kept until every script stops passing them. */
-  tilt?: boolean;
-  board?: "2d" | "3d";
   /** Requests whose path matches are aborted (a board whose code fails to load). */
   abort?: RegExp;
   /** A phone: mobile viewport and touch, so the page sees a coarse pointer (emulated-phone timing). */
@@ -242,7 +231,7 @@ export function defaultStoredRecording(): StoredRecording {
   return defaultStored ??= storedRecording(scale2Packets(1801));
 }
 
-export async function servePage(browser: Browser, o: Pick<OpenOptions, "recording" | "replay" | "emptyServer" | "replays" | "stored" | "width" | "height" | "tilt" | "webDir" | "board" | "abort" | "phone" | "rules">): Promise<{ page: Page; errors: string[]; url: string }> {
+export async function servePage(browser: Browser, o: Pick<OpenOptions, "recording" | "replay" | "emptyServer" | "replays" | "stored" | "width" | "height" | "webDir" | "abort" | "phone" | "rules">): Promise<{ page: Page; errors: string[]; url: string }> {
   const stored = o.stored === undefined ? (o.replay || o.emptyServer ? defaultStoredRecording() : null) : o.stored;
   const viewport = { width: o.width, height: o.height };
   const context = await browser.newContext(isWebKit(browser) && o.phone ? { ...devices[WEBKIT_DEVICE], viewport } : { viewport, deviceScaleFactor: 1, ...(o.phone ? { isMobile: true, hasTouch: true } : {}) });
@@ -294,9 +283,8 @@ export async function servePage(browser: Browser, o: Pick<OpenOptions, "recordin
 }
 
 /** The capture page's address: its recording, or the replay, drawn only when the script steps it. */
-export function captureQuery(o: Pick<OpenOptions, "recording" | "replay" | "emptyServer" | "tilt" | "board">): URLSearchParams {
-  return new URLSearchParams({ ...(o.emptyServer ? {} : o.replay ? { replay: "" } : { recording: o.recording }), capture: "1",
-    ...(o.tilt === undefined ? {} : { tilt: o.tilt ? "1" : "0" }), ...(o.board === undefined ? {} : { board: o.board }) });
+export function captureQuery(o: Pick<OpenOptions, "recording" | "replay" | "emptyServer">): URLSearchParams {
+  return new URLSearchParams({ ...(o.emptyServer ? {} : o.replay ? { replay: "" } : { recording: o.recording }), capture: "1" });
 }
 
 export async function openClient(browser: Browser, o: OpenOptions): Promise<ClientPage> {
@@ -376,20 +364,4 @@ export async function stepClipFrame(page: Page, from: number, to: number): Promi
 /** Clock time of frame k at fps, in whole ms, starting at the render delay so frame 0 shows tick 0. */
 export function frameClockMs(k: number, fps: number, startMs: number): number {
   return startMs + Math.round((k * 1000) / fps);
-}
-
-/**
- * Scale a PNG down to `width` px wide in the browser (the bundled ffmpeg cannot
- * read PNG), losslessly from the full frame: used for the 1080p frame scaled to
- * 640 px wide that the readability evidence keeps.
- */
-export async function scalePng(browser: Browser, png: Buffer, width: number, sourceWidth: number, sourceHeight: number): Promise<Buffer> {
-  const height = Math.round((sourceHeight * width) / sourceWidth);
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
-  const page = await context.newPage();
-  await page.setContent(`<html><body style="margin:0;background:#000"><img style="display:block;width:${width}px;height:${height}px" src="data:image/png;base64,${png.toString("base64")}"></body></html>`);
-  await page.waitForFunction(() => (document.querySelector("img") as HTMLImageElement).complete);
-  const out = await page.screenshot({ type: "png" });
-  await context.close();
-  return out;
 }

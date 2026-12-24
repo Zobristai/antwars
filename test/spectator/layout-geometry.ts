@@ -1,8 +1,7 @@
 /**
- * Layout geometry of the visible spectator dock and the landing page, as relations between measured boxes,
+ * Layout geometry of the spectator page and the landing page, as relations between measured boxes,
  * not CSS source text: a harmless CSS rewrite keeps these relations, a real regression breaks one.
- * Score Band is the visible HUD on both boards. The legacy dock checker remains for its substituted
- * geometry regressions; browser checks measure Score Band, including its narrow scroll region.
+ * Browser checks measure Score Band, including its narrow scroll region.
  */
 import type { Page } from "playwright-core";
 
@@ -15,13 +14,9 @@ export type LayoutSnapshot = {
   scrollWidth: number;
 };
 
-export const DOCK = { score: ".d2-score", stage: ".d2-stage", foot: ".d2-foot", pane: ".d2-pane" } as const;
 export const SCORE_BAND = { top: ".d1-top", deck: ".d1-deck", stage: ".d1-frame", board: ".d1-window", foot: ".d1-foot" } as const;
 export const SCORE_BAND_SCROLL = ".d1-below";
 export const LANDING = { mast: ".fg-mast", hero: ".fg-hero", records: ".fg-records", agent: ".fg-agent" } as const;
-/** Below this width the dock stacks its pane under the board; at or above it the pane stands beside the board. */
-export const STACKED_BELOW_PX = 700;
-
 /** Sub-pixel rounding allowance for every edge comparison. */
 const EPS = 0.5;
 const bottom = (b: Box) => b.y + b.height;
@@ -47,28 +42,6 @@ function orderProblems(s: LayoutSnapshot, names: readonly string[]): string[] {
     const above = s.boxes[names[i - 1]!], below = s.boxes[names[i]!];
     if (above && below && bottom(above) > below.y + EPS) problems.push(`${names[i - 1]} overlaps or follows ${names[i]}`);
   }
-  return problems;
-}
-
-export function dockLayoutProblems(s: LayoutSnapshot): string[] {
-  const problems = containmentProblems(s, Object.keys(DOCK));
-  if (problems.some(p => p.endsWith("missing") || p.includes("invalid"))) return problems;
-  const { score, stage, foot, pane } = s.boxes as Record<keyof typeof DOCK, Box>;
-  problems.push(...orderProblems(s, ["score", "stage", "foot"]));
-  // The whole column of score, board and footer fits the screen without scrolling.
-  for (const [name, b] of [["score", score], ["stage", stage], ["foot", foot]] as const) {
-    if (b.y < -EPS || bottom(b) > s.viewport.height + EPS) problems.push(`${name}: outside viewport height`);
-  }
-  // The board keeps a real share of the screen.
-  if (stage.width < s.viewport.width * 0.5) problems.push("stage: narrower than half the viewport");
-  if (stage.width * stage.height < s.viewport.width * s.viewport.height * 0.2) problems.push("stage: under a fifth of the viewport");
-  if (s.viewport.width < STACKED_BELOW_PX) {
-    if (pane.y < bottom(foot) - EPS) problems.push("pane: not below the footer");
-  } else {
-    if (pane.x < right(stage) - EPS || pane.x < right(score) - EPS || pane.x < right(foot) - EPS) problems.push("pane: overlaps the board column");
-    if (pane.y < -EPS || bottom(pane) > s.viewport.height + EPS) problems.push("pane: outside viewport height");
-  }
-  if (pane.y >= s.viewport.height) problems.push("pane: starts below the screen");
   return problems;
 }
 

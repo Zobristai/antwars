@@ -13,6 +13,7 @@ import { deflateRawSync } from "node:zlib";
 import { build } from "vite";
 import { foundQueen } from "../../src/sim/agents.ts";
 import { PUBLIC_CONFIG } from "../../src/sim/config.ts";
+import { withGridScale } from "../../src/sim/gridScale.ts";
 import { createMatch } from "../../src/sim/map.ts";
 import type { SimEvent } from "../../src/sim/types.ts";
 import { SpectatorRecorder } from "../../src/live/model.ts";
@@ -60,7 +61,7 @@ await build({ configFile: resolve("web/vite.config.ts"), build: { outDir: dist, 
 const buildDigests = Object.fromEntries(readdirSync(dist, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => {
   const path = join(e.parentPath, e.name); return [path.slice(dist.length + 1), digest(readFileSync(path))];
 }));
-const state = createMatch(6006, PUBLIC_CONFIG), recorder = new SpectatorRecorder(state);
+const state = createMatch(6006, withGridScale(PUBLIC_CONFIG)), recorder = new SpectatorRecorder(state);
 const initial = { ...recorder.initial(), full: recorder.initialFull() };
 state.tick = 3000;
 const middle: StreamMessage = { ...recorder.initial(), tick: state.tick, full: recorder.initialFull() };
@@ -85,6 +86,7 @@ interface Audit {
   queens: { name: string; scale: number[]; worldScale: number[]; frozen: boolean; bounds: { x0: number; y0: number; x1: number; y1: number } }[];
 }
 interface AuditWindow { __queenScaleAudit(): Audit; __emitQueenFixture(data: string): void }
+const lobbyId = "00000000-0000-4000-8000-000000000001";
 const shots: unknown[] = [], transitions: unknown[] = [], problems: string[] = [];
 const browser = await launchBrowser();
 if (values.tiny) {
@@ -96,7 +98,7 @@ const sizes: readonly (readonly [number, number])[] = values.tiny ? [[626, 890]]
 let failure: string | null = null;
 try {
   for (const [width, height] of sizes) for (const tier of values.tiny ? [1] : [0, 1, 2, 3]) {
-    const { page, errors, url } = await servePage(browser, { recording: "unused", width: values.tiny ? 120 : width, height: values.tiny ? 180 : height, phone: values.tiny || width === 393, tilt: true, board: "3d", webDir: dist });
+    const { page, errors, url } = await servePage(browser, { recording: "unused", width: values.tiny ? 120 : width, height: values.tiny ? 180 : height, phone: values.tiny || width === 393, webDir: dist });
     try {
       // Substitute transport only, so the production source/worker/codec/live playback still run.
       await page.context().addInitScript(({ opening }) => {
@@ -113,7 +115,9 @@ try {
         }
         Object.defineProperty(window, "EventSource", { value: FixtureEventSource });
       }, { opening: fixture.opening });
-      const target = new URL(url); target.searchParams.delete("recording"); target.searchParams.set("match", "396"); target.searchParams.set("auditTier", String(tier));
+      await page.context().route(`**/watch/status/${lobbyId}`, r => r.fulfill({ json: { lobbyId, delaySeconds: 0, playbackFinished: false } }));
+      await page.context().route(`**/matches/users/links/lobby/${lobbyId}`, r => r.fulfill({ json: { handles: [] } }));
+      const target = new URL(url); target.searchParams.delete("recording"); target.searchParams.set("lobby", lobbyId); target.searchParams.set("auditTier", String(tier));
       await page.goto(target.href);
       // The entry asynchronously loads lobby controls before the spectator module.
       await page.waitForFunction(() => !!window.__antwar, undefined, { timeout: 15_000 });
