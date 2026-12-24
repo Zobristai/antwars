@@ -28,8 +28,7 @@ import { replaySteps } from "../../test/tools/summary.ts";
 import { loadReplayFile } from "../../src/live/replayOptions.ts";
 import { boardStill } from "./board-page.ts";
 import { frameOf, openPage, pollResult, type ResultPoll } from "./live-check.ts";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { settle3DBoard } from "./page-polish.ts";
 
 interface Shot {
   file: string;
@@ -109,6 +108,8 @@ async function main(): Promise<void> {
   const { page } = p;
   const shots: Shot[] = [];
   const shoot = async (label: string): Promise<Shot> => {
+    // The ground's shader compiles on the first draws, and this page draws only here.
+    if (!shots.length && !(await settle3DBoard(page, p.info, "watch")).last.nonblank) throw new Error("watch: the board stayed blank");
     const f = await frameOf(page);
     const frameTimes = f.updateMs === undefined || f.renderMs === undefined ? "" : `update ${f.updateMs.toFixed(1)} ms, render ${f.renderMs.toFixed(1)} ms`;
     const file = `${String(shots.length + 1).padStart(3, "0")}-${label}-tick${f.playbackTick}.png`;
@@ -123,23 +124,13 @@ async function main(): Promise<void> {
 
   let polls: ResultPoll[] = [];
   try {
-    let done = false;
-    const shooter = (async () => {
-      let next = Date.now();
-      while (!done) {
-        if (Date.now() >= next) {
-          await shoot("live");
-          next += everyMs;
-        }
-        await sleep(250);
-      }
-    })();
-    try {
-      polls = await pollResult(page, () => null, timeoutMs);
-    } finally {
-      done = true;
-      await shooter;
-    }
+    let next = Date.now();
+    // Between polls, never beside them: a poll moves the HUD on without the board.
+    polls = await pollResult(page, () => null, timeoutMs, async () => {
+      if (Date.now() < next) return;
+      await shoot("live");
+      next += everyMs;
+    });
     await shoot("result");
 
     if (!values.check || seq === null) return;

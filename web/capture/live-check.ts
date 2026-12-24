@@ -317,9 +317,10 @@ export interface ResultPoll {
 /**
  * Poll the page every 250 ms until its result panel shows, recording each poll with
  * the final tick the caller knows at that moment (from the match, never the page).
- * The caller judges the polls. A poll updates the page without drawing the board.
+ * The caller judges the polls. A poll updates the page without drawing the board, so anything that draws the
+ * board and captures it goes in afterPoll: it runs after each poll without a result, and the next poll waits for it.
  */
-export async function pollResult(page: Page, finalTick: () => number | null, timeoutMs: number): Promise<ResultPoll[]> {
+export async function pollResult(page: Page, finalTick: () => number | null, timeoutMs: number, afterPoll?: () => Promise<void>): Promise<ResultPoll[]> {
   const polls: ResultPoll[] = [];
   await waitFor(page, "the result", async () => {
     const r = await page.evaluate(() => {
@@ -328,7 +329,9 @@ export async function pollResult(page: Page, finalTick: () => number | null, tim
       return { tick: f.playbackTick, shown: !res.hidden, text: res.innerText, wins: /\bwins\b/.test(document.body.innerText) };
     });
     polls.push({ ...r, final: finalTick() });
-    return r.shown ? r : null;
+    if (r.shown) return r;
+    await afterPoll?.();
+    return null;
   }, timeoutMs);
   return polls;
 }
