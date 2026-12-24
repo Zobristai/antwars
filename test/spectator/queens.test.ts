@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { COLONY_NAMES, PUBLIC_CONFIG } from "../../src/sim/config.ts";
@@ -7,7 +7,7 @@ import { createMatch } from "../../src/sim/map.ts";
 import { SpectatorRecorder } from "../../src/live/model.ts";
 import { streamQueens, type StreamQueen } from "../../src/live/format.ts";
 import { Frame, Playback, QUEEN_COLLAPSE_MS } from "../../web/src/buffer.ts";
-import { LOST_EMBLEM, QueenHomes } from "../../web/src/effects.ts";
+import { LOST_EMBLEM } from "../../web/src/effects.ts";
 import { storyText } from "../../web/src/overlays.ts";
 import { boardQueenHp } from "../../web/src/variant.ts";
 import { winRules } from "../../web/src/story.ts";
@@ -44,13 +44,15 @@ it("draws founded queens only when delayed playback reaches them and retains ear
   p.push({ tick: 1, full: null, ants, events: [{ kind: "queenFounded", queen: extra }] }, 100);
   p.sample(250, f); expect(streamQueens(f.board!)).toHaveLength(2);
   p.sample(350, f); expect(streamQueens(f.board!)).toHaveLength(3); expect(streamQueens(earlier)).toHaveLength(2);
-  const homes = new QueenHomes(10); homes.update(f); expect(homes.zones).toHaveLength(3);
   const markers = markerParticles(f, (x, y) => [x * 10, y * 10]);
+  // Eight bracket lines round each standing queen's zone.
+  const zones = () => markerParticles(f, (x, y) => [x * 10, y * 10]).particles.filter((x) => x.kind === "line" && x.alpha > 0).length / 8;
+  expect(zones()).toBe(3);
   expect(markers.particles.filter((x) => x.kind === "queen0")).toHaveLength(2);
   expect(f.story.filter((e) => e.kind === "queen_founded")).toHaveLength(1);
   expect(storyText(f.story.find((e) => e.kind === "queen_founded")!, [], 1)).toEqual({ what: "Queen 2 founded", who: COLONY_NAMES[0] });
   p.push({ tick: 2, full: null, ants, events: [{ kind: "queenOverrun", colony: 0, queenId: 1, progress: 100, required: 100 }, { kind: "queenLost", queen: { ...extra, lostTick: 1, overrun: 100 } }] }, 200);
-  p.sample(450, f); homes.update(f); expect(homes.zones).toHaveLength(2);
+  p.sample(450, f);
   // The lost queen's emblem collapses: drawn whole at the moment of loss, shrinking through the collapse, and
   // staying once it is over as the dimmed, smaller landmark of where she was.
   const collapsing = markerParticles(f, (x, y) => [x, y]).particles.filter((x) => x.kind === "queen0");
@@ -58,10 +60,12 @@ it("draws founded queens only when delayed playback reaches them and retains ear
   expect(collapsing.map((x) => x.scaleX === 1)).toEqual([true, true]);
   p.sample(450 + QUEEN_COLLAPSE_MS / 2, f);
   expect(markerParticles(f, (x, y) => [x, y]).particles.filter((x) => x.kind === "queen0").map((x) => x.scaleX < 1)).toEqual([false, true]);
-  p.sample(450 + QUEEN_COLLAPSE_MS, f); homes.update(f); expect(homes.zones).toHaveLength(2);
+  p.sample(450 + QUEEN_COLLAPSE_MS, f); expect(zones()).toBe(2);
   expect(markerParticles(f, (x, y) => [x, y]).particles.filter((x) => x.kind === "queen0").map((x) => [x.scaleX, x.alpha])).toEqual([[1, 1], [LOST_EMBLEM.scale, LOST_EMBLEM.alpha]]);
   expect(f.story.find((e) => e.kind === "overrun")).toMatchObject({ queenId: 1, outcome: "took" });
   expect(storyText(f.story.find((e) => e.kind === "queen_lost")!, [], 2)).toEqual({ what: "Queen 2 lost", who: COLONY_NAMES[0] });
+  // With no board there are no queens to mark.
+  expect(markerParticles({ ...f, board: null, story: [] }, (x, y) => [x, y]).particles).toEqual([]);
 });
 
 it("tracks concurrent overruns per queen and recovers lifecycle lines once on reconnect", () => {
@@ -107,18 +111,14 @@ it("adds 3D nest meshes for new queens, reuses them, keeps a lost queen's nest a
   } finally { scene.dispose(); engine.dispose(); }
 });
 
-it("keeps 2D queen emblems separate from ground brackets and mounts them above ants", () => {
-  const { full, ants } = fixture(), p = new Playback(), frame = new Frame();
-  p.push({ tick: 0, full, ants, events: [] }, 0); p.sample(250, frame);
-  const homes = new QueenHomes(10);
-  homes.update(frame);
-  expect(homes.layer).not.toBe(homes.emblems);
-  expect(homes.layer.context.instructions.length).toBeGreaterThan(0);
-  expect(homes.emblems.context.instructions.length).toBeGreaterThan(0);
-  const main = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
-  const order = main.match(/world\.addChild\(([^;]+)\);/)![1]!;
-  expect(order.indexOf("queens.layer")).toBeLessThan(order.indexOf("ants.antLayer"));
-  expect(order.indexOf("queens.emblems")).toBeGreaterThan(order.indexOf("ants.antLayer"));
-  homes.update({ ...frame, board: null });
-  expect(homes.emblems.context.instructions).toHaveLength(0);
+// Regression caught: the board drawn over its own queen emblems, or the ants over them.
+it("lays the queen emblems' canvas over the 3D board's, so they are above the ants", () => {
+  const board = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
+  const under = board.indexOf("document.body.appendChild(canvas);"), over = board.indexOf("document.body.append(pixi.canvas);");
+  expect(under).toBeGreaterThan(-1);
+  expect(over).toBeGreaterThan(under);
+  // The later canvas is positioned and the board's own is not, so the page paints it on top.
+  expect(board).toMatch(/pixi\.canvas\.style\.cssText \+= ";position:fixed;/);
+  expect(board).not.toMatch(/(?<!pixi\.)\bcanvas\.style\.(position|zIndex|cssText)/);
+  expect(board).toContain("pixi.stage.addChild(markers.layer,");
 });
