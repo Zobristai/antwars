@@ -301,13 +301,20 @@ describe("projected queen homes and story places", () => {
     const f = new Frame(); f.story = [{ id: 1, kind: "lead", tick: 10, colony: 1, agent: 0, x: 2, y: 3 }];
     const rings = (age: number, reduced: boolean) => {
       f.targetMs = 1000 + age;
-      return markerParticles(f, (x, y) => [x * 10, y * 10], reduced).particles.filter((p) => p.kind === "ring").map((p) => [p.scaleX, p.alpha]);
+      return markerParticles(f, (x, y) => [x * 10, y * 10], reduced).particles.filter((p) => p.kind === "ring").map((p) => [p.scaleX, p.scaleY, p.alpha]);
     };
-    expect(rings(100, true).map(([s]) => s)).toEqual([14 / 30, (14 + 23) / 30]);
-    expect(rings(600, true).map(([s]) => s)).toEqual([14 / 30, (14 + 23) / 30]);
-    expect(rings(600, true).map(([, a]) => a)).toEqual([0.6 * (1 - 600 / STORY_MARK_MS), 0.3 * (1 - 600 / STORY_MARK_MS)]);
-    // Moving otherwise: each ring spreads with its age.
-    for (const age of [100, 350]) rings(age, false).forEach(([s], i) => expect(s).toBeCloseTo((14 + 46 * (age / 1000 + i / 2)) / 30));
+    const still = [14 / 30, (14 + 23) / 30];
+    for (const age of [100, 600]) for (const axis of [0, 1]) expect(rings(age, true).map((ring) => ring[axis])).toEqual(still);
+    expect(rings(600, true).map((ring) => ring[2])).toEqual([0.6 * (1 - 600 / STORY_MARK_MS), 0.3 * (1 - 600 / STORY_MARK_MS)]);
+    // Moving otherwise: both rings spread with their age, alike across and down, half a second apart. By 600 ms the second has started again.
+    for (const [age, phases] of [[100, [0.1, 0.6]], [350, [0.35, 0.85]], [600, [0.6, 0.1]]] as const) {
+      const moving = rings(age, false);
+      expect(moving).toHaveLength(2);
+      moving.forEach(([across, down], i) => {
+        expect(across).toBeCloseTo((14 + 46 * phases[i]!) / 30, 9);
+        expect(down).toBeCloseTo((14 + 46 * phases[i]!) / 30, 9);
+      });
+    }
   });
 });
 

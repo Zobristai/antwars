@@ -4,7 +4,7 @@
  * playback holds them per message (Frame.queenPulse); her disc is held lit and her bar shows the HP lost this second;
  * her biters take the bite pose aimed at her ring; brackets, a name tab and a count stack are placed clear of each other.
  */
-import { BitmapText, Container, Graphics, RenderTexture, type Renderer } from "pixi.js";
+import { BitmapText, Container, Graphics, RenderTexture, type Particle, type Renderer } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -83,6 +83,11 @@ function frameAt(targetMs: number, source: readonly StreamMessage[] = messages):
   return f;
 }
 
+/** The bar lines (1.5 thick, 112 px long at scale 1) drawn on one queen's health bar, in drawing order, by their ends. */
+const barLines = (drawn: readonly { x: number; y: number; scaleX: number; scaleY: number; tint: number }[], x: number, y: number) =>
+  drawn.filter((p) => p.scaleY === 1.5 && Math.abs(p.y - y) < 1e-6 && Math.abs(p.x - x) <= EMBLEM_BAR.w / 2)
+    .map((p) => ({ x0: p.x - 56 * p.scaleX, x1: p.x + 56 * p.scaleX, tint: p.tint }));
+
 describe("the simulation's queen bites", () => {
   it("name each queen's biters and the ant she bites, matching her HP and the ant's, and are never shown to agents", () => {
     expect(biteTicks.length).toBeGreaterThan(5);
@@ -132,26 +137,59 @@ describe("queen bite cues in playback", () => {
     const particles = markerParticles(f, (x, y) => [x * 10, y * 10]).particles;
     expect(particles.find((p) => p.kind === `lit${queen.colony}`)).toMatchObject({ x: queen.x / 256 * 10, y: queen.y / 256 * 10, tint: 0xffffff });
     expect(particles.some((p) => p.kind === "ring" && p.tint === 0xffffff)).toBe(false);
-    const colour = colonyTint(queen.colony), barY = queen.y / 256 * 10 + QUEEN_EMBLEM.r + EMBLEM_BAR.gap + 1;
-    const bar = particles.filter((p) => p.kind === "line" && Math.abs(p.y - barY) < 1e-6 && Math.abs(p.x - queen.x / 256 * 10) <= EMBLEM_BAR.w / 2);
-    expect(bar[1]!.tint).toBe(colour);
-    expect(state.chip).toBeGreaterThan(0);
-    expect(bar[2]).toMatchObject({ tint: mixColour(colour, 0xffffff, QUEEN_CHIP) });
+    const colour = colonyTint(queen.colony), qx = queen.x / 256 * 10, barY = queen.y / 256 * 10 + QUEEN_EMBLEM.r + EMBLEM_BAR.gap + 1;
+    const bar = barLines(particles, qx, barY), max = boardQueenHp(f.board!)!.hp;
+    expect(bar.map((l) => l.tint)).toEqual([0x111111, colour, mixColour(colour, 0xffffff, QUEEN_CHIP)]);
+    expect(pulse.chip).toBeGreaterThan(0);
+    expect(bar[1]!.x0).toBeCloseTo(qx - EMBLEM_BAR.w / 2, 9);
+    expect(bar[1]!.x1 - bar[1]!.x0).toBeCloseTo(EMBLEM_BAR.w * queen.hp! / max, 9);
+    expect(bar[2]!.x0).toBeCloseTo(bar[1]!.x1, 9);
+    expect(bar[2]!.x1 - bar[2]!.x0).toBeCloseTo(EMBLEM_BAR.w * pulse.chip / max, 9);
   });
 
-  it("draw the lit emblem's disc mixed toward each colony's colour, and the unlit one's dark", () => {
-    const fills: { x: number; color: number }[] = [];
+  it("draw one chip for each of two queens losing health at once, from the end of her own fill and as long as her own loss", () => {
+    const frame = frameAt(tick * TICK_MS + 40), max = boardQueenHp(frame.board!)!.hp;
+    // The recorded board with two queens bitten in the same second, each with her own health and loss.
+    const [a, b] = [0, 1].map((c) => streamQueens(frame.board!).find((q) => q.colony === c && q.lostTick === null)!);
+    const bitten = [{ queen: { ...a!, hp: 0.7 * max }, lost: 0.1 * max }, { queen: { ...b!, hp: 0.4 * max }, lost: 0.25 * max }];
+    frame.board = { ...frame.board!, queens: bitten.map((q) => q.queen) };
+    frame.queenPulse = bitten.map(({ queen, lost }) => ({ colony: queen.colony, queenId: queen.id, x: queen.x / 256, y: queen.y / 256, biters: [], counts: [], target: null, chip: lost }));
+    const markers = new BoardMarkers3D({ generateTexture: () => RenderTexture.create({ width: 11 * 128, height: 128 }), resolution: 1 } as unknown as Renderer, 4);
+    markers.update(frame, (x, y, out) => { out.x = x * 10; out.y = y * 10; });
+    const drawn = (markers.layer.particleChildren as Particle[]).filter((p) => p.texture.frame.x === MARKER_FRAMES.line.x);
+    // A back, a fill and a chip for each queen, and no other bar line anywhere.
+    expect(drawn.filter((p) => p.scaleY === 1.5)).toHaveLength(6);
+    expect(markers.chips).toHaveLength(2);
+    bitten.forEach(({ queen, lost }, i) => {
+      const qx = queen.x / 256 * 10, y = queen.y / 256 * 10 + QUEEN_EMBLEM.r + EMBLEM_BAR.gap + 1, colour = colonyTint(queen.colony);
+      const lines = barLines(drawn, qx, y);
+      expect(lines.map((l) => l.tint)).toEqual([0x111111, colour, mixColour(colour, 0xffffff, QUEEN_CHIP)]);
+      const left = qx - EMBLEM_BAR.w / 2, fillEnd = left + EMBLEM_BAR.w * queen.hp / max, chipEnd = fillEnd + EMBLEM_BAR.w * lost / max;
+      [[left, left + EMBLEM_BAR.w], [left, fillEnd], [fillEnd, chipEnd]].forEach(([x0, x1], j) => {
+        expect(lines[j]!.x0).toBeCloseTo(x0!, 9);
+        expect(lines[j]!.x1).toBeCloseTo(x1!, 9);
+      });
+      // The rectangle kept clear of badges is the one drawn.
+      const chip = markers.chips[i]!;
+      [[chip.x0, fillEnd], [chip.x1, chipEnd], [chip.y0, y - EMBLEM_BAR.h / 2], [chip.y1, y + EMBLEM_BAR.h / 2]].forEach(([is, want]) => expect(is).toBeCloseTo(want!, 9));
+    });
+  });
+
+  it("draw the lit emblem's disc mixed toward each colony's colour, and the unlit one's dark, each at its frame's centre", () => {
+    const fills: { x: number; y: number; color: number }[] = [];
     type Ins = { action: string; data: { style: { color: number }; path: { shapePath: { shapePrimitives: { shape: { type: string; x: number; y: number; radius: number } }[] } } } };
     const generateTexture = ({ target }: { target: Container }) => {
       for (const i of (target.children[0] as Graphics).context.instructions as unknown as Ins[]) for (const { shape } of i.data.path.shapePath.shapePrimitives)
-        if (i.action === "fill" && shape.type === "circle" && shape.radius === QUEEN_EMBLEM.r) fills.push({ x: shape.x, color: i.data.style.color });
+        if (i.action === "fill" && shape.type === "circle" && shape.radius === QUEEN_EMBLEM.r) fills.push({ x: shape.x, y: shape.y, color: i.data.style.color });
       return RenderTexture.create({ width: 11 * 128, height: 128 });
     };
     new BoardMarkers3D({ generateTexture, resolution: 1 } as unknown as Renderer, 4);
-    const disc = (kind: keyof typeof MARKER_FRAMES) => { const c = MARKER_FRAMES[kind]; return fills.filter((p) => p.x > c.x && p.x < c.x + c.width).map((p) => p.color); };
+    // Two discs for each of the four colonies, and each frame's own disc exactly on its centre, across and down.
+    expect(fills).toHaveLength(8);
+    const at = (kind: keyof typeof MARKER_FRAMES, color: number) => { const c = MARKER_FRAMES[kind]; return { x: c.x + c.width / 2, y: c.y + c.height / 2, color }; };
     for (const c of [0, 1, 2, 3] as const) {
-      expect(disc(`lit${c}`)).toEqual([mixColour(0x0b0907, colonyTint(c), QUEEN_LIT)]);
-      expect(disc(`queen${c}`)).toEqual([0x0b0907]);
+      expect(fills).toContainEqual(at(`lit${c}`, mixColour(0x0b0907, colonyTint(c), QUEEN_LIT)));
+      expect(fills).toContainEqual(at(`queen${c}`, 0x0b0907));
     }
   });
 
@@ -388,13 +426,15 @@ describe("the cues' layout", () => {
     const bitten = streamQueens(frame.board!).filter((q) => (emblemState(q, frame)?.chip ?? 0) > 0);
     expect(bitten.length).toBeGreaterThan(0);
     expect(markers.chips).toHaveLength(bitten.length);
+    // Right after the HP left, on the bar beneath each queen's emblem.
+    bitten.forEach((queen, i) => {
+      const reserved = markers.chips[i]!, state = emblemState(queen, frame)!, [qx, qy] = board.toScreen(queen.x / 256, queen.y / 256);
+      expect(reserved.x0).toBeCloseTo(qx + EMBLEM_BAR.w * (state.bar! - 0.5), 9);
+      expect(reserved.x1 - reserved.x0).toBeCloseTo(EMBLEM_BAR.w * state.chip, 9);
+      expect(reserved.y0).toBeCloseTo(qy + QUEEN_EMBLEM.r + EMBLEM_BAR.gap + 1 - EMBLEM_BAR.h / 2, 9);
+    });
     const chip = markers.chips[0]!;
     const cues = new QueenBiteCues();
-    // Right after the HP left, on the bar beneath her emblem.
-    const queen = bitten[0]!, state = emblemState(queen, frame)!, [qx, qy] = board.toScreen(queen.x / 256, queen.y / 256);
-    expect(chip.x0).toBeCloseTo(qx + EMBLEM_BAR.w * (state.bar! - 0.5));
-    expect(chip.x1 - chip.x0).toBeCloseTo(EMBLEM_BAR.w * state.chip);
-    expect(chip.y0).toBeCloseTo(qy + QUEEN_EMBLEM.r + EMBLEM_BAR.gap + 1 - EMBLEM_BAR.h / 2);
     const raised = cues.aboveBadges.children[0] as Graphics;
     expect(chip.x1 - chip.x0).toBeGreaterThan(0);
     expect(chip.x1 - chip.x0).toBeLessThan(EMBLEM_BAR.w);
