@@ -20,8 +20,8 @@ import { forEachNear, type Grid } from "../../src/sim/map.ts";
 import type { SimState } from "../../src/sim/types.ts";
 import type { StreamAnts, StreamSetup } from "../../src/live/format.ts";
 import { checkRenderer } from "../../web/capture/browser.ts";
-import { frontBounds } from "../../web/src/territory.ts";
-import { QueenHomes } from "../../web/src/effects.ts";
+import { markerParticles } from "../../web/src/board3d/markers3d.ts";
+import { colonyTint } from "../../web/src/colony-palette.ts";
 import { Bites } from "../../web/src/bite.ts";
 import { playable } from "../playable.ts";
 
@@ -359,11 +359,15 @@ describe("queen zone", () => {
   });
 
   it("brackets each queen's home on exactly the zone the overrun bar counts", () => {
-    const homes = new QueenHomes(20);
-    homes.update({ board: { setup }, targetMs: 0, hits: [], lossShown: new Map() } as unknown as Frame);
-    const zone = homes.zones.find((z) => z.colony === 0)!;
+    // The brackets are lines along the zone's edges, so their centres' extent is the zone itself.
+    const px = 100, lines = markerParticles({ board: { setup }, story: [], targetMs: 0, hits: [], lossShown: new Map() } as unknown as Frame, (x, y) => [x * px, y * px], true).particles.filter((p) => p.kind === "line");
+    const zoneOf = (colony: number) => {
+      const own = lines.filter((p) => p.tint === colonyTint(colony)), at = (v: number) => Math.round((v / px) * 1e6) / 1e6;
+      return { x0: at(Math.min(...own.map((p) => p.x))), y0: at(Math.min(...own.map((p) => p.y))), x1: at(Math.max(...own.map((p) => p.x))), y1: at(Math.max(...own.map((p) => p.y))) };
+    };
+    const zone = zoneOf(0);
     // Tiles queenTile-r to queenTile+r inclusive: [qt-r, qt+r+1).
-    expect(zone).toEqual({ colony: 0, x0: qt[0] - r, y0: qt[1] - r, x1: qt[0] + r + 1, y1: qt[1] + r + 1 });
+    expect(zone).toEqual({ x0: qt[0] - r, y0: qt[1] - r, x1: qt[0] + r + 1, y1: qt[1] + r + 1 });
     // The ant r tiles out is inside the brackets and counted; the one r+1 tiles out is outside and not.
     const one = (i: number) => ({ ...ants, count: 1, id: ants.id.subarray(i, i + 1), x: ants.x.subarray(i, i + 1), y: ants.y.subarray(i, i + 1), heading: ants.heading.subarray(i, i + 1), colony: ants.colony.subarray(i, i + 1), agent: ants.agent.subarray(i, i + 1) });
     const inside = (i: number) => {
@@ -375,7 +379,7 @@ describe("queen zone", () => {
     expect(inside(1)).toBe(true);
     expect(inside(4)).toBe(false);
     // The other colony's home is drawn too, from its own queen.
-    expect(homes.zones.find((z) => z.colony === 1)).toEqual({ colony: 1, x0: 5 - r, y0: 5 - r, x1: 5 + r + 1, y1: 5 + r + 1 });
+    expect(zoneOf(1)).toEqual({ x0: 5 - r, y0: 5 - r, x1: 5 + r + 1, y1: 5 + r + 1 });
   });
 
   it("counts exactly the ants the sim's own zone visits", () => {
@@ -398,7 +402,7 @@ describe("queen zone", () => {
 });
 
 describe("one clock", () => {
-  it("takes animation time only from clock.ts; timing.ts alone reads real time, for the bench", () => {
+  it("takes animation time only from clock.ts; timing.ts alone reads real time, for the capture tools' timings", () => {
     const dir = join(import.meta.dirname, "../../web/src");
     const offenders = readdirSync(dir)
       .filter((f) => f.endsWith(".ts") && f !== "clock.ts" && f !== "timing.ts")
@@ -417,32 +421,6 @@ describe("capture renderer guard", () => {
     expect(checkRenderer(swiftShader)).toBeNull();
     expect(checkRenderer(swiftShader, "Vulkan")).toBeNull();
     expect(checkRenderer(swiftShader, "NVIDIA")).not.toBeNull();
-  });
-});
-
-describe("front line crop", () => {
-  // The front mesh must cover boundaries between vertically adjacent tiles.
-  const W = 20;
-  const H = 12;
-  const grid = (owner: (x: number, y: number) => number) => {
-    const g = new Uint8Array(W * H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) g[y * W + x] = owner(x, y);
-    return g;
-  };
-  it("covers a top/bottom split across the whole map width", () => {
-    const g = grid((_x, y) => (y < 6 ? 1 : 2));
-    expect(frontBounds([g], W, H, 0)).toEqual({ x0: 0, y0: 5, x1: W, y1: 7 });
-  });
-  it("covers a horizontal segment outside the columns of a vertical one", () => {
-    // Colony 1 holds the left half and a strip along the top; the strip's lower edge runs
-    // horizontally through columns the vertical boundary never reaches.
-    const g = grid((x, y) => (x < 4 || y < 3 ? 1 : 2));
-    const box = frontBounds([g], W, H, 0)!;
-    expect(box.x1).toBe(W);
-    expect(box.y0).toBe(2);
-  });
-  it("is empty where the colonies never meet, and ignores neutral tiles", () => {
-    expect(frontBounds([grid((x) => (x < 10 ? 1 : 0))], W, H, 2)).toBeNull();
   });
 });
 

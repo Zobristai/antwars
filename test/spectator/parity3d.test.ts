@@ -5,9 +5,10 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { CORPSE_FADE_MS, Frame, type Board } from "../../web/src/buffer.ts";
-import { COLONY_TINT, DIM_TINT, FALLEN_TINT, SOLDIER_SCALE } from "../../web/src/ants.ts";
+import { DIM_TINT, FALLEN_TINT, SOLDIER_SCALE } from "../../web/src/ants.ts";
 import { FOOD, foodPiles } from "../../web/src/food.ts";
-import { PlaceMarkers, STORY_MARK_MS } from "../../web/src/effects.ts";
+import { colonyTint } from "../../web/src/colony-palette.ts";
+import { STORY_MARK_MS } from "../../web/src/effects.ts";
 import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { Ants3D, buildAntGeometry } from "../../web/src/board3d/ants3d.ts";
 import { Food3D } from "../../web/src/board3d/food3d.ts";
@@ -33,7 +34,7 @@ function antFrame(): Frame {
   return f;
 }
 
-describe("3D economy from the same board as 2D", () => {
+describe("3D economy from the streamed board", () => {
   it("matches the shared tile/pile amounts and their changes including harvested and corpse food", () => {
     const f = new Frame(); const food = new Food3D(scene, ground);
     f.board = board(); f.board.food[19] = 2; f.board.food[21] = 14;
@@ -139,7 +140,7 @@ describe("3D caste, carrying and selection", () => {
     count("rings", 1); expect(matrix("rings")[0]).toBeCloseTo(0.5);
     ants.update(f, 1); count("rings", 1); expect(matrix("rings")[0]).toBeCloseTo(1);
     expect(rgba("ants0")[0]).toBeCloseTo(((DIM_TINT >> 16) & 255) / 255);
-    // A fallen colony's ants are dimmed as fallen, the other colony's untouched, as on the 2D board.
+    // A fallen colony's ants are dimmed as fallen, the other colony's untouched.
     ants.update(f, -1, [], [true, false]);
     expect(rgba("ants0")[0]).toBeCloseTo(((FALLEN_TINT >> 16) & 255) / 255);
     expect(rgba("soldiers0")[2]).toBeCloseTo((FALLEN_TINT & 255) / 255);
@@ -149,7 +150,7 @@ describe("3D caste, carrying and selection", () => {
   });
   // Regression caught: 3D squad ants tinted only while highlighted,
   // a free ant taking a hue, or a dimmed squad losing its hue.
-  it("tints squad ants toward their agent's hue at all times and leaves free ants plain, as the 2D board does", () => {
+  it("tints squad ants toward their agent's hue at all times and leaves free ants plain", () => {
     const ants = new Ants3D(scene, ground, 0.5, COLONY_RGB, 4); const f = antFrame();
     const hues = [0xff0000, 0x00ff00, 0x0000ff];
     ants.update(f, -1, hues);
@@ -185,67 +186,51 @@ describe("3D caste, carrying and selection", () => {
 });
 
 describe("projected queen homes and story places", () => {
-  it("omits contact-only pulses on both boards without removing queen landmarks", () => {
+  it("omits contact-only pulses without removing queen landmarks", () => {
     const f = new Frame();
     f.story = [{ id: 1, kind: "contact", tick: 10, colony: 1, agent: 0, x: 2, y: 3 }];
-    const places = new PlaceMarkers(10), specs = new MarkerSpecs3D();
+    const specs = new MarkerSpecs3D();
     const project: ProjectToRef = (x, y, out) => { out.x = x * 10; out.y = y * 10; };
-    try {
-      for (const age of [-1, 0, 1999, STORY_MARK_MS - 1, STORY_MARK_MS]) {
-        f.targetMs = 1000 + age;
-        places.update(f); specs.update(f, project);
-        expect(places.shown).toBe(0);
-        expect(places.layer.getLocalBounds().width).toBe(0);
-        expect(specs.shown).toBe(0);
-        expect(specs.particles).toHaveLength(0);
-      }
-      f.board = board(); f.targetMs = 1000;
+    for (const age of [-1, 0, 1999, STORY_MARK_MS - 1, STORY_MARK_MS]) {
+      f.targetMs = 1000 + age;
       specs.update(f, project);
       expect(specs.shown).toBe(0);
-      expect(specs.particles).toHaveLength(18);
-      expect(specs.particles.filter((p) => p.kind === "ring" || p.kind === "dot")).toHaveLength(0);
-      expect(specs.particles.filter((p) => p.kind === "queen0" || p.kind === "queen1")).toHaveLength(2);
-    } finally { places.layer.destroy(); }
+      expect(specs.particles).toHaveLength(0);
+    }
+    f.board = board(); f.targetMs = 1000;
+    specs.update(f, project);
+    expect(specs.shown).toBe(0);
+    expect(specs.particles).toHaveLength(18);
+    expect(specs.particles.filter((p) => p.kind === "ring" || p.kind === "dot")).toHaveLength(0);
+    expect(specs.particles.filter((p) => p.kind === "queen0" || p.kind === "queen1")).toHaveLength(2);
   });
 
   // Regression caught: the pointed order's tile lit in the page's
   // ink instead of its agent's hue.
-  it("lights the pointed order's tile in its agent's hue on both boards", () => {
+  it("lights the pointed order's tile in its agent's hue", () => {
     const f = new Frame();
-    const places = new PlaceMarkers(10), specs = new MarkerSpecs3D();
+    const specs = new MarkerSpecs3D();
     const project: ProjectToRef = (x, y, out) => { out.x = x * 10; out.y = y * 10; };
-    try {
-      places.target = specs.target = [3, 4];
-      places.targetColour = specs.targetColour = 0x9f85e5;
-      places.update(f); specs.update(f, project);
-      expect(specs.particles.filter((p) => p.kind === "ring" || p.kind === "dot").map((p) => p.tint)).toEqual([0x9f85e5, 0x9f85e5]);
-      type Ins = { action: string; data: { style: { color: number } } };
-      const colours = (places.layer.context.instructions as unknown as Ins[]).filter((i) => i.action === "stroke" || i.action === "fill").map((i) => i.data.style.color);
-      expect(colours).toContain(0x9f85e5);
-      expect(colours).not.toContain(0xffffff);
-    } finally { places.layer.destroy(); }
+    specs.target = [3, 4];
+    specs.targetColour = 0x9f85e5;
+    specs.update(f, project);
+    expect(specs.particles.filter((p) => p.kind === "ring" || p.kind === "dot").map((p) => p.tint)).toEqual([0x9f85e5, 0x9f85e5]);
   });
 
-  it.each(["lead", "overrun"] as const)("preserves %s pulses and expiry beside a filtered contact entry on both boards", (kind) => {
+  it.each(["lead", "overrun"] as const)("preserves %s pulses and expiry beside a filtered contact entry", (kind) => {
     const f = new Frame();
     f.story = [
       { id: 1, kind: "contact", tick: 10, colony: 0, agent: 0, x: 2, y: 3 },
       { id: 2, kind, tick: 10, colony: 1, agent: 0, x: 20, y: 30 },
     ];
-    const places = new PlaceMarkers(10);
-    try {
-      for (const age of [-1, 0, 1999, STORY_MARK_MS - 1, STORY_MARK_MS]) {
-        f.targetMs = 1000 + age;
-        places.update(f);
-        const out = markerParticles(f, (x, y) => [x * 10, y * 10]);
-        const live = age >= 0 && age < STORY_MARK_MS;
-        expect(places.shown).toBe(live ? 1 : 0);
-        expect(places.layer.getLocalBounds().width > 0).toBe(live);
-        expect(out.shown).toBe(live ? 1 : 0);
-        expect(out.particles).toHaveLength(live ? 3 : 0);
-        if (live) expect(out.particles.every((p) => p.x === 200 && p.y === 300 && p.tint === COLONY_TINT[1])).toBe(true);
-      }
-    } finally { places.layer.destroy(); }
+    for (const age of [-1, 0, 1999, STORY_MARK_MS - 1, STORY_MARK_MS]) {
+      f.targetMs = 1000 + age;
+      const out = markerParticles(f, (x, y) => [x * 10, y * 10]);
+      const live = age >= 0 && age < STORY_MARK_MS;
+      expect(out.shown).toBe(live ? 1 : 0);
+      expect(out.particles).toHaveLength(live ? 3 : 0);
+      if (live) expect(out.particles.every((p) => p.x === 200 && p.y === 300 && p.tint === colonyTint(1))).toBe(true);
+    }
   });
   it("uses tight symmetric atlas frames without clipping the drawings or changing their scale", () => {
     const centres = { ring: 64, dot: 192, line: 320, queen0: 448, queen1: 576 };
@@ -298,7 +283,7 @@ describe("projected queen homes and story places", () => {
     const moved = markerParticles(f, (x, y) => [x * 20 + 100, y * 5 + 50]);
     expect(moved.particles.find((p) => p.kind === "queen0")).toMatchObject({ x: 150, y: 72.5, scaleX: 1 });
   });
-  it("matches 2D's two pulses and centre dot for the full 4000 ms, with no future/expired marks", () => {
+  it("draws two pulses and a centre dot for the full 4000 ms, with no future/expired marks", () => {
     const f = new Frame(); f.story = [{ id: 1, kind: "lead", tick: 10, colony: 1, agent: 0, x: 2, y: 3 }];
     for (const age of [-1, 0, 1999, STORY_MARK_MS - 1, STORY_MARK_MS]) {
       f.targetMs = 1000 + age;
@@ -307,33 +292,29 @@ describe("projected queen homes and story places", () => {
       expect(out.shown).toBe(live ? 1 : 0); expect(out.particles.length).toBe(live ? 3 : 0);
       if (live) {
         expect(out.particles.map((p) => p.kind)).toEqual(["ring", "ring", "dot"]);
-        expect(out.particles.every((p) => p.x === 120 && p.y === 80 && p.tint === COLONY_TINT[1])).toBe(true);
+        expect(out.particles.every((p) => p.x === 120 && p.y === 80 && p.tint === colonyTint(1))).toBe(true);
         expect(out.particles[2]!.alpha).toBeCloseTo(0.7 * (1 - age / STORY_MARK_MS));
       }
     }
   });
-  it("under reduced motion the place's two rings stand still at the phases' radii and only fade, on both boards", () => {
+  it("under reduced motion the place's two rings stand still at the phases' radii and only fade", () => {
     const f = new Frame(); f.story = [{ id: 1, kind: "lead", tick: 10, colony: 1, agent: 0, x: 2, y: 3 }];
     const rings = (age: number, reduced: boolean) => {
       f.targetMs = 1000 + age;
-      return markerParticles(f, (x, y) => [x * 10, y * 10], reduced).particles.filter((p) => p.kind === "ring").map((p) => [p.scaleX, p.alpha]);
+      return markerParticles(f, (x, y) => [x * 10, y * 10], reduced).particles.filter((p) => p.kind === "ring").map((p) => [p.scaleX, p.scaleY, p.alpha]);
     };
-    expect(rings(100, true).map(([s]) => s)).toEqual([14 / 30, (14 + 23) / 30]);
-    expect(rings(600, true).map(([s]) => s)).toEqual([14 / 30, (14 + 23) / 30]);
-    expect(rings(600, true).map(([, a]) => a)).toEqual([0.6 * (1 - 600 / STORY_MARK_MS), 0.3 * (1 - 600 / STORY_MARK_MS)]);
-    expect(rings(600, false).map(([s]) => s)).not.toEqual(rings(100, false).map(([s]) => s));
-    const places = new PlaceMarkers(10);
-    try {
-      f.targetMs = 1100; places.update(f, true);
-      const still = places.layer.getLocalBounds().width;
-      f.targetMs = 1600; places.update(f, true);
-      expect(places.layer.getLocalBounds().width).toBe(still);
-      // Moving otherwise (100 and 600 ms share their two phases; 350 ms does not).
-      f.targetMs = 1100; places.update(f, false);
-      const moving = places.layer.getLocalBounds().width;
-      f.targetMs = 1350; places.update(f, false);
-      expect(places.layer.getLocalBounds().width).not.toBe(moving);
-    } finally { places.layer.destroy(); }
+    const still = [14 / 30, (14 + 23) / 30];
+    for (const age of [100, 600]) for (const axis of [0, 1]) expect(rings(age, true).map((ring) => ring[axis])).toEqual(still);
+    expect(rings(600, true).map((ring) => ring[2])).toEqual([0.6 * (1 - 600 / STORY_MARK_MS), 0.3 * (1 - 600 / STORY_MARK_MS)]);
+    // Moving otherwise: both rings spread with their age, alike across and down, half a second apart. By 600 ms the second has started again.
+    for (const [age, phases] of [[100, [0.1, 0.6]], [350, [0.35, 0.85]], [600, [0.6, 0.1]]] as const) {
+      const moving = rings(age, false);
+      expect(moving).toHaveLength(2);
+      moving.forEach(([across, down], i) => {
+        expect(across).toBeCloseTo((14 + 46 * phases[i]!) / 30, 9);
+        expect(down).toBeCloseTo((14 + 46 * phases[i]!) / 30, 9);
+      });
+    }
   });
 });
 
