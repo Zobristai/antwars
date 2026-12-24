@@ -203,7 +203,7 @@ try {
     await page.goto(`${origin}/?${query}`);
     await page.waitForFunction(() => window.__antwar !== undefined);
     await page.evaluate(() => window.__antwar.ready);
-    await page.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) > (new URLSearchParams(location.search).get("replay") ? 5 : 1505));
+    await page.waitForFunction(() => (window.__antwar.board()?.tick ?? -1) > 5);
     const status = await statusOf(page);
     assert.equal(status.mode, "RECORDING");
     assert(status.facts.includes("not live"), `facts: ${status.facts.join(", ")}`);
