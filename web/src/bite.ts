@@ -87,7 +87,6 @@ export const BITE_BODY_REACH = 0.3;
 export const BITE_HEAD_REACH = 0.15;
 /** A bounded continuous offset, not a teleport when an engagement changes. */
 export const BITE_BODY_SPEED = 0.0036; // tiles per playback millisecond
-export type BiteModel = "2d" | "3d";
 export interface BitePose {
   x: number; y: number; rotation: number; jawOpen: number;
   /** Head displacement from the leaned body, in local forward/left tiles. */
@@ -104,7 +103,7 @@ interface Lean {
   fromX: number; fromY: number; event: string | null;
 }
 const drawnContacts = new WeakMap<Frame, {
-  renderMs: number; points: readonly { x: number; y: number }[]; pairs: readonly (readonly [number, number])[]; workerLength: number;
+  renderMs: number; points: readonly { x: number; y: number }[]; pairs: readonly (readonly [number, number])[];
   lifts?: ReadonlyMap<number, number>;
   queenPoints: readonly { x: number; y: number }[];
 }>();
@@ -123,13 +122,7 @@ export function renderedBiteContactPairs(frame: Frame): readonly (readonly [numb
   const drawn = drawnContacts.get(frame);
   return drawn?.renderMs === frame.renderMs ? drawn.pairs : [];
 }
-/** The worker body length, in tiles, the ant renderer drew this frame at; null when it has not drawn it. */
-export function renderedWorkerLength(frame: Frame): number | null {
-  const drawn = drawnContacts.get(frame);
-  return drawn?.renderMs === frame.renderMs ? drawn.workerLength : null;
-}
-
-/** Height of the contact between the two drawn bodies, relative to the ground (tiles); on the 3D board this includes a nest mound's rise. */
+/** Height of the contact between the two drawn bodies, relative to the ground (tiles); this includes a nest mound's rise. */
 export function renderedFightLift(frame: Frame, a: number, b: number): number {
   const drawn = drawnContacts.get(frame);
   if (drawn?.renderMs !== frame.renderMs || !drawn.lifts) return 0;
@@ -164,15 +157,10 @@ export function airFights(frame: Frame): Map<string, AirFight> {
 }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
-/** Soldier body length relative to a worker on both boards. */
+/** Soldier body length relative to a worker. */
 export const SOLDIER_SCALE = 2;
-/** How far a drawn head reaches ahead of its body's centre, as a share of the body's length. Naming a model is only for the 2D drawing. */
-export function headFront(caste: number): number;
-export function headFront(model: BiteModel, caste: number): number;
-export function headFront(...args: [caste: number] | [model: BiteModel, caste: number]): number {
-  const [model, caste] = args.length === 1 ? ["3d", args[0]] as const : args;
-  return model === "2d" ? (caste ? 20.3 : 22.8) / 64 : caste ? 0.41 : 0.37;
-}
+/** How far a drawn head reaches ahead of its body's centre, as a share of the body's length. */
+export const headFront = (caste: number) => caste ? 0.41 : 0.37;
 
 /** Stateless in playback time: a shared 250 ms visual clock keeps reciprocal
  * heads in phase. Confirmed pairs alone gate biting, without resetting the
@@ -254,8 +242,8 @@ export class Bites {
     return { x: state.x, y: state.y };
   }
 
-  private build(workerLength: number, model: BiteModel): void {
-    const key = `${workerLength}:${model}`;
+  private build(workerLength: number): void {
+    const key = `${workerLength}`;
     if (this.key === key) return;
     this.key = key; this.poses.clear(); this.positions.clear();
     const f = this.frame;
@@ -276,12 +264,10 @@ export class Bites {
       this.positions.set(id, { x: a.x + lean.x, y: a.y + lean.y });
     }
     const tip = (a: Actor) => {
-      // Corpses keep their size, but use the worker mesh or curled cell.
-      // Only a final bite in 2D uses the soldier's own head shape.
-      const workerShape = a.corpse && (model === "3d" || !this.pairs.has(a.corpse.antId));
+      // Corpses keep their size, but use the worker mesh.
       const size = workerLength * (a.caste ? SOLDIER_SCALE : 1);
-      const grow = model === "3d" && !a.corpse ? 0.35 + 0.65 * a.alpha : 1;
-      return headFront(model, workerShape ? 0 : a.caste) * size * grow;
+      const grow = a.corpse ? 1 : 0.35 + 0.65 * a.alpha;
+      return headFront(a.corpse ? 0 : a.caste) * size * grow;
     };
     const resolve = (id: number): BitePose | null => {
       const cached = this.poses.get(id); if (cached) return cached;
@@ -363,42 +349,39 @@ export class Bites {
     }
   }
 
-  bodyPosition(index: number, bodyLength: number, model: BiteModel = "3d"): { x: number; y: number } | null {
+  bodyPosition(index: number, bodyLength: number): { x: number; y: number } | null {
     const f = this.frame;
     if (!f || index < 0 || index >= f.count) return null;
-    this.build(bodyLength / (f.caste[index] === 1 ? SOLDIER_SCALE : 1), model);
+    this.build(bodyLength / (f.caste[index] === 1 ? SOLDIER_SCALE : 1));
     return this.positions.get(f.id[index]!) ?? null;
   }
 
-  corpsePosition(id: number, workerLength: number, model: BiteModel = "3d"): { x: number; y: number } | null {
-    this.build(workerLength, model); return this.positions.get(id) ?? null;
+  corpsePosition(id: number, workerLength: number): { x: number; y: number } | null {
+    this.build(workerLength); return this.positions.get(id) ?? null;
   }
 
-  pose(index: number, bodyLength: number, model: BiteModel = "3d"): BitePose | null {
+  pose(index: number, bodyLength: number): BitePose | null {
     const f = this.frame;
     if (!f || index < 0 || index >= f.count) return null;
-    this.build(bodyLength / (f.caste[index] === 1 ? SOLDIER_SCALE : 1), model);
+    this.build(bodyLength / (f.caste[index] === 1 ? SOLDIER_SCALE : 1));
     return this.poses.get(f.id[index]!) ?? null;
   }
 
-  corpsePose(id: number, workerLength: number, model: BiteModel = "3d"): BitePose | null {
-    this.build(workerLength, model);
+  corpsePose(id: number, workerLength: number): BitePose | null {
+    this.build(workerLength);
     return this.poses.get(id) ?? null;
   }
 
-  publishContacts(workerLength: number, lifts?: ReadonlyMap<number, number>): void;
-  publishContacts(workerLength: number, model: BiteModel, lifts?: ReadonlyMap<number, number>): void;
-  publishContacts(workerLength: number, modelOrLifts?: BiteModel | ReadonlyMap<number, number>, modelLifts?: ReadonlyMap<number, number>): void {
-    const [model, lifts] = typeof modelOrLifts === "string" ? [modelOrLifts, modelLifts] as const : ["3d", modelOrLifts] as const;
+  publishContacts(workerLength: number, lifts?: ReadonlyMap<number, number>): void {
     if (!this.frame) return;
     const pairs: [number, number][] = [];
-    drawnContacts.set(this.frame, { renderMs: this.frame.renderMs, points: this.contacts(workerLength, model, pairs), pairs, workerLength, lifts,
-      queenPoints: this.queenContacts(workerLength, model) });
+    drawnContacts.set(this.frame, { renderMs: this.frame.renderMs, points: this.contacts(workerLength, pairs), pairs, lifts,
+      queenPoints: this.queenContacts(workerLength) });
   }
 
   /** The contacts of ants biting a queen, on her ring, this frame. */
-  queenContacts(workerLength: number, model: BiteModel = "3d"): readonly { x: number; y: number }[] {
-    this.build(workerLength, model);
+  queenContacts(workerLength: number): readonly { x: number; y: number }[] {
+    this.build(workerLength);
     const out: { x: number; y: number }[] = [];
     for (const id of this.queenPairs.keys()) {
       const p = this.poses.get(id);
@@ -408,11 +391,8 @@ export class Bites {
   }
 
   /** pairs, when given, receives each contact's biting pair (attacker, target), index-aligned with the contacts. */
-  contacts(workerLength: number, pairs?: [number, number][]): readonly { x: number; y: number }[];
-  contacts(workerLength: number, model: BiteModel, pairs?: [number, number][]): readonly { x: number; y: number }[];
-  contacts(workerLength: number, modelOrPairs?: BiteModel | [number, number][], modelPairs?: [number, number][]): readonly { x: number; y: number }[] {
-    const [model, pairs] = typeof modelOrPairs === "string" ? [modelOrPairs, modelPairs] as const : ["3d", modelOrPairs] as const;
-    this.build(workerLength, model);
+  contacts(workerLength: number, pairs?: [number, number][]): readonly { x: number; y: number }[] {
+    this.build(workerLength);
     const out: { x: number; y: number }[] = [];
     for (const [id, p] of this.poses) if (p.contacting && !this.queenPairs.has(id)) {
       const target = this.pairs.get(id)!.b;

@@ -1,4 +1,4 @@
-/** 3D food, from the same amount/placement rules as the 2D board. One reusable thin-instance
+/** 3D food, by food.ts's amount and placement rules. One reusable thin-instance
  * batch for all crumbs, not a mesh per tile. No shadows or post effects added to the phone budget. */
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
@@ -15,7 +15,7 @@ import type { Ground } from "./ground.ts";
 export class Food3D {
   readonly mesh: Mesh;
   readonly piles: Pile[] = [];
-  /** Stable placement records, computed once by the shared 2D rule for every board tile. */
+  /** Stable placement records, computed once by food.ts foodPiles for every board tile. */
   private readonly tilePiles: Pile[];
   private crumbCount = 0;
   private matrices = new Float32Array(0);
@@ -48,7 +48,7 @@ export class Food3D {
     this.mesh.thinInstanceSetBuffer("matrix", this.matrices, 16, false);
   }
 
-  /** tilePx at the camera target: the same 1.6..4 CSS px crumb floor/cap as 2D.
+  /** tilePx at the camera target: crumbs keep food.ts's 1.6..4 CSS px floor and cap.
    * A new board food array includes harvesting, regrowth and corpse food in that frame. */
   update(frame: Pick<Frame, "board">, tilePx: number): void {
     const food = frame.board?.food ?? null;

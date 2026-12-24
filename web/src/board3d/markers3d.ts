@@ -1,6 +1,6 @@
 /** Queen-home landmarks and new story places, projected through the 3D camera.
  * A single atlas and particle batch, above the ground and below labels; never one mesh per marker.
- * Positions and zone bounds come from the same stream/clock helpers as effects.ts on 2D. */
+ * Positions and zone bounds come from the same stream/clock helpers as effects.ts. */
 import { IconSprites } from "../icons/sprites.ts";
 import { iconMasks, iconTexture } from "../icons/textures.ts";
 import { Container, Graphics, Particle, ParticleContainer, Rectangle, Texture, type Renderer } from "pixi.js";
@@ -14,7 +14,7 @@ import { visibleStory } from "../story.ts";
 
 /** One queen emblem per colony, index = colony id; a match has at most four colonies. */
 const QUEEN_KINDS = ["queen0", "queen1", "queen2", "queen3"] as const;
-/** The same emblems with the disc held lit (effects.ts QUEEN_LIT), drawn in the atlas, so its pixels match the 2D board's. */
+/** The same emblems with the disc held lit (effects.ts QUEEN_LIT), drawn in the atlas. */
 const LIT_KINDS = ["lit0", "lit1", "lit2", "lit3"] as const;
 
 export type Project = (x: number, y: number) => [number, number];
@@ -81,7 +81,7 @@ export class MarkerSpecs3D {
   }
 
   /**
-   * The same homes as the 2D board's QueenHomes (effects.ts emblemState): brackets and emblem fading
+   * Each queen's home (effects.ts emblemState): brackets and emblem fading
    * and shrinking through a lost queen's collapse, the HP bar under the emblem (none on a recording
    * without queen HP) and the hit flash as a white ring spreading from the disc.
    */
@@ -112,7 +112,7 @@ export class MarkerSpecs3D {
         const radius = QUEEN_EMBLEM.r + 1 + 7 * (1 - s.flash);
         this.put("ring", this.point.x, this.point.y, radius / 30, radius / 30, 0xffffff, 0.9 * s.flash);
       }
-      // Held lit, the emblem is its own lit drawing, untinted, the same disc as the 2D board's; otherwise today's tint.
+      // Held lit, the emblem is its own lit drawing, untinted; otherwise the plain emblem, tinted by the flash.
       if (s.lit) this.put(LIT_KINDS[colony]!, this.point.x, this.point.y, s.scale, s.scale, 0xffffff, s.alpha);
       else this.put(QUEEN_KINDS[colony]!, this.point.x, this.point.y, s.scale, s.scale, mixColour(0xffffff, colonyTint(colony), 0.5 * s.flash), s.alpha);
       if (s.zone > 0 && s.bar !== null) {
@@ -133,14 +133,14 @@ export class MarkerSpecs3D {
       project(e.x, e.y, this.point);
       const fade = 1 - age / STORY_MARK_MS;
       for (let phase = 0; phase < 1; phase += 0.5) {
-        // As the 2D board's PlaceMarkers: still rings at the two phases' radii under reduced motion.
+        // Still rings at the two phases' radii under reduced motion.
         const t = reduced ? phase : ((age / 1000 + phase) % 1 + 1) % 1;
         const scale = (14 + 46 * t) / 30;
         this.put("ring", this.point.x, this.point.y, scale, scale, colonyTint(e.colony), 0.6 * fade * (1 - t));
       }
       this.put("dot", this.point.x, this.point.y, 1, 1, colonyTint(e.colony), 0.7 * fade);
     }
-    // The pointed order's tile, as the 2D board's PlaceMarkers square: a bright ring on the tile's centre, with its dot, in its agent's hue.
+    // The pointed order's tile: a bright ring on the tile's centre, with its dot, in its agent's hue.
     if (this.target) {
       project(this.target[0] + 0.5, this.target[1] + 0.5, this.point);
       this.put("ring", this.point.x, this.point.y, 16 / 30, 16 / 30, this.targetColour, 0.95);

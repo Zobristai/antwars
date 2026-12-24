@@ -2,7 +2,7 @@
 import { CanvasSource, Container, DOMAdapter, Sprite, Texture } from "pixi.js";
 import { iconMasks } from "./textures.ts";
 import type { IconKey } from "./set.ts";
-// Asset textures are shared across both boards. Compose once per pair, never per icon/frame.
+// Asset textures are shared by everything the board draws. Compose once per pair, never per icon/frame.
 const composites = new WeakMap<Texture, WeakMap<Texture, Texture>>();
 function compositeMask(fill: Texture, second: Texture): Texture {
   let pairs = composites.get(fill);
