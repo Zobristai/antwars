@@ -157,7 +157,7 @@ export type ReconnectCheck = {
 };
 
 /** The public selected lobby is already ended and the card visible. Natural reopen
- * is tested on the board; connection recovery additionally covers boardless.
+ * is tested on both renderers; connection recovery additionally covers boardless.
  * Retain failures as well as passes in the caller's report.
  */
 export async function checkResultReconnect(page: Page, kind: ReconnectCheck["kind"], checks: ReconnectCheck[], writes: readonly FinalResultWrite[], match: { lobbyId: string; origin: string }): Promise<void> {
