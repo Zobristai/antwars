@@ -19,7 +19,8 @@ if (target !== "chromium" && target !== "webkit") throw new Error("Choose --brow
 const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (!/^[a-f0-9]{40}$/.test(values["expected-head"] ?? "") || values["expected-head"] !== head) throw new Error("--expected-head must equal this checkout's exact HEAD");
 if (execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()) throw new Error("Browser acceptance requires a clean committed checkout");
-const seed = Number(values.seed ?? 42);
+// A seed whose three matches (seed to seed + 2) keep the fixture's 30 ticks: Wide Plain and Four Lanes set their own length.
+const seed = Number(values.seed ?? 43);
 if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Invalid fixture seed");
 const output = resolve(values.out ?? `out/spectator-${target}`); mkdirSync(output, { recursive: true });
 const secrets = new Set<string>();
@@ -113,17 +114,17 @@ try {
       assert((await page.locator(AGENT).count()) === 0, "Rated board/player state appeared before its 300-second floor");
       await withResultTiming(page, world, selected, "public-rated-attached", resultTimings, () => selected.play());
       await waitText(page, ROSTER, world.displayNames[0]!);
-      await waitShown(page, ".d1-elo");
-      await waitShown(page, ".d1-model");
+      await waitShown(page, `${AGENT} .d1-elo`);
+      await waitShown(page, `${AGENT} .d1-model`);
       await page.locator(AGENT).first().waitFor({ state: "visible" });
-      images.push(await shot(page, `${mode}-players`));
       let renderer = "boardless";
       if (mode !== "boardless") {
         const info = await page.evaluate(() => window.__antwar.ready); renderer = info.rendererName;
         assert(renderer.startsWith("babylon"), "The board started on another renderer");
       } else await waitText(page, "body", "The game view needs WebGL");
+      images.push(await shot(page, `${mode}-players`));
       await page.locator(RATINGS).waitFor({ state: "visible" });
-      await waitText(page, RATINGS, "→");
+      await waitText(page, `${RATINGS} .rd-numbers`, "(");
       for (const name of world.displayNames) await waitText(page, RATINGS, name);
       assert(navigations === chosenNavigations, "Selected playback reloaded while its slot was reused");
       images.push(await shot(page, `${mode}-rated-result`));
@@ -138,7 +139,7 @@ try {
       await waitText(page, FACTS, "unrated match");
       await waitText(page, FACTS, "60\u00a0s policy delay");
       await page.locator(RATINGS).waitFor({ state: "visible" });
-      await waitText(page, RATINGS, "no rating change");
+      await waitText(page, ".rd-note", "no rating changes");
       images.push(await shot(page, `${mode}-unrated-result`));
 
       const privateMatch = await world.start("private", true, seed + 2);
