@@ -120,20 +120,23 @@ it("formats elapsed/total times without wrapping minutes", () => {
   expect(replayTime(0)).toBe("0:00"); expect(replayTime(65000)).toBe("1:05"); expect(replayTime(3600000)).toBe("60:00");
 });
 
-it("wires the shared controls and fresh playback into 2D, 3D and boardless loops, only for explicit replays", () => {
-  for (const file of ["main.ts", "board3d/main3d.ts"]) {
-    const source = readFileSync(new URL(`../../web/src/${file}`, import.meta.url), "utf8");
-    const count = file === "main.ts" ? 2 : 1;
-    expect(source.match(/params\.has\("replay"\) && input\.recording/g)).toHaveLength(count);
+it("wires the shared controls and fresh playback into the board's loop and the boardless one, only for explicit replays", () => {
+  const page = readFileSync(new URL("../../web/src/main.ts", import.meta.url), "utf8");
+  const from = page.indexOf("async function startWithoutBoard(");
+  expect(from).toBeGreaterThan(-1);
+  const boardless = page.slice(from, page.indexOf("\n}\n", from));
+  const board = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
+  for (const source of [boardless, board]) {
+    expect(source.match(/params\.has\("replay"\) && input\.recording/g)).toHaveLength(1);
     // Marks name colonies by the match's own names, read from its setup.
-    expect(source.match(/mountReplayControls\(document, input\.recording, colonyNamesOf\(head\.full!\.setup\)\)/g)).toHaveLength(count);
+    expect(source.match(/mountReplayControls\(document, input\.recording, colonyNamesOf\(head\.full!\.setup\)\)/g)).toHaveLength(1);
     // The HUD is given the controls themselves (HudHost.replay), never left to find them.
-    expect(source.match(/replay: controls\?\.el \?\? null/g)).toHaveLength(count);
-    expect(source.match(/frames\.restart\(input\.recording\.generation\)\) playback = new Playback\(\)/g)).toHaveLength(count);
-    expect(source.match(/frames\.sample\(playback, now, [^;]+;\s*frame = frames\.frame;\s*controls\?\.update\(\);/g)).toHaveLength(count);
-    expect(source).toContain("endedAt = resultShownAt = null;");
-    expect(source).toContain("fallTurned = false;");
+    expect(source.match(/replay: controls\?\.el \?\? null/g)).toHaveLength(1);
+    expect(source.match(/frames\.restart\(input\.recording\.generation\)\) playback = new Playback\(\)/g)).toHaveLength(1);
+    expect(source.match(/frames\.sample\(playback, now, [^;]+;\s*frame = frames\.frame;\s*controls\?\.update\(\);/g)).toHaveLength(1);
   }
+  expect(board).toContain("endedAt = resultShownAt = null;");
+  expect(board).toContain("fallTurned = false;");
   const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
   expect(html).toMatch(/\.aw-replay-controls select \{[^}]*min-height: 44px/);
   expect(html).toMatch(/\.aw-replay-controls input \{[^}]*min-height: 44px/);
