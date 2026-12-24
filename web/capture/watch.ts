@@ -26,6 +26,7 @@ import { colonyNamesOf } from "../../src/sim/colonyNames.ts";
 import { asTwoColony } from "../../src/sim/types.ts";
 import { replaySteps } from "../../test/tools/summary.ts";
 import { loadReplayFile } from "../../src/live/replayOptions.ts";
+import { boardStill } from "./board-page.ts";
 import { frameOf, openPage, pollResult, type ResultPoll } from "./live-check.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -111,7 +112,8 @@ async function main(): Promise<void> {
     const f = await frameOf(page);
     const frameTimes = f.updateMs === undefined || f.renderMs === undefined ? "" : `update ${f.updateMs.toFixed(1)} ms, render ${f.renderMs.toFixed(1)} ms`;
     const file = `${String(shots.length + 1).padStart(3, "0")}-${label}-tick${f.playbackTick}.png`;
-    writeFileSync(join(out, file), await page.screenshot({ type: "png" }));
+    // An older client can reload onto its 2D board mid-match; then the watch stops and writes no image of it.
+    writeFileSync(join(out, file), await boardStill(page, { type: "png" }));
     const shot = { file, at: new Date().toISOString(), streamTick: f.playbackTick, playbackMs: Math.round(f.playbackMs), frameTimes };
     shots.push(shot);
     writeFileSync(join(out, "shots.json"), `${JSON.stringify({ url: `${base}/`, lobbyId, match: seq, rendererString: p.info.rendererString, everySeconds: everyMs / 1000, shots }, null, 1)}\n`);

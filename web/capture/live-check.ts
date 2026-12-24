@@ -29,6 +29,7 @@ import { historyBytes, type MatchRecord } from "../../src/replays/history.ts";
 import type { HistorySummary } from "../../src/replays/history-source.ts";
 import type { ReplayStore } from "../../src/replays/store.ts";
 import { tickLine } from "../../src/sim/log.ts";
+import { requireBoard } from "./board-page.ts";
 import { WEB_DIR, addCaptureReaders, checkRenderer, launchBrowser } from "./browser.ts";
 import type { ClientInfo, FrameResult } from "../src/main.ts";
 
@@ -266,7 +267,11 @@ async function openPage(base: string, width: number, height: number, query: stri
   await page.goto(`${base}/index.html?${new URLSearchParams(query)}`);
   await page.waitForFunction(() => window.__antwar !== undefined);
   // The client reloads itself once when a delayed live match goes live (web/src/source.ts).
-  const info = await acrossOneReload(page, () => page.evaluate(() => window.__antwar.ready));
+  // The server can serve an older client, which may be on its 2D board.
+  const info = await acrossOneReload(page, () => requireBoard(page)).catch(async (e: unknown) => {
+    await browser.close();
+    throw e;
+  });
   const mismatch = checkRenderer(info.rendererString);
   if (mismatch) {
     await browser.close();
