@@ -161,9 +161,10 @@ export interface SlotWiring {
    */
   readonly onRetired?: () => void;
   /**
-   * Where a handover save of this server's begun match is written, on supersession or on
-   * the shutdown signal. Absent, or without a revision to resume it under, such
-   * a save fails, and the match ends not played as before. With a revision, a successor reads it
+   * Where a handover save of this server's begun match is written, on supersession, on
+   * the shutdown signal, and while its nest-pick window is open, in case this server is lost in it.
+   * Absent, or without a revision to resume it under, such a save fails, and a match this server
+   * loses ends not played as before. With a revision, a successor reads it
    * to resume a same-revision save of the match it takes over.
    */
   readonly saves?: MatchSaves;
@@ -270,6 +271,7 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     ...(options.mcpConfig === undefined ? {} : { mcpConfig: options.mcpConfig }),
     onLogLine: writeLogLine,
     onReply: recordReplyLine,
+    onNestPicked: () => mode.nestPicked?.(),
     ...(options.slot === undefined ? {} : { slot: slotAccess(options.slot) }),
   });
   /** The current match's pending tick or start-window timer. */

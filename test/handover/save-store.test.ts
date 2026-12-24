@@ -145,6 +145,95 @@ describe("handover save store", () => {
     expect(await saves.read("lobby-y")).toBeNull();
   }, 60_000);
 
+  it("keeps the latest of a run's interim saves, each with objects of its own, until its stop-time save, which no interim one replaces", async () => {
+    const { game } = await wideMatch({ seed: 25 });
+    const objects = memoryObjects();
+    const saves = createMatchSaves(testFirestore().store, objects);
+    const stopped: MatchSave = { format: 1, lobbyId: "lobby-i", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 3, game: game.saveMatch(), spectator: null };
+    const interim = (savedAt: number, savedByRunId = "run-a"): MatchSave => ({ ...stopped, savedAt, savedByRunId, interim: true });
+    await saves.write(interim(1));
+    await saves.write(interim(2));
+    expect(await saves.read("lobby-i")).toStrictEqual(interim(2));
+    expect(objects.objects.size).toBe(2);
+    expect([...objects.objects.keys()].every(name => name.startsWith("handover/lobby-i/run-a/interim-"))).toBe(true);
+    await saves.write(stopped);
+    await expect(saves.write(interim(4))).rejects.toThrow("stop-time save");
+    expect(await saves.read("lobby-i")).toStrictEqual(stopped);
+    // The run that resumed that save opens the window again, and saves it as its own.
+    await saves.write(interim(5, "run-b"));
+    expect(await saves.read("lobby-i")).toStrictEqual(interim(5, "run-b"));
+  }, 60_000);
+
+  it("a run that ends its window leaves no interim save to resume, and stores none after it, not even one already being written", async () => {
+    const { game } = await wideMatch({ seed: 26 });
+    const bucket = memoryObjects();
+    let hold: Promise<void> | null = null;
+    const saves = createMatchSaves(testFirestore().store, { get: bucket.get, async put(name, body) { await hold; await bucket.put(name, body); } });
+    const stopped: MatchSave = { format: 1, lobbyId: "lobby-d", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
+    const interim: MatchSave = { ...stopped, interim: true };
+    await saves.write(interim);
+    await saves.endInterim("lobby-d", "run-a");
+    expect(await saves.read("lobby-d")).toBeNull();
+    expect(await saves.settle("lobby-d", "run-a", "run-b")).toBeNull();
+    await expect(saves.write(interim)).rejects.toThrow("window has ended");
+    // The match it then plays is still saved as it stops, and ending the window again leaves that save.
+    await saves.write(stopped);
+    await saves.endInterim("lobby-d", "run-a");
+    expect(await saves.read("lobby-d")).toStrictEqual(stopped);
+    // The first interim save, still being written as the window ends, finds it ended.
+    const writing = Promise.withResolvers<void>();
+    hold = writing.promise;
+    const late = saves.write({ ...interim, lobbyId: "lobby-e" });
+    const refused = expect(late).rejects.toThrow("window has ended");
+    await saves.endInterim("lobby-e", "run-a");
+    writing.resolve();
+    await refused;
+    expect(await saves.read("lobby-e")).toBeNull();
+  }, 60_000);
+
+  it("settling a run's interim save returns it locked: that run can neither replace it nor end its window, while the successor saves its own", async () => {
+    const { game } = await wideMatch({ seed: 28 });
+    const saves = createMatchSaves(testFirestore().store, memoryObjects());
+    const stopped: MatchSave = { format: 1, lobbyId: "lobby-t", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
+    const interim: MatchSave = { ...stopped, interim: true };
+    // Nothing to lock yet, and another run's save is returned as it is.
+    expect(await saves.settle("lobby-t", "run-a", "run-b")).toBeNull();
+    await saves.write(interim);
+    expect(await saves.settle("lobby-t", "run-x", "run-b")).toStrictEqual(interim);
+    const last: MatchSave = { ...interim, savedAt: 2 };
+    await saves.write(last);
+    expect(await saves.settle("lobby-t", "run-a", "run-b")).toStrictEqual(last);
+    await expect(saves.write({ ...interim, savedAt: 3 })).rejects.toThrow("taken this run's interim save");
+    await expect(saves.write({ ...stopped, savedAt: 3 })).rejects.toThrow("taken this run's interim save");
+    await expect(saves.endInterim("lobby-t", "run-a")).rejects.toThrow("taken this run's interim save");
+    // A later successor settles on the same save; whichever resumes it then saves the window as its own, and may end it.
+    expect(await saves.settle("lobby-t", "run-a", "run-c")).toStrictEqual(last);
+    await saves.write({ ...interim, savedByRunId: "run-c", savedAt: 4 });
+    await saves.write({ ...interim, savedByRunId: "run-c", savedAt: 5 });
+    expect(await saves.read("lobby-t")).toStrictEqual({ ...interim, savedByRunId: "run-c", savedAt: 5 });
+    await saves.endInterim("lobby-t", "run-c");
+    expect(await saves.read("lobby-t")).toBeNull();
+    // A stop-time save is final already: settling leaves it as it is.
+    const final: MatchSave = { ...stopped, lobbyId: "lobby-u" };
+    await saves.write(final);
+    expect(await saves.settle("lobby-u", "run-a", "run-b")).toStrictEqual(final);
+    expect(await saves.read("lobby-u")).toStrictEqual(final);
+  }, 60_000);
+
+  it("refuses a save by a run the lobby no longer names as its match's owner", async () => {
+    const { game } = await wideMatch({ seed: 27 });
+    const { store } = testFirestore();
+    const saves = createMatchSaves(store, memoryObjects());
+    await store.transaction(async () => ({ result: undefined, writes: [{ op: "create", path: "lobbies/lobby-o", fields: { matchRunId: "run-b" } }] }));
+    const save: MatchSave = { format: 1, lobbyId: "lobby-o", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
+    await expect(saves.write(save)).rejects.toThrow("another run owns");
+    await expect(saves.write({ ...save, interim: true })).rejects.toThrow("another run owns");
+    await expect(saves.endInterim("lobby-o", "run-a")).rejects.toThrow("another run owns");
+    expect(await saves.read("lobby-o")).toBeNull();
+    await saves.write({ ...save, savedByRunId: "run-b", interim: true });
+    expect((await saves.read("lobby-o"))?.savedByRunId).toBe("run-b");
+  }, 60_000);
+
   it("reads no save whose bucket object is missing or altered", async () => {
     const { game } = await wideMatch({ seed: 23 });
     const objects = memoryObjects();

@@ -222,6 +222,8 @@ export interface GameOptions {
    * source of replies. Never the match log: a reply line is not a simulation input.
    */
   readonly onReply?: (seq: number, line: string) => void;
+  /** Called after each accepted nest pick, once openStart's window holds it. */
+  readonly onNestPicked?: () => void;
   /** Set only on a slot server: joins are by lobby key, never by token or colony. */
   readonly slot?: SlotAccess;
   /** The quadrants map rotation: quadrantMatchMaps() unless a test supplies one. A quadrants lobby starts only on a quadrant rotation. */
@@ -339,6 +341,7 @@ export class Game {
   private readonly onLogLine: (line: string) => void;
   private readonly onInputQueued: () => void;
   private readonly onReply: (seq: number, line: string) => void;
+  private readonly onNestPicked: () => void;
   /** Reply lines of seats whose match has not started, oldest first; its first tick or live reply hands them on. */
   private heldReplies: { readonly seq: number; readonly agentId: string; readonly line: string }[] = [];
   /**
@@ -435,6 +438,7 @@ export class Game {
     this.onLogLine = options.onLogLine ?? (() => {});
     this.onInputQueued = options.onInputQueued ?? (() => {});
     this.onReply = options.onReply ?? (() => {});
+    this.onNestPicked = options.onNestPicked ?? (() => {});
     this.slot = options.slot;
     this.quadrantMaps = options.quadrantMaps ?? quadrantMatchMaps();
     // Briefings and the rules page state a Quadrants map's own ant cap and match length before any board is drawn.
@@ -545,7 +549,9 @@ export class Game {
     }
     const retryAfterMs = this.overRate(rec);
     if (retryAfterMs !== null) return { ok: false, reason: "call_rate", retryAfterMs };
-    return this.starting?.window.pick(rec.seat.key, tileX, tileY, this.now()) ?? { ok: false, reason: "window_closed" };
+    const picked = this.starting?.window.pick(rec.seat.key, tileX, tileY, this.now()) ?? { ok: false, reason: "window_closed" };
+    if (picked.ok) this.onNestPicked();
+    return picked;
   }
 
   /**

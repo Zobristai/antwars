@@ -24,6 +24,9 @@ export const SLOT_READY_PATH = "/ready";
 /** Longest a slot owner's self-probe of its public URL waits for an answer. */
 const SLOT_PROBE_TIMEOUT_MS = 4000;
 
+/** How long after failing to save its open nest-pick window, or to end that window's interim saves, a slot server tries again. */
+const WINDOW_SAVE_RETRY_MS = 2000;
+
 /** GET /lobbies/<id>/match: any slot server resolves a lobby's slot to its instance's addresses. */
 const MATCH_ROUTE = /^\/lobbies\/([^/]+)\/match$/;
 
@@ -32,12 +35,85 @@ function cause(err: unknown): string {
   return err instanceof Error ? (err.stack ?? err.message) : String(err);
 }
 
+/** Keeps one open nest-pick window's interim save current until the window is over; every call returns at once. */
+interface WindowSaver {
+  /** The window opened, or holds another pick: save it as it is now. */
+  changed(): void;
+  /**
+   * The window is over: save it no more, and run start once no interim save of it can be resumed, so that no other
+   * server ever opens the window of a started match again.
+   */
+  over(start: () => void): void;
+  /** Starts nothing more. A step already under way finishes unreported. */
+  stop(): void;
+}
+
+/**
+ * Saves run one at a time, so they commit in the order the picks were made; changes made during a save share the next
+ * one. A failed step is reported and tried again every WINDOW_SAVE_RETRY_MS. Ending the saves waits for none under way.
+ */
+function windowSaver(steps: Record<"save" | "end", () => Promise<void>>, failed: (step: "save" | "end", err: unknown) => void): WindowSaver {
+  let dirty = false;
+  let saving = false;
+  let isOver = false;
+  let stopped = false;
+  let retry: NodeJS.Timeout | undefined;
+
+  async function save(): Promise<void> {
+    saving = true;
+    while (dirty && !isOver && !stopped) {
+      dirty = false;
+      try {
+        await steps.save();
+      } catch (err: unknown) {
+        if (isOver || stopped) break;
+        failed("save", err);
+        if (dirty) continue;
+        dirty = true;
+        retry = setTimeout(() => void save(), WINDOW_SAVE_RETRY_MS);
+        break;
+      }
+    }
+    saving = false;
+  }
+  async function end(start: () => void): Promise<void> {
+    try {
+      await steps.end();
+    } catch (err: unknown) {
+      if (stopped) return;
+      failed("end", err);
+      retry = setTimeout(() => void end(start), WINDOW_SAVE_RETRY_MS);
+      return;
+    }
+    if (!stopped) start();
+  }
+  return {
+    changed() {
+      if (isOver || stopped) return;
+      dirty = true;
+      clearTimeout(retry);
+      if (!saving) void save();
+    },
+    over(start) {
+      if (isOver || stopped) return;
+      isOver = true;
+      clearTimeout(retry);
+      void end(start);
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(retry);
+    },
+  };
+}
+
 /**
  * A deployed slot server: it plays the matches of the lobbies that take its slot,
  * and no match starts here any other way. It serves nothing but its startup probe until its
  * runner has registered, keeps itself running while its slot is active,
  * and, superseded or signalled to shut down, saves its begun match for the
- * instance that takes the slot over.
+ * instance that takes the slot over. While a match's nest-pick window is open here it is also saved
+ * when it opens and after each pick, so the picks outlive a server lost without that last save.
  */
 export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
   const { game, options } = core;
@@ -74,17 +150,70 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
    * adopted. Only such a start is saved, as only an advanced match is.
    */
   let picking: string | null = null;
+  /** The interim saves of that window; null before the first one, or when this server can save none. */
+  let windowSaves: WindowSaver | null = null;
   /** True while the operator stop's terminal tick runs, so its result is recorded as stopped, never as natural. */
   let stopping = false;
 
-  /** Finishes the open nest-pick window at closesAt, then runs its match. */
+  /**
+   * Reports that a nest-pick window cannot be saved here. An error on a server given a save store, as main.ts gives every
+   * slot server: it was meant to hand its matches over. One started without a store never was, so it logs an ordinary line.
+   */
+  function reportUnsaved(line: string): void {
+    if (wiring.saves === undefined) console.log(line);
+    else console.error(line);
+  }
+
+  /** The game's nest-pick window is open for play here: its lobby's start is this server's to save, from now. */
+  function windowOpened(lobbyId: string): void {
+    picking = lobbyId;
+    windowSaves?.stop();
+    windowSaves = null;
+    const slot = wiring.slot, revision = wiring.revision, saves = wiring.saves;
+    if (revision === undefined || saves === undefined) {
+      reportUnsaved(`antwar slot ${slot}: lobby ${lobbyId}'s nest-pick window cannot be saved: this server has no save store or revision; if it is lost or replaced, the match is not played`);
+      return;
+    }
+    /** True once the latest save committed, so the first save, a failing streak and its end are each logged once. */
+    let saved: boolean | null = null;
+    let endFailing = false;
+    windowSaves = windowSaver({
+      async save() {
+        const runId = runner?.runId;
+        if (runId === undefined) throw new Error("this server's run is not registered yet");
+        await saves.write({ format: 1, lobbyId, revision, savedByRunId: runId, tick: 0, savedAt: Date.now(), game: game.saveMatch(), spectator: null, interim: true });
+        if (saved !== true) console.log(`antwar slot ${slot}: saved lobby ${lobbyId}'s open nest-pick window; saved again after each pick`);
+        saved = true;
+      },
+      async end() {
+        const runId = runner?.runId;
+        if (runId === undefined) throw new Error("this server's run is not registered yet");
+        await saves.endInterim(lobbyId, runId);
+      },
+    }, (step, err) => {
+      if (step === "save") {
+        if (saved !== false) console.error(`antwar slot ${slot}: saving lobby ${lobbyId}'s open nest-pick window failed (retried every ${WINDOW_SAVE_RETRY_MS} ms while it is open; until then a server lost here loses its latest picks): ${cause(err)}`);
+        saved = false;
+      } else {
+        if (!endFailing) console.error(`antwar slot ${slot}: ending the interim saves of lobby ${lobbyId}'s nest-pick window failed (retried every ${WINDOW_SAVE_RETRY_MS} ms; its match starts once that succeeds): ${cause(err)}`);
+        endFailing = true;
+      }
+    });
+    windowSaves.changed();
+  }
+
+  /**
+   * Finishes the open nest-pick window at closesAt, then runs its match, once no interim save of the window can be
+   * resumed: a match begun again from its window could end rated, an idle seat's colony losing, after it was already played.
+   */
   function finishStartAt(seed: number, closesAt: number): void {
     const finishWhenClosed = (): void => {
       const remaining = closesAt - Date.now();
       // Node timers can fire before the wall-clock deadline. Keep the
       // same window and picks, and leave the retry cancellable too.
       if (remaining > 0) core.setTimer(finishWhenClosed, remaining);
-      else core.runMatch(seed, true);
+      else if (windowSaves === null) core.runMatch(seed, true);
+      else windowSaves.over(() => core.runMatch(seed, true));
     };
     core.setTimer(finishWhenClosed, Math.max(0, closesAt - Date.now()));
   }
@@ -122,7 +251,8 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
    * still waiting for a tick is answered not_applied with a retry hint. Then the match and
    * its spectator side are captured and written as one save, naming this run as the last to
    * advance it. Resolves true once the save has committed; false when no begun match runs
-   * here or the save failed, which leaves the match to end not played. Runs once: a later
+   * here or the save failed, which leaves the match to end not played, or, in its nest-pick
+   * window, to resume from that window's last interim save. Runs once: a later
    * trigger shares the first one's save.
    */
   function saveBegunMatch(trigger: "superseded" | "shutdown signal"): Promise<boolean> {
@@ -132,10 +262,12 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
       const slot = wiring.slot;
       // A begun match still in its nest-pick window is saved at tick 0, before any match stream exists.
       const start = game.openStart?.lobbyId === picking ? game.openStart : null;
+      // This save takes the place of the window's interim saves, and the match no longer starts here.
+      if (start !== null) windowSaves?.stop();
       // A server configured without a save store or revision makes no save no server could resume:
       // its open start ends here not played, as before such starts were saved.
       if (start !== null && (wiring.revision === undefined || wiring.saves === undefined)) {
-        console.log(`antwar slot ${slot}: ${trigger}; lobby ${start.lobbyId}'s nest-pick start is not saved: this server has no save store or revision`);
+        reportUnsaved(`antwar slot ${slot}: ${trigger}; lobby ${start.lobbyId}'s nest-pick start is not saved: this server has no save store or revision`);
         return false;
       }
       const seq = game.match?.seq;
@@ -157,7 +289,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
         console.log(`antwar slot ${slot}: ${trigger}; saved lobby ${lobbyId}'s match at tick ${tick}${start === null ? "" : " in its nest-pick window"} in ${Date.now() - startedAt} ms`);
         return true;
       } catch (err) {
-        console.error(`antwar slot ${slot}: ${trigger}; saving lobby ${lobbyId}'s match at tick ${tick} failed after ${Date.now() - startedAt} ms, so it is not played: ${cause(err)}`);
+        console.error(`antwar slot ${slot}: ${trigger}; saving lobby ${lobbyId}'s match at tick ${tick} failed after ${Date.now() - startedAt} ms, so ${start === null ? "it is not played" : "only its nest-pick window's last interim save, if any, can resume it"}: ${cause(err)}`);
         return false;
       }
     })();
@@ -204,7 +336,8 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             const seed = options.seed ?? randomInt(2 ** 31);
             try {
               const closesAt = game.beginLobbyStart(seed);
-              picking = game.openStart?.lobbyId ?? null;
+              const lobbyId = game.openStart?.lobbyId;
+              if (lobbyId !== undefined) windowOpened(lobbyId);
               finishStartAt(seed, closesAt);
               return true; // Accepted preparation; no state or feed exists until the deadline.
             } catch (err: unknown) {
@@ -216,7 +349,8 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             console.log(`antwar slot ${wiring.slot}: superseded while playing its begun match; answering every request 503, saving the match, then shutting down`);
             const saved = await saveBegunMatch("superseded");
             // Nothing saved (the save failed, or the match has not advanced here yet, as in its nest-pick
-            // start): the match ends here not played, as an abandoned one does.
+            // start): the match ends here not played, as an abandoned one does. Only a successor can still
+            // play it, from an interim save of its nest-pick window.
             if (!saved) {
               game.endNotPlayed();
               game.setNextStart(null);
@@ -260,7 +394,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             const start = game.activateResumedStart();
             if (start !== null) {
               // Adopted in its nest-pick window: the window, open again from now, closes once the time it had left runs out, then the match runs as after start().
-              picking = start.lobbyId;
+              windowOpened(start.lobbyId);
               console.log(`antwar slot ${wiring.slot}: lobby ${start.lobbyId} resumed in its nest-pick window; its match starts at ${new Date(start.closesAt).toISOString()}`);
               finishStartAt(start.seed, start.closesAt);
               return;
@@ -279,6 +413,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             // Answer nothing from here on: the slot's players belong to its registered instance.
             retired = true;
             core.clearTimer();
+            windowSaves?.stop();
             game.dropResumed();
             game.endNotPlayed();
             game.setNextStart(null);
@@ -356,6 +491,9 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
       return false;
     },
     begin,
+    nestPicked() {
+      windowSaves?.changed();
+    },
     matchStarted(seq) {
       advancing = seq;
     },
@@ -375,12 +513,18 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
       // match it advances; one already saving keeps that save.
       if (saving === null && retired) return;
       let deadline: NodeJS.Timeout | undefined;
-      await Promise.race([saveBegunMatch("shutdown signal"), new Promise<void>((resolve) => { deadline = setTimeout(resolve, saveWithinMs); })]);
+      await Promise.race([saveBegunMatch("shutdown signal"), new Promise<void>((resolve) => {
+        deadline = setTimeout(() => {
+          console.error(`antwar slot ${wiring.slot}: shutdown signal; the save of this server's begun match has not finished within ${saveWithinMs} ms; closing without waiting for it, so it may be lost`);
+          resolve();
+        }, saveWithinMs);
+      })]);
       clearTimeout(deadline);
     },
     close() {
       // Publishes no outcome: a restarted instance records the match as not played.
       runner?.close();
+      windowSaves?.stop();
       keepAlive?.close();
     },
   };
