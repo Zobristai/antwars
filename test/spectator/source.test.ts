@@ -159,17 +159,26 @@ it.each(["construction", "error event", "silent"])("%s startup failure falls bac
       const m = data!.subarray(k * 16, k * 16 + 16);
       return { x: m[12]!, y: mapH - m[14]!, size: [0, 4, 8].map((o) => Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!)) };
     });
-    // Each herd shows exactly its own ants, and a herd with none in the frame shows nothing.
+    // Each herd shows exactly its own ants, and a herd with none in the frame shows nothing: its mesh is off, because an
+    // enabled mesh with no instances draws its base ant. The flags alone don't make ants visible, so check opacity too.
     const herds = ants.meshes.filter((mesh) => /^(ants|soldiers|flyers-\w+)\d$/.test(mesh.name));
     expect(herds.map((mesh) => mesh.name)).toEqual(expect.arrayContaining([...next.keys()]));
     for (const mesh of herds) {
       const count = next.get(mesh.name) ?? 0;
       expect(mesh.thinInstanceCount, mesh.name).toBe(count);
-      if (count > 0) expect(mesh.isEnabled() && mesh.isVisible, `${mesh.name} shown`).toBe(true);
+      expect(mesh.isEnabled(), `${mesh.name} enabled`).toBe(count > 0);
+      if (count === 0) continue;
+      expect(mesh.isVisible, `${mesh.name} shown`).toBe(true);
+      expect(mesh.visibility, `${mesh.name} opacity`).toBeGreaterThan(0);
+      expect(mesh.material!.alpha, `${mesh.name} material opacity`).toBeGreaterThan(0);
     }
     return drawn;
   };
+  /** The meshes that would draw anything: those with instances, and any left enabled without them. */
+  const drawing = () => ants.meshes.filter((mesh) => mesh.thinInstanceCount > 0 || mesh.isEnabled()).map((mesh) => mesh.name);
   try {
+    expect(ants.meshes.length).toBeGreaterThan(0);
+    expect(drawing(), "before the first frame").toEqual([]);
     expect(created).toBe(1);
     expect(terminated).toBe(failure === "construction" ? 0 : 1);
     expect(sources).toHaveLength(2);
@@ -196,7 +205,7 @@ it.each(["construction", "error event", "silent"])("%s startup failure falls bac
       expect(panel.hidden).toBe(i >= 15);
       if (i < 15) {
         expect(frame.board).toBeNull();
-        expect(ants.meshes.every((mesh) => mesh.thinInstanceCount === 0)).toBe(true);
+        expect(drawing(), "before playback starts").toEqual([]);
       } else {
         expect(frame.board).not.toBeNull();
         expect(frame.count).toBeGreaterThan(0);
