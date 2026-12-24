@@ -35,7 +35,7 @@ describe("recording-owned physical scale", () => {
     expect(queensBox(fine)).toEqual(fineBox(referenceQueens));
   });
 
-  it("keeps the 2D home and whole-board framing of the reference board at grid scale 2", () => {
+  it("keeps the flat home and whole-board framing of the reference board at grid scale 2", () => {
     const area = { x0: 0, y0: 80, x1: 1200, y1: 700 };
     const before = new Camera(reference.mapW, reference.mapH, 1200, 800, area, referenceLane, referenceQueens);
     const after = new Camera(fine.mapW, fine.mapH, 1200, 800, area, fightLane(fine), queensBox(fine), SCALE);

@@ -1,28 +1,30 @@
 /**
- * Flyers on the 2D board: a flyer has its own look on the ground (grounded or locked out),
- * flying and hovering; an airborne flyer is drawn up the screen from its position with its
- * shadow left there. Constructed stream messages, through live and recorded Playback, both in
- * memory and encoded and decoded as the live stream and a recording carry them, joining while
- * flyers are airborne and starting again from a later snapshot as a seek does; no match is simulated. The atlas is the Graphics it is baked from, read as draw instructions.
+ * Flyers through the stream's own bytes: a flyer has its own look on the ground (grounded or locked out), flying and
+ * hovering; an airborne flyer is drawn above its position with its shadow left on the ground there. Constructed stream
+ * messages, through live and recorded Playback, both in memory and encoded and decoded as the live stream and a
+ * recording carry them, joining while flyers are airborne and starting again from a later snapshot as a seek does; no
+ * match is simulated. flyers3d.test.ts checks each look's own mesh and wing beats.
  */
-import { describe, expect, it } from "vitest";
-import { Texture, type Container, type Graphics, type Particle, type Renderer } from "pixi.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Scene } from "@babylonjs/core/scene.js";
 import {
   FLYER_STREAM_VERSION, SUB_TILE, decodeMessage, encodePublicMessage, encodeReplayMessage, type StreamAnts, type StreamFlyer,
   type StreamMessage,
 } from "../../src/live/format.ts";
 import { TICK_MS } from "../../src/live/snapshot.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
-import { Ants } from "../../web/src/ants.ts";
+import { Ants3D } from "../../web/src/board3d/ants3d.ts";
+import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { flyerOf } from "../../web/src/flyer-state.ts";
-import { AIR_LIFT_2D_LENGTHS } from "../../web/src/flyer-lift.ts";
+import { AIR_LIFT_3D_TILES } from "../../web/src/flyer-lift.ts";
 import { TeamView } from "../../web/src/team-view.ts";
 import { scale2Packets } from "../../web/capture/scale2-recording.ts";
 
 const full = decodeMessage(scale2Packets(1)[0]!).full!;
-const ANT_PX = 20, TILE_PX = 10;
-/** An airborne flyer's lift in tiles: AIR_LIFT_2D_LENGTHS ant lengths of ANT_PX at TILE_PX. */
-const LIFT = AIR_LIFT_2D_LENGTHS * ANT_PX / TILE_PX;
+/** A worker's drawn length in tiles. */
+const LENGTH = 0.5;
 /** The tick from which the cast's second set of states holds (flyerState). */
 const CHANGE = 40;
 
@@ -90,91 +92,75 @@ function messages(from: number, to: number, path: Path = "in memory"): StreamMes
   return Array.from({ length: to - from + 1 }, (_, k) => carry(message(from + k, k === 0), path));
 }
 
-/** The textures of each look, and the board each ant is drawn on: which cells it uses and where. */
-let holder: Container | null = null;
-const renderer = { resolution: 1, generateTexture: (o: { target: Container }) => ((holder = o.target), Texture.WHITE) } as unknown as Renderer;
+let engine: NullEngine, scene: Scene, ground: Ground;
+/** A copy of each instance buffer as last uploaded, not the array the board writes to. */
+const uploads = new Map<unknown, Float32Array>();
+beforeEach(() => {
+  engine = new NullEngine(); uploads.clear();
+  vi.spyOn(engine, "updateDynamicVertexBuffer").mockImplementation((buffer, data) => { uploads.set(buffer, Float32Array.from(data as Float32Array)); });
+  scene = new Scene(engine); ground = new Ground(scene, full.setup.mapW, full.setup.mapH);
+});
+afterEach(() => { scene.dispose(); engine.dispose(); });
+const board = () => new Ants3D(scene, ground, LENGTH, COLONY_RGB);
 
-/** The atlas cell a texture was cut from: its origin, in drawing units. */
-const cellOf = (t: Texture) => [t.frame.x - (t.trim?.x ?? 0), t.frame.y] as const;
-
-/** Wing membranes drawn in one atlas cell: each wing's farthest point from the body's centre line and its rearmost x, relative to the cell. */
-function wingsIn(x0: number, y0: number): { tipX: number; reach: number; minX: number }[] {
-  const fl = holder!.children[4] as Graphics;
-  type Ins = { action: string; data: { style: { color: number }; path: { shapePath: { shapePrimitives: { shape: { type: string; points?: number[] } }[] } } } };
-  const wings: { tipX: number; reach: number; minX: number }[] = [];
-  for (const ins of fl.context.instructions as unknown as Ins[]) {
-    // The membrane colour (ants.ts WING).
-    if (ins.action !== "fill" || ins.data.style.color !== 0xd6e9f5) continue;
-    for (const { shape } of ins.data.path.shapePath.shapePrimitives) {
-      const p = shape.points ?? [];
-      if (p.length < 6) continue;
-      const xs = p.filter((_, k) => k % 2 === 0), ys = p.filter((_, k) => k % 2 === 1);
-      if (Math.min(...xs) < x0 || Math.max(...xs) > x0 + 64 || Math.min(...ys) < y0 || Math.max(...ys) > y0 + 48) continue;
-      let far = 0;
-      for (let k = 1; k < ys.length; k++) if (Math.abs(ys[k]! - y0 - 24) > Math.abs(ys[far]! - y0 - 24)) far = k;
-      wings.push({ tipX: xs[far]! - x0, reach: Math.abs(ys[far]! - y0 - 24), minX: Math.min(...xs) - x0 });
-    }
-  }
-  return wings;
+const HERD: Record<Look, string> = { worker: "ants", soldier: "soldiers", ground: "flyers-landed", flying: "flyers-flying", hovering: "flyers-hovering" };
+const LOOKS = Object.keys(HERD) as Look[];
+const mesh = (name: string) => scene.getMeshByName(name) as Mesh;
+/** Each instance of a herd as uploaded: its place in tiles, its height above the ground there and its whole matrix. */
+function drawn(name: string) {
+  const m = mesh(name), data = uploads.get(m._thinInstanceDataStorage.matrixBuffer!.getBuffer())!;
+  return Array.from({ length: m.thinInstanceCount }, (_, k) => {
+    const matrix = [...data.slice(k * 16, k * 16 + 16)], x = matrix[12]!, y = ground.mapH - matrix[14]!;
+    return { x, y, lift: matrix[13]! - ground.heightAt(x, y), rotation: -Math.atan2(matrix[2]!, matrix[0]!), matrix };
+  });
 }
 
-/**
- * The look a texture's cell draws: no wings for a worker or soldier; wings folded along the body (within 8 units of
- * its centre line, back to the abdomen's end) on the ground; spread wide and swept back (tips behind the thorax,
- * at least one wing tip behind x=25) flying; spread wide and held straight out (every tip beside the thorax) hovering.
- */
-function drawnLook(t: Texture): "wingless" | "ground" | "flying" | "hovering" | "unclear" {
-  const wings = wingsIn(...cellOf(t));
-  if (wings.length === 0) return "wingless";
-  if (wings.every((w) => w.reach <= 8 && w.minX <= 10)) return "ground";
-  if (wings.every((w) => w.reach >= 9 - 0.1)) {
-    if (wings.some((w) => w.tipX < 25)) return "flying";
-    if (wings.every((w) => w.tipX >= 25)) return "hovering";
-  }
-  return "unclear";
-}
+/** An instance's length along its own x, y and z axes. */
+const sizeOf = (m: readonly number[]) => [0, 4, 8].map((o) => Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!));
+/** A herd's colours, four numbers for each instance. */
+const colours = (name: string) => [...mesh(name).getVertexBuffer("instanceColor")!.getFloatData(mesh(name).thinInstanceCount, true)!];
 
 function sample(pb: Playback, nowMs: number, frame = new Frame()): Frame {
   expect(pb.sample(nowMs, frame)).toBe(true);
   return frame;
 }
 
-/** Checks one drawn frame against the cast's states at its tick; returns each look's textures. */
-function check(ants: Ants, frame: Frame) {
-  const want = expected(frame.tick);
-  const bodies = ants.antLayer.particleChildren as Particle[];
-  const shadows = ants.shadowLayer.particleChildren as Particle[];
-  const textures = new Map<Look, Set<Texture>>();
-  const airborne: number[] = [];
+/** Checks one drawn frame against the cast's states at its tick: each ant in its look's herd, only the airborne raised, each over its shadow. */
+function check(frame: Frame): Set<Look> {
+  const want = expected(frame.tick), looks = new Set<Look>(), airborne: number[] = [], sizes: number[][] = [];
+  const next = new Map<string, number>();
   for (let i = 0; i < frame.count; i++) {
-    const look = want.get(frame.id[i]!)!;
-    const p = bodies[i]!;
-    const gx = frame.drawX?.[i] ?? frame.x[i]!, gy = frame.drawY?.[i] ?? frame.y[i]!;
-    const lifted = look === "flying" || look === "hovering";
-    expect(drawnLook(p.texture), `ant ${frame.id[i]} at tick ${frame.tick}`).toBe(look === "worker" || look === "soldier" ? "wingless" : look);
-    expect(p.x).toBeCloseTo(gx, 5);
-    if (lifted) expect(Math.abs((gy - p.y) - LIFT)).toBeLessThan(ANT_PX / TILE_PX * 2 / 28 + 1e-6);
-    else expect(p.y).toBeCloseTo(gy, 5);
-    if (lifted) airborne.push(i);
-    if (!textures.has(look)) textures.set(look, new Set());
-    textures.get(look)!.add(p.texture);
+    const look = want.get(frame.id[i]!)!, herd = `${HERD[look]}${frame.colony[i]}`, k = next.get(herd) ?? 0;
+    next.set(herd, k + 1);
+    const p = drawn(herd)[k], what = `ant ${frame.id[i]} (${look}) at tick ${frame.tick}`;
+    expect(p, what).toBeDefined();
+    expect(p!.x, what).toBeCloseTo(frame.drawX?.[i] ?? frame.x[i]!, 4);
+    expect(p!.y, what).toBeCloseTo(frame.drawY?.[i] ?? frame.y[i]!, 4);
+    if (look === "flying" || look === "hovering") {
+      expect(Math.abs(p!.lift - AIR_LIFT_3D_TILES), what).toBeLessThan(LENGTH * 2 / 28 + 1e-5);
+      airborne.push(i); sizes.push(sizeOf(p!.matrix));
+    } else expect(p!.lift, what).toBeCloseTo(0.02, 4);
+    looks.add(look);
   }
+  for (const look of LOOKS) for (const colony of [0, 1]) expect(mesh(`${HERD[look]}${colony}`).thinInstanceCount, `${look} ${colony}`).toBe(next.get(`${HERD[look]}${colony}`) ?? 0);
   // One shadow for each airborne flyer, on the ground at its position and facing its way.
-  expect(shadows.length).toBe(airborne.length);
+  const shadows = drawn("flyer-shadows");
+  expect(shadows).toHaveLength(airborne.length);
   airborne.forEach((i, k) => {
-    const gx = frame.x[i]!, gy = frame.y[i]!;
-    expect([shadows[k]!.x, shadows[k]!.y, shadows[k]!.rotation]).toEqual([
-      expect.closeTo(gx, 5), expect.closeTo(gy, 5), expect.closeTo(bodies[i]!.rotation, 5)]);
-    expect(shadows[k]!.alpha).toBe(bodies[i]!.alpha);
+    expect(shadows[k]!.x).toBeCloseTo(frame.x[i]!, 4); expect(shadows[k]!.y).toBeCloseTo(frame.y[i]!, 4);
+    expect(shadows[k]!.lift).toBeCloseTo(0.03, 4);
+    const facing = frame.drawRotation?.[i] ?? frame.rotation[i]!;
+    expect(Math.cos(shadows[k]!.rotation - facing)).toBeCloseTo(1, 5);
+    sizeOf(shadows[k]!.matrix).forEach((size, axis) => expect(size).toBeCloseTo(sizes[k]![axis]!, 5));
   });
-  return textures;
+  return looks;
 }
 
-describe("flyers on the 2D board", () => {
+describe("flyers on the board", () => {
   for (const [mode, path] of [["live", "in memory"], ["recorded", "in memory"], ["live", "live bytes"], ["recorded", "recorded bytes"]] as const) {
     it(`${mode}, ${path}: tells landed, flying and hovering flyers apart from the first frame of a join while flyers are airborne, and follows each change of state`, () => {
       const pb = new Playback({ live: mode === "live" });
-      const ants = new Ants(renderer, ANT_PX, TILE_PX);
+      const ants = board();
       const rows = messages(0, 80, path);
       let first: Frame | null = null;
       const seen = new Set<string>();
@@ -183,8 +169,7 @@ describe("flyers on the 2D board", () => {
         const f = new Frame();
         if (!pb.sample(m.tick * TICK_MS, f)) continue;
         ants.update(f);
-        const textures = check(ants, f);
-        for (const look of textures.keys()) seen.add(`${look}:${f.tick < CHANGE ? "before" : "after"}`);
+        for (const look of check(f)) seen.add(`${look}:${f.tick < CHANGE ? "before" : "after"}`);
         first ??= f;
       }
       // The first frame drawn is of the snapshot the viewer joined on, flyers already in the air.
@@ -196,55 +181,21 @@ describe("flyers on the 2D board", () => {
     });
 
     it(`${mode}, ${path}: starting again from a later snapshot, as a seek does, draws the states of that moment`, () => {
+      const ants = board();
       for (const from of [10, CHANGE + 5]) {
         const pb = new Playback({ live: mode === "live" });
-        const ants = new Ants(renderer, ANT_PX, TILE_PX);
         for (const m of messages(from, from + 30, path)) pb.push(m, m.tick * TICK_MS);
         // The first frame drawn after the seek is of its own snapshot (live: once the buffer fills).
         const f = sample(pb, mode === "live" ? (from + 30) * TICK_MS : from * TICK_MS + RENDER_DELAY_MS);
         expect(f.tick).toBe(from);
         ants.update(f);
-        check(ants, f);
+        check(f);
         const g = sample(pb, (from + 30) * TICK_MS + 60_000);
         ants.update(g);
-        check(ants, g);
+        check(g);
       }
     });
   }
-
-  it("draws each look from its own cells: flyers never from a worker's or soldier's, flying never as hovering", () => {
-    const ants = new Ants(renderer, ANT_PX, TILE_PX);
-    const looks = new Map<Look, Set<Texture>>();
-    for (const tick of [5, CHANGE + 5]) {
-      const pb = new Playback();
-      for (const m of messages(0, CHANGE + 10)) pb.push(m, m.tick * TICK_MS);
-      const f = sample(pb, tick * TICK_MS + RENDER_DELAY_MS);
-      ants.update(f);
-      for (const [look, set] of check(ants, f)) for (const t of set) (looks.get(look) ?? looks.set(look, new Set()).get(look)!).add(t);
-    }
-    const all = [...looks.keys()];
-    expect(all.sort()).toEqual(["flying", "ground", "hovering", "soldier", "worker"]);
-    for (const a of all) for (const b of all) if (a !== b) {
-      for (const t of looks.get(a)!) expect(looks.get(b)!.has(t), `${a} shares a texture with ${b}`).toBe(false);
-    }
-  });
-
-  it("cycles three flying and two hovering wing shapes on consecutive walk beats", () => {
-    const pb = new Playback(), ants = new Ants(renderer, ANT_PX, TILE_PX);
-    for (const m of messages(0, 18)) pb.push(m, m.tick * TICK_MS);
-    for (const [id, frames] of [[6, 3], [7, 2]] as const) {
-      const shapes = new Set<string>(), lifts = new Set<number>();
-      for (const ms of [900, 990, 1080]) {
-        const f = sample(pb, ms + RENDER_DELAY_MS), i = f.id.indexOf(id);
-        ants.update(f);
-        const p = ants.antLayer.particleChildren[i]!;
-        shapes.add(JSON.stringify(wingsIn(...cellOf(p.texture))));
-        lifts.add(f.y[i]! - p.y);
-      }
-      expect(shapes.size).toBe(frames);
-      expect(lifts.size).toBeGreaterThan(1);
-    }
-  });
 
   it("draws workers and soldiers exactly as a message without flyers draws them", () => {
     const pb = new Playback(), plain = new Playback();
@@ -253,14 +204,36 @@ describe("flyers on the 2D board", () => {
       plain.push(message(m.tick, m.full !== null, false), m.tick * TICK_MS);
     }
     const f = sample(pb, 20 * TICK_MS + RENDER_DELAY_MS), g = sample(plain, 20 * TICK_MS + RENDER_DELAY_MS);
-    const a = new Ants(renderer, ANT_PX, TILE_PX), b = new Ants(renderer, ANT_PX, TILE_PX);
-    a.update(f); b.update(g);
-    expect(b.shadowLayer.particleChildren.length).toBe(0);
-    const want = expected(f.tick);
-    for (let i = 0; i < f.count; i++) {
-      if (!["worker", "soldier"].includes(want.get(f.id[i]!)!)) continue;
-      const p = (a.antLayer.particleChildren as Particle[])[i]!, q = (b.antLayer.particleChildren as Particle[])[i]!;
-      expect([cellOf(p.texture), p.x, p.y, p.rotation, p.tint, p.alpha]).toEqual([cellOf(q.texture), q.x, q.y, q.rotation, q.tint, q.alpha]);
+    const ants = board(), herds = ["ants0", "ants1", "soldiers0", "soldiers1"];
+    const ids = new Set(CAST.filter((a) => !a.flyer).map((a) => a.id));
+    // Without flyer states the stream's flyers are drawn as workers, so compare the cast's own workers and soldiers.
+    const bodies = (frame: Frame) => {
+      ants.update(frame);
+      const next = new Map<string, number>(), out: { id: number; matrix: number[]; colour: number[] }[] = [];
+      for (let i = 0; i < frame.count; i++) {
+        const look = flyerOf(frame, i) ? null : frame.caste[i] === 1 ? "soldiers" : "ants";
+        if (look === null) continue;
+        const herd = `${look}${frame.colony[i]}`, k = next.get(herd) ?? 0;
+        next.set(herd, k + 1);
+        if (ids.has(frame.id[i]!)) out.push({ id: frame.id[i]!, matrix: drawn(herd)[k]!.matrix, colour: colours(herd).slice(k * 4, k * 4 + 4) });
+      }
+      return out;
+    };
+    const withFlyers = bodies(f);
+    expect(mesh("flyer-shadows").thinInstanceCount).toBeGreaterThan(0);
+    expect(withFlyers).toHaveLength(ids.size);
+    expect(bodies(g)).toEqual(withFlyers);
+    expect(mesh("flyer-shadows").thinInstanceCount).toBe(0);
+    expect(herds.reduce((n, name) => n + mesh(name).thinInstanceCount, 0)).toBe(g.count);
+  });
+
+  it("bobs a flying and a hovering flyer above its place", () => {
+    const pb = new Playback(), ants = board();
+    for (const m of messages(0, 18)) pb.push(m, m.tick * TICK_MS);
+    for (const herd of ["flyers-flying0", "flyers-hovering1"]) {
+      const lifts = new Set<number>();
+      for (const ms of [900, 990, 1080]) { ants.update(sample(pb, ms + RENDER_DELAY_MS)); lifts.add(drawn(herd)[0]!.lift); }
+      expect(lifts.size, herd).toBeGreaterThan(1);
     }
   });
 
@@ -275,12 +248,12 @@ describe("flyers on the 2D board", () => {
     expect(out.count).toBe(f.count - 1);
     expect([...out.id.subarray(0, out.count)]).not.toContain(1);
     for (let i = 0; i < out.count; i++) expect(flyerOf(out, i)).toEqual(castFlyer(CAST.find((a) => a.id === out.id[i])!, f.tick));
-    const ants = new Ants(renderer, ANT_PX, TILE_PX);
+    const ants = board();
     ants.update(out);
-    check(ants, out);
+    check(out);
   });
 
-  it("keeps a biting flyer's look and lift: its body and head are both drawn up the screen from its position", () => {
+  it("keeps a biting flyer's look and lift: its body is drawn above its position, its head biting", () => {
     // The flyer flying (colony 0) bites the hoverer (colony 1) beside it, each tick, in the air.
     const fight = (tick: number): StreamMessage => {
       const m = message(tick, tick === 0);
@@ -292,20 +265,21 @@ describe("flyers on the 2D board", () => {
     };
     const pb = new Playback();
     for (let t = 0; t < 30; t++) pb.push(fight(t), t * TICK_MS);
-    const ants = new Ants(renderer, ANT_PX, TILE_PX);
+    const ants = board();
     let posed = 0;
     for (let at = 5 * TICK_MS; at < 25 * TICK_MS; at += 20) {
       const f = sample(pb, at + RENDER_DELAY_MS);
       ants.update(f);
-      const i = [...f.id.subarray(0, f.count)].indexOf(6);
-      const drawn = ants.antLayer.particleChildren as Particle[];
-      const body = drawn[i]!, head = drawn[f.count + i]!;
-      expect(drawnLook(body.texture)).toBe("flying");
-      if (head.alpha === 0) continue;
+      const [body] = drawn("flyers-flying0");
+      expect(mesh("flyers-flying0").thinInstanceCount).toBe(1);
+      const jaw = mesh("flyers-flying0").getVertexBuffer("aBite")!.getFloatData(1, true)![0]!;
+      const head = mesh("flyers-flying0").getVertexBuffer("aHead")!.getFloatData(2, true)!;
+      if (jaw === 0 && head[0] === 0 && head[1] === 0) continue;
       posed++;
-      const shadow = (ants.shadowLayer.particleChildren as Particle[]).find((s) => Math.abs(s.x - f.x[i]!) < 1e-6 && Math.abs(s.y - f.y[i]!) < 1e-6);
+      const i = [...f.id.subarray(0, f.count)].indexOf(6);
+      const shadow = drawn("flyer-shadows").find((s) => Math.abs(s.x - f.x[i]!) < 1e-4 && Math.abs(s.y - f.y[i]!) < 1e-4);
       expect(shadow).toBeDefined();
-      expect(head.y).toBeLessThan(shadow!.y - LIFT / 2);
+      expect(body!.lift).toBeGreaterThan(shadow!.lift + AIR_LIFT_3D_TILES / 2);
     }
     expect(posed).toBeGreaterThan(0);
   });

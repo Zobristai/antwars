@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { Texture, type Renderer } from "pixi.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { decodeMessage, SUB_TILE, type StreamMessage, type StreamSetup } from "../../src/live/format.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
-import { Ants } from "../../web/src/ants.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { Ground, COLONY_RGB } from "../../web/src/board3d/ground.ts";
 import { Bites } from "../../web/src/bite.ts";
@@ -16,7 +14,7 @@ const seed = decodeMessage(scale2Packets(1)[0]!).full!;
 type Point = readonly [number, number];
 const rect = [10, 10, 4, 4] as const;
 const corner: readonly Point[] = [[9.998046875, 10.00390625], [10.00390625, 9.998046875], [18, 2], [19, 2], [19, 2]];
-const phone2d = 1.4128728414442702, phone3d = 1.575799979790192;
+const phoneLength = 1.575799979790192;
 const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const occupied = ([x, y]: Point) => x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3];
 
@@ -48,12 +46,11 @@ function position(pb: Playback, at: number) {
   expect(pb.sample(at + RENDER_DELAY_MS, f)).toBe(true);
   return { raw: [f.x[0]!, f.y[0]!] as Point, draw: [f.drawX![0]!, f.drawY![0]!] as Point, facing: f.drawRotation![0]!, walk: f.walk[0]! };
 }
-interface BodySample { at: number; raw: Point; positions: readonly Point[]; overrides: readonly boolean[] }
+interface BodySample { at: number; raw: Point; position: Point; override: boolean }
 function bodies(rows: readonly StreamMessage[], fps: number): BodySample[] {
-  const renderer = { resolution: 1, generateTexture: () => Texture.WHITE } as unknown as Renderer;
   const engine = new NullEngine(), scene = new Scene(engine);
   const setup = rows[0]!.full!.setup;
-  const ants = new Ants(renderer, phone2d * 10, 10), ants3d = new Ants3D(scene, new Ground(scene, setup.mapW, setup.mapH), phone3d, COLONY_RGB);
+  const ants3d = new Ants3D(scene, new Ground(scene, setup.mapW, setup.mapH), phoneLength, COLONY_RGB);
   const pb = new Playback(), f = new Frame(), result: BodySample[] = [];
   let next = 0;
   try {
@@ -61,32 +58,30 @@ function bodies(rows: readonly StreamMessage[], fps: number): BodySample[] {
       const at = k * 1000 / fps, now = at + RENDER_DELAY_MS;
       while (next < rows.length && rows[next]!.tick * 100 <= now + 1e-7) { const row = rows[next++]!; pb.push(row, row.tick * 100); }
       expect(pb.sample(now, f)).toBe(true);
-      ants.update(f); ants3d.update(f);
-      const p = ants.antLayer.particleChildren[0]!, m = (scene.getMeshByName("ants0") as Mesh)._thinInstanceDataStorage.matrixData!;
-      const bites2 = Reflect.get(ants, "bites") as Bites, bites3 = Reflect.get(ants3d, "bites") as Bites;
-      result.push({ at: f.renderMs, raw: [f.x[0]!, f.y[0]!], positions: [[p.x, p.y], [m[12]!, setup.mapH - m[14]!]],
-        overrides: [bites2.bodyPosition(0, phone2d, "2d") !== null, bites3.bodyPosition(0, phone3d, "3d") !== null] });
+      ants3d.update(f);
+      const m = (scene.getMeshByName("ants0") as Mesh)._thinInstanceDataStorage.matrixData!;
+      const bites = Reflect.get(ants3d, "bites") as Bites;
+      result.push({ at: f.renderMs, raw: [f.x[0]!, f.y[0]!], position: [m[12]!, setup.mapH - m[14]!],
+        override: bites.bodyPosition(0, phoneLength) !== null });
     }
     return result;
   } finally { scene.dispose(); engine.dispose(); }
 }
 
 for (const fps of [30, 60]) describe(`${fps} fps legal terrain position`, () => {
-  for (const kind of ["water", "rock"] as const) it(`progresses through a quantized ${kind} corner on actual particles and matrices`, () => {
+  for (const kind of ["water", "rock"] as const) it(`progresses through a quantized ${kind} corner on the drawn matrices`, () => {
     const terrain = { mapId: "ground-fixture", mapName: "Ground fixture", water: kind === "water" ? [rect] : [], rocks: kind === "rock" ? [[...rect, 1] as const] : [] };
     const rows = recording(corner, terrain), original = structuredClone(rows), samples = bodies(rows, fps);
     let moved = 0;
     for (let k = 0; k < samples.length; k++) {
       const s = samples[k]!;
-      for (let model = 0; model < 2; model++) {
-        const p = s.positions[model]!;
-        expect(occupied(p)).toBe(false);
-        expect(dist(p, s.raw)).toBeLessThanOrEqual(0.5);
-        if (k) { const step = dist(p, samples[k - 1]!.positions[model]!); expect(step).toBeLessThanOrEqual(0.5); if (step > 1e-6) moved++; }
-      }
+      const p = s.position;
+      expect(occupied(p)).toBe(false);
+      expect(dist(p, s.raw)).toBeLessThanOrEqual(0.5);
+      if (k) { const step = dist(p, samples[k - 1]!.position); expect(step).toBeLessThanOrEqual(0.5); if (step > 1e-6) moved++; }
     }
     expect(moved).toBeGreaterThan(100);
-    expect(samples.at(-1)!.positions[0]![0]).toBeCloseTo(19, 5);
+    expect(samples.at(-1)!.position[0]).toBeCloseTo(19, 5);
     expect(rows).toEqual(original);
   });
 
@@ -100,14 +95,15 @@ for (const fps of [30, 60]) describe(`${fps} fps legal terrain position`, () => 
           y: Uint16Array.from([10.5, tick < 18 ? 10.5 : 3].map(v => Math.round(v * SUB_TILE))), heading: Uint8Array.of(tick < 15 ? 0 : 128, 0),
           colony: Uint8Array.of(0, 1), agent: Int16Array.of(-1, -1), caste: Uint8Array.of(0, 0), carrying: Uint8Array.of(0, 0) } };
     });
-    const samples = bodies(rows, fps), transitions = [0, 0];
-    for (let k = 1; k < samples.length; k++) for (let model = 0; model < 2; model++) {
+    const samples = bodies(rows, fps);
+    let transitions = 0;
+    for (let k = 1; k < samples.length; k++) {
       const a = samples[k - 1]!, b = samples[k]!;
-      expect(dist(b.positions[model]!, b.raw)).toBeLessThanOrEqual(0.5);
-      expect(dist(a.positions[model]!, b.positions[model]!)).toBeLessThanOrEqual(0.5);
-      if (a.overrides[model] !== b.overrides[model]) transitions[model]!++;
+      expect(dist(b.position, b.raw)).toBeLessThanOrEqual(0.5);
+      expect(dist(a.position, b.position)).toBeLessThanOrEqual(0.5);
+      if (a.override !== b.override) transitions++;
     }
-    expect(transitions[0]).toBeGreaterThanOrEqual(2); expect(transitions[1]).toBeGreaterThanOrEqual(2);
+    expect(transitions).toBeGreaterThanOrEqual(2);
   });
 });
 
