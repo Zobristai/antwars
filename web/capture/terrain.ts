@@ -26,7 +26,7 @@ import { type Area } from "../src/board3d/view.ts";
 import { boardPixelCheck, boundedReady } from "./page-polish.ts";
 import { WaterMask } from "../src/terrain.ts";
 import { BlankPrimaryBoardError, settle3DBoard } from "./colony-scale.ts";
-import { requireBoard } from "./board-page.ts";
+import { boardStill, requireBoard } from "./board-page.ts";
 import { RECORDING_DIR, WEB_DIR, checkRenderer, launchBrowser, servePage, type ClientPage, type OpenOptions } from "./browser.ts";
 
 /** An honest simulation snapshot, not a manufactured history. No inputs or agent joins. */
@@ -455,7 +455,7 @@ async function main(): Promise<void> {
                 } catch (error) {
                   if (!(error instanceof BlankPrimaryBoardError)) throw error;
                   const file = `${sceneStem}-${shotStage}-${width}-${view}-${phase}-blank-${attempt}.png`;
-                  writeFileSync(join(out, file), await client.page.screenshot());
+                  writeFileSync(join(out, file), await boardStill(client.page, {}));
                   const geometry = await client.page.evaluate(() => {
                     const rect = (element: Element | null) => element ? { x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height } : null;
                     const canvas = document.querySelector("canvas");
@@ -482,9 +482,8 @@ async function main(): Promise<void> {
                 const rockCentres = (fixture.full!.setup.terrain?.rocks ?? []).map(([x, y, w, h]): [number, number] => [x + w / 2, y + h / 2]);
                 const rocks = phase === "after" ? { centres: rockCentres, pixels: (await samplePixels(client, rockCentres, "tile")).pixels } : undefined;
                 const file = `${sceneStem}-${shotStage}-${width}-${view}-${phase}.png`;
-                writeFileSync(join(out, file), await client.page.screenshot());
-                // An older build can reload onto its 2D board at any point before here.
-                await requireBoard(client.page);
+                // An older build can reload onto its 2D board at any point before here; then nothing is written.
+                writeFileSync(join(out, file), await boardStill(client.page, {}));
                 const value: CapturedView = { file, scenario, fixtureQueens: fixture.full!.setup.queens, scene, projection, fixtureTick: fixture.tick, frame: frame!, paint, camera, layout, outside, boundary, ring };
                 shots.push({ name: captureName, status: "rendered", attempt, sourceStage, shotStage, phase, dist, recording: name, streamVersion,
                   fixtureProjection: phase === "before" ? "water-only baseline projection; all non-rock state retained" : "unchanged candidate snapshot",
