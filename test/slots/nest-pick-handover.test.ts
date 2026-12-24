@@ -249,8 +249,11 @@ describe("a begun match handed over in its nest-pick window, through real slot s
     const t = await world();
     const owner = await ownerInWindow(t);
     // The owner's last beat was its begin, so the newcomer takes the slot once 300 ms have passed.
+    // Its adoption waits until the save is read here: once adopted, it saves the window as its own in that save's place.
+    const settleAdoption = t.holdAdoption();
     const successor = await slotServer(t, "successor", { staleMs: 300 });
     const save = await startSave(t, owner.ownerRun);
+    settleAdoption(true);
     // The owner saved without asking its feed for a spectator side, and started no match.
     expect(owner.owner.told).toEqual(["lobbySeated"]);
     expect(owner.owner.server.game.match).toBeNull();
