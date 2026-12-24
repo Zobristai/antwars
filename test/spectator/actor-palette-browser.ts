@@ -1,12 +1,12 @@
 /**
- * Local rendered palette regression: four backgrounds × two boards × two sizes.
+ * Local rendered palette regression: four backgrounds × two sizes.
  * Run after build:web: node --import ./src/ts-resolve.mjs test/spectator/actor-palette-browser.ts
  * ACTOR_BROWSER=webkit requires that engine; it never falls back to Chromium.
  * Pixel gates detect missing ink/backing, not perceptual hue equivalence or the
  * palette choice. Retained stills need visual inspection. No real joins.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, webkit } from "playwright-core";
 import { encodePublicMessage } from "../../src/live/format.ts";
@@ -14,17 +14,12 @@ import { SpectatorRecorder } from "../../src/live/model.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
 import { RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { CHROMIUM_FLAGS, HEADLESS_SHELL, openClient, RECORDING_DIR } from "../../web/capture/browser.ts";
+import { colonyTint } from "../../web/src/colony-palette.ts";
 import { actorPaletteFixture, PALETTE_BACKGROUNDS, PALETTE_POOL, contrast, inQuad, rgb, rgbDistance } from "./actor-palette-fixture.ts";
 
-// Read the current literals rather than importing the DOM renderer graph into
-// Node. The paired unit test checks these mappings using the actual exports.
-const source = (name: string) => readFileSync(new URL(`../../web/src/${name}`, import.meta.url), "utf8");
-const paletteBlock = /const AGENT_HUES = \[([\s\S]*?)\] as const/.exec(source("squads.ts"));
-const colonyBlock = /COLONY_TINT = \[([^\]]+)\]/.exec(source("ants.ts"));
-assert(paletteBlock && colonyBlock, "palette literals must retain their declared shape");
-const colours = (text: string) => [...text.matchAll(/0x[0-9a-f]+/gi)].map(m => rgb(Number(m[0])));
-const hues = colours(paletteBlock[1]!), colonyHues = colours(colonyBlock[1]!);
-assert.equal(hues.length, 8); assert.equal(colonyHues.length, 2);
+// Every agent shows its colony's colour (squads.ts agentShade); the fixture's first four agents are colony 0's, the rest colony 1's.
+const colonyHues = [colonyTint(0), colonyTint(1)].map(rgb);
+const hues = Array.from({ length: 8 }, (_, i) => colonyHues[i < 4 ? 0 : 1]!);
 const engine = process.env.ACTOR_BROWSER ?? "chromium";
 assert(engine === "chromium" || engine === "webkit");
 const out = process.env.ACTOR_OUTPUT ?? "out/actor-palette";
@@ -33,7 +28,7 @@ mkdirSync(RECORDING_DIR, { recursive: true });
 const browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({
   executablePath: HEADLESS_SHELL, args: [...CHROMIUM_FLAGS, "--disable-dev-shm-usage"],
 });
-const results: { board: string; width: number; background: string; ground: number[]; [key: string]: unknown }[] = [];
+const results: { width: number; background: string; ground: number[]; [key: string]: unknown }[] = [];
 try {
   for (const background of PALETTE_BACKGROUNDS) {
     const state = actorPaletteFixture(background);
@@ -42,13 +37,13 @@ try {
     writeFileSync(join(RECORDING_DIR, `${recording}.bin`), packMessages([
       encodePublicMessage({ ...recorder.initial(), full: recorder.initialFull() }),
     ]));
-    for (const board of ["2d", "3d"] as const) for (const [width, height] of [[1920, 1080], [390, 844]] as const) {
-      const client = await openClient(browser, { recording, width, height, board, tilt: false });
+    for (const [width, height] of [[1920, 1080], [390, 844]] as const) {
+      const client = await openClient(browser, { recording, width, height });
       try {
-        assert.equal(client.info.rendererName.toLowerCase().includes("babylon"), board === "3d", "actual selected renderer");
+        assert(client.info.rendererName.toLowerCase().includes("babylon"), "actual selected renderer");
         await client.setOptions({ markLabels: true });
         await client.advance(RENDER_DELAY_MS + 600);
-        // A ready 3D client may still be compiling its first materials. Exercise
+        // A ready client may still be compiling its first materials. Exercise
         // six drawn frames and guard actual ground pixels, not overlay presence.
         let frame = await client.frame(true);
         for (let i = 0; i < 5; i++) { await client.advance(16); frame = await client.frame(true); }
@@ -69,7 +64,7 @@ try {
           assert(p[0] >= 8 && p[0] < width - 8 && p[1] >= 8 && p[1] < height - 8, "whole actor sample inside viewport");
         }
         assert.equal(measured.markers.length, 8);
-        if (measured.labels.length !== 8) await client.page.screenshot({ path: join(out, `${engine}-${board}-${width}-${background}-missing-labels.png`) });
+        if (measured.labels.length !== 8) await client.page.screenshot({ path: join(out, `${engine}-3d-${width}-${background}-missing-labels.png`) });
         assert.equal(measured.labels.length, 8, `all eight count labels visible; found ${measured.labels.map(l => l.id)}`);
         for (const label of measured.labels) {
           // The board draws the count; caste "any" has no icon, so the figure stands alone.
@@ -80,7 +75,7 @@ try {
             assert(inQuad(p, measured.pool), `label ${label.id} must actually sit entirely over water: ${JSON.stringify({ point: p, pool: measured.pool })}`);
           }
         }
-        const stem = `${engine}-${board}-${width}-${background}`;
+        const stem = `${engine}-3d-${width}-${background}`;
         const screenshot = join(out, `${stem}.png`);
         const foreground = await client.page.screenshot({ path: screenshot });
         // Same camera, same paused time, actual underlying rendered surface.
@@ -130,16 +125,16 @@ try {
             backingContrast: contrast(ink, backing), bareSurfaceContrast: contrast(ink, underlying) };
         });
         assert.deepEqual(client.errors, [], "page/console errors");
-        const result = { engine, board, width, height, background, renderer: client.info.rendererName,
+        const result = { engine, width, height, background, renderer: client.info.rendererName,
           ground: measured.ground, frame, labels: measured.labels, diagnostics, screenshot };
         results.push(result);
         console.log(`${stem}: PASS (${diagnostics.length} rendered regions)`);
       } finally { await client.close(); }
     }
   }
-  assert.equal(results.length, 16, "complete local background matrix");
+  assert.equal(results.length, 8, "complete local background matrix");
   for (const result of results.filter(r => r.background !== "neutral")) {
-    const neutral = results.find(r => r.board === result.board && r.width === result.width && r.background === "neutral")!;
+    const neutral = results.find(r => r.width === result.width && r.background === "neutral")!;
     assert(rgbDistance(result.ground, neutral.ground) > 1, `${result.background} must actually change the rendered surface`);
   }
 } finally {

@@ -1,5 +1,5 @@
 // browser.ts's readers for boardArea() and frameTimes(): the client's own member where the build has it, else the
-// 9c689f1 HUD's rule (ui/deck/hud.ts 230-235, ui/hud.ts 703-708) and the .aw-frametimes readout.
+// 9c689f1 deck's rule (ui/deck/hud.ts 230-235) and the .aw-frametimes readout.
 import type { BrowserContext } from "playwright-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addCaptureReaders } from "../../web/capture/browser.ts";
@@ -28,20 +28,14 @@ describe("capture readers", () => {
     expect(r.frameTimes()).toBe("frame 4.0 ms");
   });
 
-  it("read an older 3D build's deck window below its legend", async () => {
+  it("read an older build's deck window below its legend", async () => {
     const r = await readers({}, { ".d1-window": { left: 12, top: 100, right: 788, bottom: 500 }, ".d1-legend": { left: 0, top: 90, right: 800, bottom: 140 } });
     expect(r.boardArea()).toEqual({ x0: 12, y0: 140, x1: 788, y1: 500 });
   });
 
-  it("read an older 2D or no-board build's window less its lane", async () => {
-    const r = await readers({}, { ".d2-window": { left: 0, top: 60, right: 800, bottom: 560 }, ".d2-lane": { left: 0, top: 520, right: 800, bottom: 560 } });
-    expect(r.boardArea()).toEqual({ x0: 0, y0: 60, x1: 800, y1: 520 });
-  });
-
-  it("fall back to the whole screen as the HUDs do", async () => {
+  it("fall back to the whole screen as the deck does", async () => {
     const collapsed = { left: 0, top: 0, right: 800, bottom: 0 };
     expect((await readers({}, { ".d1-window": collapsed, ".d1-legend": collapsed })).boardArea()).toEqual({ x0: 0, y0: 0, x1: 800, y1: 600 });
-    expect((await readers({}, { ".d2-window": collapsed, ".d2-lane": collapsed })).boardArea()).toEqual({ x0: 0, y0: 0, x1: 800, y1: 600 });
     expect((await readers({}, {})).boardArea()).toEqual({ x0: 0, y0: 0, x1: 800, y1: 600 });
   });
 
@@ -51,7 +45,7 @@ describe("capture readers", () => {
   });
 
   it("fail without window.__antwar rather than read the page", async () => {
-    const r = await readers(undefined, { ".d2-window": { left: 0, top: 0, right: 9, bottom: 9 } });
+    const r = await readers(undefined, { ".d1-window": { left: 0, top: 0, right: 9, bottom: 9 } });
     expect(() => r.boardArea()).toThrow(TypeError);
     expect(() => r.frameTimes()).toThrow(TypeError);
   });

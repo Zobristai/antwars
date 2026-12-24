@@ -5,7 +5,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { chromium, webkit, type Page } from "playwright-core";
-import { unpackMessages } from "../../src/live/snapshot.ts";
+import { decodeMessage, encodeMessage } from "../../src/live/format.ts";
+import { requireBoard } from "../../web/capture/board-page.ts";
+import { scale2Packets, storedHistory, storedRecording } from "../../web/capture/scale2-recording.ts";
 
 export type Box = { x: number; y: number; width: number; height: number };
 export type Target = { label: string; box: Box; visible: boolean; centerHits: boolean; interceptedByEntry: boolean };
@@ -68,26 +70,26 @@ export async function measurePortraitFit(page: Page): Promise<PortraitFit> {
 
 async function capture() {
   const root = resolve(import.meta.dirname, "../.."), dist = resolve(root, "web/dist");
-  const replayId = "2026-10-15T18-00-00-000Z-2";
-  const bytes = readFileSync(resolve(root, "web/public/replays/agents.bin"));
-  const messages = unpackMessages(bytes).slice(0, 20);
+  const packets = scale2Packets(1801), stored = storedRecording(packets), messages = packets.slice(0, 20).map(packet => encodeMessage(decodeMessage(packet)));
+  const lobbyId = "00000000-0000-4000-8000-000000000001";
   const fixtures: Record<string, unknown> = {
-    "/matches": { matches: [{ id: replayId }], nextPageToken: null },
-    "/live/replays": { replays: [] }, "/live/status": { kind: "playing", match: 1 },
     "/watch/catalog": { matches: [], lobbies: [] },
+    [`/watch/status/${lobbyId}`]: { lobbyId, delaySeconds: 0, playbackFinished: false },
+    [`/watch/ratings/${stored.id}`]: { ratings: [] },
   };
   const responses = new Set<import("node:http").ServerResponse>();
   const server = createServer((req, res) => {
     const path = new URL(req.url!, "http://localhost").pathname;
     if (req.method !== "GET") { res.writeHead(405); res.end(); return; }
-    if (path === "/live/current") {
+    if (path === `/watch/live/${lobbyId}`) {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
       responses.add(res); req.on("close", () => responses.delete(res));
       for (const message of messages) res.write(`data: ${deflateRawSync(message).toString("base64")}\n\n`);
       return;
     }
     if (path in fixtures) { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(fixtures[path])); return; }
-    if (path === `/replays/${replayId}`) { res.writeHead(200, { "Content-Type": "application/octet-stream" }); res.end(bytes); return; }
+    const history = storedHistory(path, stored);
+    if (history) { res.writeHead(200, { "Content-Type": history.type }); res.end(history.body); return; }
     const file = resolve(dist, `.${path === "/" ? "/index.html" : path}`);
     if (!file.startsWith(`${dist}/`) || !existsSync(file)) { res.writeHead(404); res.end(); return; }
     let data = readFileSync(file);
@@ -100,35 +102,33 @@ async function capture() {
   const origin = `http://127.0.0.1:${address.port}`;
   const engine = process.env.PORTRAIT_ENGINE === "webkit" ? "webkit" : "chromium";
   const output: { engine: string; startedAt: string; fixture: string; scenes: unknown[]; problems: string[]; finishedAt?: string } = {
-    engine, startedAt: new Date().toISOString(), fixture: "Synthetic live SSE / named stored replay using locked historical agents.bin; not genuine live or real server storage", scenes: [], problems: [],
+    engine, startedAt: new Date().toISOString(), fixture: "Synthetic live SSE / named stored replay, both of a generated recording; not genuine live or real server storage", scenes: [], problems: [],
   };
   let browser;
   try {
     browser = await (engine === "webkit" ? webkit.launch({ headless: true }) : chromium.launch({ executablePath: process.env.CHROME_PATH || "/opt/chrome-for-testing/chrome-linux64/chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-swiftshader"] }));
-    for (const board of ["2d", "3d"] as const) for (const mode of ["live", "replay"] as const) {
+    for (const mode of ["live", "replay"] as const) {
       const context = await browser.newContext({ viewport: { width: 393, height: 659 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
       const errors: string[] = [];
       await context.route("**/*", route => route.request().url().startsWith(`${origin}/`) && route.request().method() === "GET" ? route.continue() : route.abort());
       const page = await context.newPage(); page.on("pageerror", e => errors.push(String(e)));
       try {
-        await page.goto(`${origin}/?${mode === "replay" ? "replay&" : ""}board=${board}`, { waitUntil: "domcontentloaded" });
-        await page.waitForFunction(() => !!(window as any).__antwar, { timeout: 30000 });
-        const ready = await page.evaluate(() => (window as any).__antwar.ready);
+        await page.goto(`${origin}/?${mode === "replay" ? `replay=${stored.id}` : `watch=1&lobby=${lobbyId}`}`, { waitUntil: "domcontentloaded" });
+        const ready = await requireBoard(page);
         await page.evaluate(() => document.fonts.ready);
-        if (board === "2d") await page.waitForSelector(".d2-btn-board", { state: "attached" });
         await page.waitForTimeout(1300);
         const snapshots: PortraitFit[] = [];
         for (let i = 0; i < 3; i++) { snapshots.push(await measurePortraitFit(page)); await page.waitForTimeout(250); }
         const problems = snapshots.flatMap(portraitFit => portraitFitProblems(portraitFit));
         for (const snapshot of snapshots.slice(1)) problems.push(...portraitMovement(snapshots[0]!, snapshot));
         const visible = snapshots[0]!.targets.filter(target => target.visible).map(target => target.label);
-        if (board === "3d" && !String(ready.rendererName).includes("babylon")) problems.push("3D renderer unavailable");
         await page.evaluate(() => { window.scrollTo(200, 200); for (const node of [document.documentElement, document.body]) node.scrollTo(200, 200); });
         const afterScroll = await measurePortraitFit(page); problems.push(...portraitFitProblems(afterScroll));
+        await requireBoard(page);
         problems.push(...errors);
-        output.scenes.push({ board, mode, ready, snapshots, afterScroll, problems });
-        output.problems.push(...problems.map(problem => `${board}/${mode}: ${problem}`));
-        console.log(board, mode, JSON.stringify({ visible, landmarks: snapshots[0]!.landmarks, problems }));
+        output.scenes.push({ mode, ready, snapshots, afterScroll, problems });
+        output.problems.push(...problems.map(problem => `${mode}: ${problem}`));
+        console.log(mode, JSON.stringify({ visible, landmarks: snapshots[0]!.landmarks, problems }));
       } finally { await context.close(); }
     }
   } finally {

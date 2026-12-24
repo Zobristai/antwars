@@ -85,12 +85,12 @@ describe("spectator capture watch navigation", () => {
       expect(source.split("\n")[line]).toContain("watch=1");
       expect(source.split("\n").slice(line + 1, line + 3).join("\n")).toContain("await assertNoRetiredChrome(page)");
     }
-    expect(source).toContain('for (const mode of ["2d", "3d", "boardless"] as const)');
+    expect(source).toContain('for (const mode of ["3d", "boardless"] as const)');
     expect(source).toContain('world.advance(selected.untilReleaseMs() - 1)');
     expect(source).toMatch(/Rated board\/player state appeared before its 300-second floor"\);\s*await withResultTiming\(page, world, selected, "public-rated-attached", resultTimings, \(\) => selected\.play\(\)\);/);
     expect(source).toMatch(/Revoked invite admitted a new live request"\);\s*world\.advance\(privateMatch\.untilReleaseMs\(\) - 1\);\s*await withResultTiming\(page, world, privateMatch, "private-attached-revoked", resultTimings, \(\) => privateMatch\.play\(\)\);/);
     expect(source).not.toContain('world.advance(301000)');
-    for (const assertion of ["Rated board/player state appeared before its 300-second floor", "Selected playback reloaded while its slot was reused", "Private match appeared in public discovery", "Revoked invite admitted a new live request", "Private recording opened without an invite", "Requested 3D fell back to another renderer"]) {
+    for (const assertion of ["Rated board/player state appeared before its 300-second floor", "Selected playback reloaded while its slot was reused", "Private match appeared in public discovery", "Revoked invite admitted a new live request", "Private recording opened without an invite", "The board started on another renderer"]) {
       expect(source).toContain(assertion);
     }
     expect(source).not.toMatch(/force\s*:\s*true|closeSelectedLobbyDialog|name:\s*["']Close["']/);
