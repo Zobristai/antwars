@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -32,41 +32,72 @@ function message(tick: number): StreamMessage {
   };
 }
 
-it("keeps live sizes through the last bite and fade, including a recovered soldier death", () => {
+it("keeps live sizes through the last bite, the fade and a changed order, and follows a new ant length", () => {
   const playback = new Playback(), frame = new Frame();
   const engine = new NullEngine(), scene = new Scene(engine);
   const ground = new Ground(scene, full.setup.mapW, full.setup.mapH);
   const ants3d = new Ants3D(scene, ground, 0.5, COLONY_RGB);
   const mesh = (name: string) => scene.getMeshByName(name) as Mesh;
+  // What the graphics card would hold: a copy of each instance buffer as it is uploaded, not the array the board writes to.
+  const uploads = new Map<unknown, Float32Array>();
+  vi.spyOn(engine, "updateDynamicVertexBuffer").mockImplementation((buffer, data) => { uploads.set(buffer, Float32Array.from(data as Float32Array)); });
+  /** Each body's length along its own x, y and z axes, y negative on its back, from the matrices uploaded since the last call. */
+  const sizes = (name: string) => {
+    const herd = mesh(name), buffer = herd._thinInstanceDataStorage.matrixBuffer!.getBuffer(), m = uploads.get(buffer);
+    expect(m, `${name} uploaded`).toBeDefined();
+    uploads.delete(buffer);
+    return Array.from({ length: herd.thinInstanceCount }, (_, i) => [0, 4, 8].map((axis) => {
+      const o = 16 * i + axis;
+      return Math.hypot(m![o]!, m![o + 1]!, m![o + 2]!) * (axis === 4 ? Math.sign(m![o + 1]!) : 1);
+    }));
+  };
+  const expectSizes = (name: string, want: readonly number[]) => {
+    const got = sizes(name);
+    expect(got).toHaveLength(want.length);
+    want.forEach((length, i) => [Math.abs(length), length, Math.abs(length)].forEach((axis, k) => expect(got[i]![k], `${name} ${i} ${"xyz"[k]}`).toBeCloseTo(axis, 5)));
+  };
   const draw = (tick: number) => {
     playback.push(message(tick), tick * TICK_MS);
     expect(playback.sample(tick * TICK_MS + RENDER_DELAY_MS, frame)).toBe(true);
     ants3d.update(frame);
   };
+  const worker = 0.5, soldier = worker * SOLDIER_SCALE;
   try {
     draw(0);
-    const soldier3d = mesh("soldiers0").thinInstanceGetWorldMatrices()[0]!.m[5]!;
-    const worker3d = mesh("ants0").thinInstanceGetWorldMatrices()[0]!.m[5]!;
-    expect(soldier3d).toBe(worker3d * SOLDIER_SCALE);
+    expectSizes("soldiers0", [soldier, soldier]);
+    expectSizes("ants0", [worker]);
 
+    // The last bite: soldier 2 is still on its feet, the other two lie on their backs.
     draw(1);
     expect(frame.corpses.map(c => [c.antId, c.caste])).toEqual([[2, 1], [3, 0], [4, 1]]);
-    const herd = mesh("corpses0");
-    // Babylon caches world matrices across frames. Read the actual updated instance buffer.
-    const scales = () => Array.from({ length: herd.thinInstanceCount }, (_, i) => herd._thinInstanceDataStorage.matrixData![16 * i + 5]);
-    expect(scales()).toEqual([soldier3d, -worker3d, -soldier3d]);
+    expectSizes("corpses0", [soldier, -worker, -soldier]);
 
     draw(2);
-    const colours = herd.getVertexBuffer("instanceColor")!.getFloatData(herd.thinInstanceCount, true)!;
-    expect(colours[3]).toBeCloseTo(0.9 * (1 - TICK_MS / CORPSE_FADE_MS));
-    expect(scales()).toEqual([-soldier3d, -worker3d, -soldier3d]);
+    const herd = mesh("corpses0");
+    const alpha = () => herd.getVertexBuffer("instanceColor")!.getFloatData(herd.thinInstanceCount, true)![3];
+    expect(alpha()).toBeCloseTo(0.9 * (1 - TICK_MS / CORPSE_FADE_MS));
+    expectSizes("corpses0", [-soldier, -worker, -soldier]);
     const top = Math.max(...Array.from(herd.getVerticesData("position")!).filter((_, i) => i % 3 === 1));
-    expect(herd._thinInstanceDataStorage.matrixData![13]! - top * soldier3d).toBeGreaterThan(ground.heightAt(3, 3));
+    expect(herd._thinInstanceDataStorage.matrixData![13]! - top * soldier).toBeGreaterThan(ground.heightAt(3, 3));
 
-    // Same herd and count: a changed order alone must refresh each body's size.
+    // Same herd, count and time: a changed order alone must upload each body's size again.
     frame.corpses.push(frame.corpses.shift()!);
     ants3d.update(frame);
-    expect(scales()).toEqual([-worker3d, -soldier3d, -soldier3d]);
+    expectSizes("corpses0", [-worker, -soldier, -soldier]);
+
+    // Later in the fade they are fainter, never smaller.
+    for (const ageMs of [CORPSE_FADE_MS / 2, CORPSE_FADE_MS - 1]) {
+      frame.corpses = frame.corpses.map(c => ({ ...c, ageMs }));
+      ants3d.update(frame);
+      expect(alpha()).toBeCloseTo(0.9 * (1 - ageMs / CORPSE_FADE_MS));
+      expectSizes("corpses0", [-worker, -soldier, -soldier]);
+    }
+
+    // The page gives the ants a new length when its layout changes. The dead take it with the living.
+    ants3d.lengthTiles = 2 * worker;
+    ants3d.update(frame);
+    expectSizes("ants1", [2 * worker]);
+    expectSizes("corpses0", [-2 * worker, -2 * soldier, -2 * soldier]);
   } finally { scene.dispose(); engine.dispose(); }
 });
 

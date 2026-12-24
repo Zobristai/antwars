@@ -62,14 +62,16 @@ function sample(pb: Playback, time: number, frame = new Frame()): Frame {
 }
 
 for (const fps of [30, 60]) for (const moving of [false, true]) describe(`${fps}fps ${moving ? "moving pivot" : "stationary"} terminal retargets`, () => {
-  it("removes alternating body shaking without hiding final bites in the drawn matrices", () => {
+  // The ants' length in tiles depends on the page's size. At half a tile the attacker must lean its body toward each
+  // victim; at one tile its head alone reaches.
+  it.each([0.5, 1])("removes alternating body shaking without hiding final bites in the drawn matrices, at ant length %s", length => {
     const rows = messages(Array.from({ length: 40 }, (_, i) => i % 2 ? -20 : 20), moving);
     const original = structuredClone(rows), pb = new Playback(), f = new Frame();
-    const engine = new NullEngine(), scene = new Scene(engine), length = 1;
+    const engine = new NullEngine(), scene = new Scene(engine);
     const ants3d = new Ants3D(scene, new Ground(scene, full.setup.mapW, full.setup.mapH), length, COLONY_RGB);
     const bites = new Bites();
     let previous: { at: number; rotation: number; x: number; y: number } | undefined;
-    let next = 0, terminalFrames = 0, contactFrames = 0, maximumSteadyDegrees = 0, maximumRate = 0;
+    let next = 0, terminalFrames = 0, contactFrames = 0, maximumSteadyDegrees = 0, maximumRate = 0, maximumLean = 0;
     try {
       for (let k = 0; k <= (rows.length - 1) * TICK_MS * fps / 1000; k++) {
         const at = k * 1000 / fps;
@@ -93,6 +95,8 @@ for (const fps of [30, 60]) for (const moving of [false, true]) describe(`${fps}
         if (f.tick > 0 && f.tick <= 40) expect(pose).not.toBeNull(); else expect(pose).toBeNull();
         const x = (position?.x ?? f.x[0]!) - f.x[0]!, y = (position?.y ?? f.y[0]!) - f.y[0]!;
         expect(Math.hypot(x, y)).toBeLessThanOrEqual(BITE_BODY_REACH + 1e-8);
+        expect(matrix[12]! - f.x[0]!).toBeCloseTo(x, 4);
+        expect(full.setup.mapH - matrix[14]! - f.y[0]!).toBeCloseTo(y, 4);
         if (pose) {
           expect(Math.hypot(pose.headOffset, pose.headSideOffset)).toBeLessThanOrEqual(BITE_HEAD_REACH + 1e-8);
           if (pose.contacting) {
@@ -113,12 +117,14 @@ for (const fps of [30, 60]) for (const moving of [false, true]) describe(`${fps}
         if (f.renderMs >= 400 && f.renderMs < 4000) {
           maximumSteadyDegrees = Math.max(maximumSteadyDegrees, Math.abs(delta(0, heading)) * 180 / Math.PI);
           expect(Math.abs(delta(0, heading))).toBeLessThan(0.002);
+          maximumLean = Math.max(maximumLean, Math.hypot(matrix[12]! - f.x[0]!, full.setup.mapH - matrix[14]! - f.y[0]!));
         }
         previous = { at: f.renderMs, rotation: heading, x, y };
       }
-      expect(terminalFrames).toBeGreaterThan(100); expect(contactFrames).toBeGreaterThan(0);
+      expect(terminalFrames).toBeGreaterThan(100);
+      if (length === 0.5) expect(maximumLean).toBeGreaterThan(0.1); else expect(contactFrames).toBeGreaterThan(0);
       expect(rows).toEqual(original);
-      console.log("synthetic actual renderer terminal chain", { fps, moving, terminalFrames, contactFrames, maximumSteadyDegrees, maximumRate });
+      console.log("synthetic actual renderer terminal chain", { fps, moving, length, terminalFrames, contactFrames, maximumSteadyDegrees, maximumRate, maximumLean });
     } finally { scene.dispose(); engine.dispose(); }
   });
 });
