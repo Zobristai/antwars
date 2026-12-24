@@ -88,6 +88,7 @@ export const HOUSE_LABELS: Readonly<Record<string, HouseLabel>> = Object.freeze(
   "gemini-4-neon-high": label("Gemini 4 Neon", "high"),
   "gemini-4-neon-xhigh": label("Gemini 4 Neon", "xhigh"),
   "gemini-helium-high": label("Gemini Helium", "high", "standard"),
+  "subq-savant-1-5-high": label("SubQ Savant 1.5", "high", "standard"),
   "mistral-large-latest": label("Mistral Large", null, null),
   "abliterated-model-large": label("Abliterated GLM-5.2", "max", "standard"),
   "abliterated-model": label("Abliterated Model", "high", "standard"),
