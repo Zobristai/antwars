@@ -36,8 +36,8 @@ const saves: MatchSaves = {
       remainingMs: game.phase === "start" ? game.start.remainingMs : null })}\n`);
   },
   read: (lobbyId) => store.read(lobbyId),
-  takeInterim: (lobbyId, savedByRunId, byRunId) => store.takeInterim(lobbyId, savedByRunId, byRunId),
-  dropInterim: (lobbyId, savedByRunId) => store.dropInterim(lobbyId, savedByRunId),
+  settle: (lobbyId, savedByRunId, byRunId) => store.settle(lobbyId, savedByRunId, byRunId),
+  endInterim: (lobbyId, savedByRunId) => store.endInterim(lobbyId, savedByRunId),
 };
 const server = await startServer({
   port: 0, host: "127.0.0.1", dataDir: tempDir(), mcpConfig: TEST_MCP_CONFIG, startPickWindowMs: 60_000,

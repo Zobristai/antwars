@@ -164,48 +164,59 @@ describe("handover save store", () => {
     expect(await saves.read("lobby-i")).toStrictEqual(interim(5, "run-b"));
   }, 60_000);
 
-  it("removes only the named run's interim save", async () => {
+  it("a run that ends its window leaves no interim save to resume, and stores none after it, not even one already being written", async () => {
     const { game } = await wideMatch({ seed: 26 });
-    const saves = createMatchSaves(testFirestore().store, memoryObjects());
+    const bucket = memoryObjects();
+    let hold: Promise<void> | null = null;
+    const saves = createMatchSaves(testFirestore().store, { get: bucket.get, async put(name, body) { await hold; await bucket.put(name, body); } });
     const stopped: MatchSave = { format: 1, lobbyId: "lobby-d", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
-    await saves.dropInterim("lobby-d", "run-a");
-    await saves.write({ ...stopped, interim: true });
-    await saves.dropInterim("lobby-d", "run-b");
-    expect(await saves.read("lobby-d")).toStrictEqual({ ...stopped, interim: true });
-    await saves.dropInterim("lobby-d", "run-a");
+    const interim: MatchSave = { ...stopped, interim: true };
+    await saves.write(interim);
+    await saves.endInterim("lobby-d", "run-a");
     expect(await saves.read("lobby-d")).toBeNull();
+    expect(await saves.settle("lobby-d", "run-a", "run-b")).toBeNull();
+    await expect(saves.write(interim)).rejects.toThrow("window has ended");
+    // The match it then plays is still saved as it stops, and ending the window again leaves that save.
     await saves.write(stopped);
-    await saves.dropInterim("lobby-d", "run-a");
+    await saves.endInterim("lobby-d", "run-a");
     expect(await saves.read("lobby-d")).toStrictEqual(stopped);
+    // The first interim save, still being written as the window ends, finds it ended.
+    const writing = Promise.withResolvers<void>();
+    hold = writing.promise;
+    const late = saves.write({ ...interim, lobbyId: "lobby-e" });
+    const refused = expect(late).rejects.toThrow("window has ended");
+    await saves.endInterim("lobby-e", "run-a");
+    writing.resolve();
+    await refused;
+    expect(await saves.read("lobby-e")).toBeNull();
   }, 60_000);
 
-  it("once a successor takes a run's interim save, that run can neither replace nor remove it, while the successor saves its own", async () => {
+  it("settling a run's interim save returns it locked: that run can neither replace it nor end its window, while the successor saves its own", async () => {
     const { game } = await wideMatch({ seed: 28 });
     const saves = createMatchSaves(testFirestore().store, memoryObjects());
     const stopped: MatchSave = { format: 1, lobbyId: "lobby-t", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
     const interim: MatchSave = { ...stopped, interim: true };
-    // Nothing to take yet, and another run's save is not taken.
-    await saves.takeInterim("lobby-t", "run-a", "run-b");
-    expect(await saves.read("lobby-t")).toBeNull();
+    // Nothing to lock yet, and another run's save is returned as it is.
+    expect(await saves.settle("lobby-t", "run-a", "run-b")).toBeNull();
     await saves.write(interim);
-    await saves.takeInterim("lobby-t", "run-x", "run-b");
-    await saves.write({ ...interim, savedAt: 2 });
-    await saves.takeInterim("lobby-t", "run-a", "run-b");
+    expect(await saves.settle("lobby-t", "run-x", "run-b")).toStrictEqual(interim);
+    const last: MatchSave = { ...interim, savedAt: 2 };
+    await saves.write(last);
+    expect(await saves.settle("lobby-t", "run-a", "run-b")).toStrictEqual(last);
     await expect(saves.write({ ...interim, savedAt: 3 })).rejects.toThrow("taken this run's interim save");
     await expect(saves.write({ ...stopped, savedAt: 3 })).rejects.toThrow("taken this run's interim save");
-    await saves.dropInterim("lobby-t", "run-a");
-    expect(await saves.read("lobby-t")).toStrictEqual({ ...interim, savedAt: 2 });
-    // A later successor may take the same save; whichever resumes it then saves the window as its own, and may remove that.
-    await saves.takeInterim("lobby-t", "run-a", "run-c");
+    await expect(saves.endInterim("lobby-t", "run-a")).rejects.toThrow("taken this run's interim save");
+    // A later successor settles on the same save; whichever resumes it then saves the window as its own, and may end it.
+    expect(await saves.settle("lobby-t", "run-a", "run-c")).toStrictEqual(last);
     await saves.write({ ...interim, savedByRunId: "run-c", savedAt: 4 });
     await saves.write({ ...interim, savedByRunId: "run-c", savedAt: 5 });
     expect(await saves.read("lobby-t")).toStrictEqual({ ...interim, savedByRunId: "run-c", savedAt: 5 });
-    await saves.dropInterim("lobby-t", "run-c");
+    await saves.endInterim("lobby-t", "run-c");
     expect(await saves.read("lobby-t")).toBeNull();
-    // A stop-time save is final already: taking leaves it as it is.
+    // A stop-time save is final already: settling leaves it as it is.
     const final: MatchSave = { ...stopped, lobbyId: "lobby-u" };
     await saves.write(final);
-    await saves.takeInterim("lobby-u", "run-a", "run-b");
+    expect(await saves.settle("lobby-u", "run-a", "run-b")).toStrictEqual(final);
     expect(await saves.read("lobby-u")).toStrictEqual(final);
   }, 60_000);
 
@@ -217,6 +228,7 @@ describe("handover save store", () => {
     const save: MatchSave = { format: 1, lobbyId: "lobby-o", revision: "r1", savedByRunId: "run-a", tick: 0, savedAt: 1, game: game.saveMatch(), spectator: null };
     await expect(saves.write(save)).rejects.toThrow("another run owns");
     await expect(saves.write({ ...save, interim: true })).rejects.toThrow("another run owns");
+    await expect(saves.endInterim("lobby-o", "run-a")).rejects.toThrow("another run owns");
     expect(await saves.read("lobby-o")).toBeNull();
     await saves.write({ ...save, savedByRunId: "run-b", interim: true });
     expect((await saves.read("lobby-o"))?.savedByRunId).toBe("run-b");

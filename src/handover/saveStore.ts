@@ -4,7 +4,7 @@ import { SPECTATOR_SAVE_META_BYTES, type SpectatorSave } from "../live/handover.
 import { lobbyPath } from "../lobby/lobbies.js";
 import { createGcsInputStore } from "../records/input-store.js";
 import { createGcsReplayStore } from "../replays/store.js";
-import type { Fields, Store } from "../store/firestore.js";
+import type { Fields, Store, TransactionRead } from "../store/firestore.js";
 import { decodeGameSave, encodeGameSave, type GameSave } from "./matchSave.js";
 
 /** One handover save of a lobby's begun match. */
@@ -28,19 +28,23 @@ export interface MatchSave {
 export interface MatchSaves {
   /**
    * All-or-nothing; rejects on any failure. Refused once the lobby names another run as its match's owner, or once
-   * another run has taken this run's interim save; an interim save is also refused once the same run's stop-time save
-   * is stored. Otherwise it replaces the lobby's latest save.
+   * another run has settled on this run's interim save; an interim save is also refused once the same run's window has
+   * ended or its stop-time save is stored. Otherwise it replaces the lobby's latest save.
    */
   write(save: MatchSave): Promise<void>;
   read(lobbyId: string): Promise<MatchSave | null>;      // latest complete save, digests verified, or null
   /**
-   * Settles which save of that run a successor, byRunId, may resume: if the lobby's latest is an interim one by
-   * savedByRunId, that run can neither replace nor remove it from now on. Any other latest save stays as it is. The next
-   * read returns what was settled; a later successor may take the same save again.
+   * The save of that run a successor, byRunId, may resume: read as latest complete save, and, if it is an interim one by
+   * savedByRunId, locked in the same transaction, so that run can neither replace it nor end its window from then on.
+   * Repeating it, by this or a later successor, returns the same locked save.
    */
-  takeInterim(lobbyId: string, savedByRunId: string, byRunId: string): Promise<void>;
-  /** Removes the lobby's latest save if it is an interim save by that run which no successor has taken; any other save stays. */
-  dropInterim(lobbyId: string, savedByRunId: string): Promise<void>;
+  settle(lobbyId: string, savedByRunId: string, byRunId: string): Promise<MatchSave | null>;
+  /**
+   * That run's nest-pick window is over and its match is about to start: once this commits, no interim save by that run is
+   * read, settled or stored again, not even one still being written. Refused, as write is, once another run owns the
+   * match or has settled on this run's interim save: that run plays the match.
+   */
+  endInterim(lobbyId: string, savedByRunId: string): Promise<void>;
 }
 
 /** The bulky parts of a save: objects in the private record-input bucket. */
@@ -73,6 +77,36 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
  * one. No bucket: write rejects.
  */
 export function createMatchSaves(store: Store, objects: SaveObjects | undefined): MatchSaves {
+  /** The save a manifest names, once every object it lists is read and its digest verified; null otherwise. */
+  async function load(fields: Fields | null): Promise<MatchSave | null> {
+    if (fields === null || fields.format !== "1") return null;
+    if (objects === undefined) throw new Error("match saves need ANTWAR_RECORD_INPUT_BUCKET");
+    const game = JSON.parse(fields.game ?? "null") as ObjectEntry;
+    const parts = fields.spectatorParts ? JSON.parse(fields.spectatorParts) as (ObjectEntry & { name: string })[] : null;
+    const entries = [game, ...(parts ?? [])];
+    const bodies = await Promise.all(entries.map(async entry => {
+      const body = await objects.get(entry.object);
+      return body !== null && body.byteLength === entry.bytes && sha256(body) === entry.sha256 ? body : null;
+    }));
+    if (bodies.some(body => body === null)) return null;
+    return {
+      format: 1, lobbyId: fields.lobbyId!, revision: fields.revision!, savedByRunId: fields.savedByRunId!,
+      tick: Number(fields.tick), savedAt: Number(fields.savedAt), game: decodeGameSave(bodies[0]!),
+      spectator: parts === null ? null : { meta: fields.spectatorMeta ?? "", parts: new Map(parts.map((part, i) => [part.name, bodies[i + 1]!])) },
+      ...(fields.interim === "true" ? { interim: true as const } : {}),
+    };
+  }
+
+  /** The lobby's manifest, read in a transaction storing something of that run's; throws once the match is another run's to play. */
+  async function ownManifest(read: TransactionRead, lobbyId: string, runId: string): Promise<Fields | null> {
+    const path = manifestPath(lobbyId), lobby = lobbyPath(lobbyId);
+    const docs = await read([path, lobby]);
+    const existing = docs.get(path) ?? null, owner = docs.get(lobby)?.matchRunId;
+    if (owner && owner !== runId) throw new Error("another run owns the lobby's match");
+    if (existing?.takenBy && existing.savedByRunId === runId) throw new Error("another run has taken this run's interim save");
+    return existing;
+  }
+
   return {
     async write(save) {
       if (objects === undefined) throw new Error("match saves need ANTWAR_RECORD_INPUT_BUCKET");
@@ -101,58 +135,41 @@ export function createMatchSaves(store: Store, objects: SaveObjects | undefined)
         interim: save.interim === true ? "true" : "",
         takenBy: "",
       };
-      const path = manifestPath(save.lobbyId), lobby = lobbyPath(save.lobbyId);
+      const path = manifestPath(save.lobbyId);
       await store.transaction(async read => {
-        const docs = await read([path, lobby]);
-        const existing = docs.get(path) ?? null, owner = docs.get(lobby)?.matchRunId;
-        if (owner && owner !== save.savedByRunId) throw new Error("another run owns the lobby's match");
-        if (existing?.takenBy && existing.savedByRunId === save.savedByRunId) throw new Error("another run has taken this run's interim save");
+        const existing = await ownManifest(read, save.lobbyId, save.savedByRunId);
         if (save.interim === true && existing !== null && existing.savedByRunId === save.savedByRunId && existing.interim !== "true") {
-          throw new Error("this run's stop-time save is already stored");
+          throw new Error("this run's window has ended or its stop-time save is already stored");
         }
         return { result: undefined, writes: [{ op: existing === null ? "create" : "update", path, fields }] };
       });
     },
 
     async read(lobbyId) {
-      if (!ID.test(lobbyId)) return null;
-      const fields = await store.get(manifestPath(lobbyId));
-      if (fields === null || fields.format !== "1") return null;
-      if (objects === undefined) throw new Error("match saves need ANTWAR_RECORD_INPUT_BUCKET");
-      const game = JSON.parse(fields.game ?? "null") as ObjectEntry;
-      const parts = fields.spectatorParts ? JSON.parse(fields.spectatorParts) as (ObjectEntry & { name: string })[] : null;
-      const entries = [game, ...(parts ?? [])];
-      const bodies = await Promise.all(entries.map(async entry => {
-        const body = await objects.get(entry.object);
-        return body !== null && body.byteLength === entry.bytes && sha256(body) === entry.sha256 ? body : null;
-      }));
-      if (bodies.some(body => body === null)) return null;
-      return {
-        format: 1, lobbyId: fields.lobbyId!, revision: fields.revision!, savedByRunId: fields.savedByRunId!,
-        tick: Number(fields.tick), savedAt: Number(fields.savedAt), game: decodeGameSave(bodies[0]!),
-        spectator: parts === null ? null : { meta: fields.spectatorMeta ?? "", parts: new Map(parts.map((part, i) => [part.name, bodies[i + 1]!])) },
-        ...(fields.interim === "true" ? { interim: true as const } : {}),
-      };
+      return ID.test(lobbyId) ? load(await store.get(manifestPath(lobbyId))) : null;
     },
 
-    async takeInterim(lobbyId, savedByRunId, byRunId) {
+    async settle(lobbyId, savedByRunId, byRunId) {
       if (!ID.test(lobbyId) || !ID.test(byRunId)) throw new Error("invalid lobby or run id");
       const path = manifestPath(lobbyId);
-      await store.transaction(async read => {
+      // The objects a manifest names never change, so what is loaded is the very save this transaction locked.
+      return load(await store.transaction<Fields | null>(async read => {
         const existing = (await read([path])).get(path) ?? null;
         const take = existing !== null && existing.interim === "true" && existing.savedByRunId === savedByRunId;
-        return { result: undefined, writes: take ? [{ op: "update", path, fields: { takenBy: byRunId } }] : [] };
-      });
+        return { result: existing, writes: take ? [{ op: "update", path, fields: { takenBy: byRunId } }] : [] };
+      }));
     },
 
-    async dropInterim(lobbyId, savedByRunId) {
-      if (!ID.test(lobbyId)) throw new Error("invalid lobby id");
+    async endInterim(lobbyId, savedByRunId) {
+      if (!ID.test(lobbyId) || !ID.test(savedByRunId)) throw new Error("invalid lobby or run id");
       const path = manifestPath(lobbyId);
       await store.transaction(async read => {
-        const existing = (await read([path])).get(path) ?? null;
-        const drop = existing !== null && existing.interim === "true" && existing.savedByRunId === savedByRunId && !existing.takenBy;
-        // Its objects stay in the bucket, as every save's do; without the manifest nothing reads them.
-        return { result: undefined, writes: drop ? [{ op: "delete", path }] : [] };
+        const existing = await ownManifest(read, lobbyId, savedByRunId);
+        if (existing !== null && existing.savedByRunId === savedByRunId && existing.interim !== "true") return { result: undefined, writes: [] };
+        // A manifest that is no save, written even over none: an interim save still being written then finds the window ended.
+        // The objects of the saves it replaces stay in the bucket, as every save's do.
+        const ended = { format: "ended", lobbyId, savedByRunId, interim: "", takenBy: "" };
+        return { result: undefined, writes: [{ op: existing === null ? "create" : "update", path, fields: ended }] };
       });
     },
   };

@@ -24,7 +24,7 @@ export const SLOT_READY_PATH = "/ready";
 /** Longest a slot owner's self-probe of its public URL waits for an answer. */
 const SLOT_PROBE_TIMEOUT_MS = 4000;
 
-/** How long after a failed save, or removal, of its open nest-pick window's interim save a slot server tries again. */
+/** How long after failing to save its open nest-pick window, or to end that window's interim saves, a slot server tries again. */
 const WINDOW_SAVE_RETRY_MS = 2000;
 
 /** GET /lobbies/<id>/match: any slot server resolves a lobby's slot to its instance's addresses. */
@@ -35,54 +35,71 @@ function cause(err: unknown): string {
   return err instanceof Error ? (err.stack ?? err.message) : String(err);
 }
 
-/** Keeps one open nest-pick window's interim save current; every call returns at once. */
+/** Keeps one open nest-pick window's interim save current until the window is over; every call returns at once. */
 interface WindowSaver {
   /** The window opened, or holds another pick: save it as it is now. */
   changed(): void;
-  /** The window ended here: remove its save, so a match this server then loses is never begun again from the window. */
-  ended(): void;
+  /**
+   * The window is over: save it no more, and run start once no interim save of it can be resumed, so that no other
+   * server ever opens the window of a started match again.
+   */
+  over(start: () => void): void;
   /** Starts nothing more. A step already under way finishes unreported. */
   stop(): void;
 }
 
 /**
- * Runs one step at a time, so saves commit in the order the picks were made; changes made during a save share the
- * next one. A failed step is reported and tried again every WINDOW_SAVE_RETRY_MS until it succeeds or a later one
- * takes its place.
+ * Saves run one at a time, so they commit in the order the picks were made; changes made during a save share the next
+ * one. A failed step is reported and tried again every WINDOW_SAVE_RETRY_MS. Ending the saves waits for none under way.
  */
-function windowSaver(steps: Record<"save" | "remove", () => Promise<void>>, failed: (step: "save" | "remove", err: unknown) => void): WindowSaver {
-  let next: "save" | "remove" | null = null;
-  let running = false;
+function windowSaver(steps: Record<"save" | "end", () => Promise<void>>, failed: (step: "save" | "end", err: unknown) => void): WindowSaver {
+  let dirty = false;
+  let saving = false;
+  let isOver = false;
   let stopped = false;
   let retry: NodeJS.Timeout | undefined;
 
-  async function run(): Promise<void> {
-    running = true;
-    while (next !== null && !stopped) {
-      const step = next;
-      next = null;
+  async function save(): Promise<void> {
+    saving = true;
+    while (dirty && !isOver && !stopped) {
+      dirty = false;
       try {
-        await steps[step]();
+        await steps.save();
       } catch (err: unknown) {
-        if (stopped) break;
-        failed(step, err);
-        if (next !== null) continue;
-        next = step;
-        retry = setTimeout(() => void run(), WINDOW_SAVE_RETRY_MS);
+        if (isOver || stopped) break;
+        failed("save", err);
+        if (dirty) continue;
+        dirty = true;
+        retry = setTimeout(() => void save(), WINDOW_SAVE_RETRY_MS);
         break;
       }
     }
-    running = false;
+    saving = false;
   }
-  function request(step: "save" | "remove"): void {
-    if (stopped) return;
-    next = step;
-    clearTimeout(retry);
-    if (!running) void run();
+  async function end(start: () => void): Promise<void> {
+    try {
+      await steps.end();
+    } catch (err: unknown) {
+      if (stopped) return;
+      failed("end", err);
+      retry = setTimeout(() => void end(start), WINDOW_SAVE_RETRY_MS);
+      return;
+    }
+    if (!stopped) start();
   }
   return {
-    changed: () => request("save"),
-    ended: () => request("remove"),
+    changed() {
+      if (isOver || stopped) return;
+      dirty = true;
+      clearTimeout(retry);
+      if (!saving) void save();
+    },
+    over(start) {
+      if (isOver || stopped) return;
+      isOver = true;
+      clearTimeout(retry);
+      void end(start);
+    },
     stop() {
       stopped = true;
       clearTimeout(retry);
@@ -141,7 +158,6 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
   /** The game's nest-pick window is open for play here: its lobby's start is this server's to save, from now. */
   function windowOpened(lobbyId: string): void {
     picking = lobbyId;
-    // Any earlier window's lobby has ended, so nothing reads a save of it that is still to be removed.
     windowSaves?.stop();
     windowSaves = null;
     const slot = wiring.slot, revision = wiring.revision, saves = wiring.saves;
@@ -151,7 +167,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
     }
     /** True once the latest save committed, so the first save, a failing streak and its end are each logged once. */
     let saved: boolean | null = null;
-    let removalFailing = false;
+    let endFailing = false;
     windowSaves = windowSaver({
       async save() {
         const runId = runner?.runId;
@@ -160,30 +176,35 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
         if (saved !== true) console.log(`antwar slot ${slot}: saved lobby ${lobbyId}'s open nest-pick window; saved again after each pick`);
         saved = true;
       },
-      async remove() {
-        // Without a run nothing was saved.
-        if (runner !== null) await saves.dropInterim(lobbyId, runner.runId);
+      async end() {
+        const runId = runner?.runId;
+        if (runId === undefined) throw new Error("this server's run is not registered yet");
+        await saves.endInterim(lobbyId, runId);
       },
     }, (step, err) => {
       if (step === "save") {
         if (saved !== false) console.error(`antwar slot ${slot}: saving lobby ${lobbyId}'s open nest-pick window failed (retried every ${WINDOW_SAVE_RETRY_MS} ms while it is open; until then a server lost here loses its latest picks): ${cause(err)}`);
         saved = false;
       } else {
-        if (!removalFailing) console.error(`antwar slot ${slot}: removing the save of lobby ${lobbyId}'s ended nest-pick window failed (retried every ${WINDOW_SAVE_RETRY_MS} ms): ${cause(err)}`);
-        removalFailing = true;
+        if (!endFailing) console.error(`antwar slot ${slot}: ending the interim saves of lobby ${lobbyId}'s nest-pick window failed (retried every ${WINDOW_SAVE_RETRY_MS} ms; its match starts once that succeeds): ${cause(err)}`);
+        endFailing = true;
       }
     });
     windowSaves.changed();
   }
 
-  /** Finishes the open nest-pick window at closesAt, then runs its match. */
+  /**
+   * Finishes the open nest-pick window at closesAt, then runs its match, once no interim save of the window can be
+   * resumed: a match begun again from its window could end rated, an idle seat's colony losing, after it was already played.
+   */
   function finishStartAt(seed: number, closesAt: number): void {
     const finishWhenClosed = (): void => {
       const remaining = closesAt - Date.now();
       // Node timers can fire before the wall-clock deadline. Keep the
       // same window and picks, and leave the retry cancellable too.
       if (remaining > 0) core.setTimer(finishWhenClosed, remaining);
-      else core.runMatch(seed, true);
+      else if (windowSaves === null) core.runMatch(seed, true);
+      else windowSaves.over(() => core.runMatch(seed, true));
     };
     core.setTimer(finishWhenClosed, Math.max(0, closesAt - Date.now()));
   }
@@ -232,7 +253,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
       const slot = wiring.slot;
       // A begun match still in its nest-pick window is saved at tick 0, before any match stream exists.
       const start = game.openStart?.lobbyId === picking ? game.openStart : null;
-      // This save takes the place of the window's interim saves; a window already ended keeps removing its own.
+      // This save takes the place of the window's interim saves, and the match no longer starts here.
       if (start !== null) windowSaves?.stop();
       // A server configured without a save store or revision makes no save no server could resume:
       // its open start ends here not played, as before such starts were saved.
@@ -383,6 +404,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             // Answer nothing from here on: the slot's players belong to its registered instance.
             retired = true;
             core.clearTimer();
+            windowSaves?.stop();
             game.dropResumed();
             game.endNotPlayed();
             game.setNextStart(null);
@@ -465,7 +487,6 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
     },
     matchStarted(seq) {
       advancing = seq;
-      windowSaves?.ended();
     },
     matchEnded(result) {
       game.setNextStart(null);
@@ -473,7 +494,6 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
         game.matchAbsentColonies(), fourColonyResult(game.match?.state, result));
     },
     startFailed() {
-      windowSaves?.ended();
       // The runner sees no running match and records it not played.
       game.endNotPlayed();
       game.setNextStart(null);

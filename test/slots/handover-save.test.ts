@@ -405,18 +405,66 @@ describe("the interim saves of an open nest-pick window", { timeout: 30_000 }, (
     expect(failures.mock.calls.filter(([line]) => String(line).includes("nest-pick window"))).toEqual([]);
   });
 
-  it("is removed once the match starts, so a server lost in mid-match leaves none and the match ends not played, never begun again", async () => {
+  it("can no longer be resumed once the match starts, so a server lost in mid-match ends not played, never begun again", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const w = await world();
     const saves = createMatchSaves(w.w.store, memoryObjects());
     const owner = await slotServer(w, "owner", { revision: "r1", saves }, undefined, 1000);
     await until(async () => (await saves.read(w.lobby.id))?.interim === true);
-    await until(() => (owner.game.match?.state.tick ?? 0) > 0);
-    await until(async () => (await saves.read(w.lobby.id)) === null);
+    await until(() => owner.game.match !== null);
+    expect(await saves.read(w.lobby.id)).toBeNull();
+    await until(() => owner.game.match!.state.tick > 0);
     await owner.close();
     const newcomer = await slotServer(w, "newcomer", { revision: "r1", staleMs: 200, saves });
     expect(await until(async () => value(await w.lobbies.readLobby(w.lobby.id)).outcome ?? undefined, 25_000)).toBe("not_played");
     expect(newcomer.game.match).toBeNull();
+  });
+
+  it("hold the match's start until they can no longer be resumed: a failure to end them is logged as an error and tried again", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await world();
+    const store = createMatchSaves(w.w.store, memoryObjects());
+    let failing = true;
+    let tries = 0;
+    const saves: typeof store = { ...store, async endInterim(lobbyId, runId) {
+      tries += 1;
+      if (failing) throw new Error("store unavailable");
+      await store.endInterim(lobbyId, runId);
+    } };
+    const owner = await slotServer(w, "owner", { revision: "r1", saves }, undefined, 300);
+    await until(() => tries === 2);
+    expect(owner.game.match).toBeNull();
+    // Lost now, its match has not started, and its window can still be resumed.
+    expect(await store.read(w.lobby.id)).toMatchObject({ interim: true });
+    expect(failures.mock.calls.filter(([line]) => String(line).includes("ending the interim saves") && String(line).includes("store unavailable"))).toHaveLength(1);
+    failing = false;
+    await until(() => (owner.game.match?.state.tick ?? 0) > 0);
+    expect(await store.read(w.lobby.id)).toBeNull();
+  });
+
+  it("a server stopped while its match's start is held saves the window as it stops, and starts no match", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await world();
+    const store = createMatchSaves(w.w.store, memoryObjects());
+    const ending = Promise.withResolvers<void>();
+    let held = 0;
+    const saves: typeof store = { ...store, async endInterim(lobbyId, runId) {
+      held += 1;
+      await ending.promise;
+      await store.endInterim(lobbyId, runId);
+    } };
+    const owner = await slotServer(w, "owner", { revision: "r1", saves }, undefined, 300);
+    await until(() => held === 1);
+    await owner.shutdown(5000);
+    const stopped = await store.read(w.lobby.id);
+    expect(stopped).toMatchObject({ tick: 0, spectator: null });
+    expect(stopped!.interim).toBeUndefined();
+    ending.resolve();
+    await sleep(200);
+    expect(owner.game.match).toBeNull();
+    expect(await store.read(w.lobby.id)).toEqual(stopped);
   });
 
   it("a server that can save none, without a save store or a revision, logs an error as the window opens", async () => {
