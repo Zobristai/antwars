@@ -43,7 +43,7 @@ describe("metadata ink is readable", () => {
   });
 
   it("a fallen colony's words keep at least 3:1 at 0.6", () => {
-    // The 2D HUD dims a fallen colony's name and figures to 0.6 (web/src/ui/ui.css .is-fallen) in these tokens.
+    // A fallen colony's name and figures dim to 0.6 (web/src/ui/ui.css .is-fallen) in these tokens.
     // Hatched and lost are in the secondary ink too.
     expect(html).toMatch(/\.aw-tally-side \{[^}]*color: var\(--aw-ink-2\);/);
     expect(html).not.toMatch(/\.aw-fallen-0 \.aw-bug \.c0/);

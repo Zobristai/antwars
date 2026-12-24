@@ -1,4 +1,4 @@
-// A flyer LINE mark, the wall its flyers hold in the air, reads on both boards as an air segment: a solid bar lifted
+// A flyer LINE mark, the wall its flyers hold in the air, reads on the board as an air segment: a solid bar lifted
 // above the ground between its two ends, with a post at each end and a shadow on the ground, never the ground LINE's
 // dotted line. Live, recorded, after a seek and on joining, it is drawn from the marks of the message shown, so it
 // follows a moved mark.
@@ -26,7 +26,7 @@ const ground: StreamMark = { id: 5, agent: 2, colony: 1, tileX: 10, tileY: 30, t
 const air: StreamMark = { ...ground, id: 6, tileY: 10, toTileY: 18, caste: "flyer" };
 const frameOf = (...marks: StreamMark[]): Frame => ({ tick: 10, board: { marks, agents: [] }, marks: marks.map((mark) => ({ mark, ageMs: 5000 })) }) as unknown as Frame;
 
-const flat2d = (w: number) => {
+const flatView = (w: number) => {
   const px = w / W;
   return (tx: number, ty: number): [number, number] => [tx * px, ty * px];
 };
@@ -38,8 +38,8 @@ const tilted3d = (w: number, h: number, mapW = W, mapH = H) => {
 
 describe("flyer LINE mark on the boards", () => {
   const views = [
-    { board: "2D", w: 1920, h: 1080, toScreen: flat2d(1920) },
-    { board: "2D", w: 390, h: 844, toScreen: flat2d(390) },
+    { board: "flat", w: 1920, h: 1080, toScreen: flatView(1920) },
+    { board: "flat", w: 390, h: 844, toScreen: flatView(390) },
     { board: "3D", w: 1920, h: 1080, toScreen: tilted3d(1920, 1080) },
     { board: "3D", w: 390, h: 844, toScreen: tilted3d(390, 844) },
   ];
@@ -109,7 +109,7 @@ describe("flyer LINE mark on the boards", () => {
     ];
     expect(marks.map(airLineEnd)).toEqual([null, null, null, null, null, null, null]);
     const words = new Words({ w: 1920, h: 1080 });
-    words.update(frameOf(...marks), flat2d(1920), [], "v");
+    words.update(frameOf(...marks), flatView(1920), [], "v");
     expect(words.drawnAirSegments()).toEqual([]);
     expect(words.drawnLines().map((l) => l.id)).toEqual([5, 7, 8]);
     expect(airLineEnd(air)).toEqual(lineEnd(air));
@@ -195,7 +195,7 @@ describe("flyer LINE mark with the 3D camera close to the ground", () => {
     for (const p of seg!.ground.flat()) expect(off(p)).toBeLessThan(1);
   });
 
-  it("draws only the part on screen of a segment that runs off a zoomed-in 2D board, sampled as one on screen is", () => {
+  it("draws only the part on screen of a segment that runs off a zoomed-in flat view, sampled as one on screen is", () => {
     const zoomed = (tx: number, ty: number): [number, number] => [tx * 100, ty * 100];
     const long = { ...mark, tileX: 5, tileY: 5, toTileX: 40, toTileY: 5 };
     const words = new Words({ w, h });
@@ -260,10 +260,10 @@ async function seek(r: Recording, ms: number): Promise<Frame> {
   throw new Error("Seek never completed");
 }
 
-/** The flyer LINE as each board draws it from a frame: its marker's tile and far end, and that it is in the air. */
+/** The flyer LINE as it is drawn from a frame, on a flat view and the board's tilted one: its marker's tile and far end, and that it is in the air. */
 function drawn(frame: Frame) {
   const out: { board: string; tile: [number, number]; end: [number, number]; airborne: boolean; groundLines: number[] }[] = [];
-  for (const [board, toScreen] of [["2D", (tx: number, ty: number): [number, number] => [tx * 10, ty * 10]], ["3D", tilted3d(1920, 1080, mapW, mapH)]] as const) {
+  for (const [board, toScreen] of [["flat", (tx: number, ty: number): [number, number] => [tx * 10, ty * 10]], ["3D", tilted3d(1920, 1080, mapW, mapH)]] as const) {
     const words = new Words({ w: Math.max(1920, mapW * 10), h: Math.max(1080, mapH * 10) });
     words.update(frame, toScreen, [], "v");
     const seg = words.drawnAirSegments().find((s) => s.id === 900);
@@ -282,7 +282,7 @@ function drawn(frame: Frame) {
   return out;
 }
 const expectDrawn = (frame: Frame, mark: StreamMark) => {
-  expect(drawn(frame)).toEqual(["2D", "3D"].map((board) => ({ board, tile: [mark.tileX, mark.tileY], end: [mark.toTileX, mark.toTileY], airborne: true, groundLines: [901] })));
+  expect(drawn(frame)).toEqual(["flat", "3D"].map((board) => ({ board, tile: [mark.tileX, mark.tileY], end: [mark.toTileX, mark.toTileY], airborne: true, groundLines: [901] })));
 };
 
 describe("flyer LINE mark in playback", () => {

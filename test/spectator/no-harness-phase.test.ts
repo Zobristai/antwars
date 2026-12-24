@@ -16,7 +16,7 @@ it("leaves no harness phase reading or wording anywhere in the web pages", () =>
   expect(found).toEqual([]);
 });
 
-it("keeps a stored Model Index replay's mode line to its date, playing and ended, in 2D and 3D alike", () => {
+it("keeps a stored Model Index replay's mode line to its date, playing and ended", () => {
   const id = "2026-11-10T10-32-43-581Z-1";
   const playing = modeCopy("replay", 2, false, "/", id, true);
   const ended = modeCopy("replay", 2, true, "/", id, true);
