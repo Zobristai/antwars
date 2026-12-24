@@ -37,8 +37,8 @@ import { scale2Packets, storedHistory } from "./scale2-recording.ts";
 
 type Viewport = readonly [string, readonly [number, number], boolean];
 
-/** The HUD's status line: the deck's mode line (the legend), then the match's facts (the metadata cells). */
-const statusText = (page: Page) => page.evaluate(() => [...document.querySelectorAll(".d1-legend, .sb-meta-item")].map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" · "));
+/** The HUD's status line as shown: the deck's mode line (the legend), then the match's facts (the metadata cells). */
+const statusText = (page: Page) => page.evaluate(() => [...document.querySelectorAll(".d1-legend, .sb-meta-item")].filter((e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" · "));
 
 /** What a mask or a lost class would change: the body's own box, the waiting panel, the notice and the page's line. */
 async function pageState(c: ClientPage) {
@@ -67,36 +67,36 @@ export const IPHONE_VIEWPORT: Viewport = ["iphone15", [393, 659], true];
 export const LANDSCAPE_SMALL_VIEWPORT: Viewport = ["landscape667", [667, 375], true];
 
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
+/** One of the match's facts (a metadata cell): its words with its own line boxes, so a visible fact never stands in for a hidden one. */
+export interface Fact { text: string; boxes: Rect[] | null }
 /**
- * The status line's items as laid out, each as its line boxes (an item may wrap): the mode line, the match's facts and
- * Back to live. The mode line is the legend's words (.d1-legend), the facts are the metadata cells (.sb-meta-item), whose
- * last is the recording's date, and Back to live is .d1-back. An item not laid out, or cut to no width, is null.
+ * The status line's items as laid out, each as its line boxes (an item may wrap): the mode line, each of the match's
+ * facts and Back to live. The mode line is the legend's words (.d1-legend), the facts are the metadata cells
+ * (.sb-meta-item), whose last is the recording's date, and Back to live is .d1-back. An item hidden, not laid out, or cut
+ * to no width, has null boxes.
  */
 export interface StatusRows {
   label: Rect[] | null;
-  facts: Rect[] | null;
-  dateText: string;
+  facts: Fact[];
   back: Rect[] | null;
   /** Whether the topmost element at Back to live's centre is Back to live; null when it is not laid out. */
   backUncovered: boolean | null;
   screen: Rect;
 }
 
-function statusRows(c: ClientPage): Promise<StatusRows> {
+export function statusRows(c: ClientPage): Promise<StatusRows> {
   return c.page.evaluate(() => {
     const boxes = (...es: (Element | null)[]) => {
-      const rs = es.flatMap((e) => (e ? [...e.getClientRects()] : [])).filter((r) => r.width > 0.5 && r.height > 0.5);
+      const rs = es.flatMap((e) => (e?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? [...e.getClientRects()] : [])).filter((r) => r.width > 0.5 && r.height > 0.5);
       return rs.length ? rs.map((r) => ({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom })) : null;
     };
     const legend = document.querySelector(".d1-legend");
     const link = document.querySelector<HTMLElement>(".d1-back");
     const back = link && !link.hidden ? boxes(link) : null;
     const top = back ? document.elementFromPoint((back[0]!.x0 + back[0]!.x1) / 2, (back[0]!.y0 + back[0]!.y1) / 2) : null;
-    const facts = [...document.querySelectorAll(".sb-meta-item")];
     return {
       label: legend ? boxes(legend.querySelector(".d1-mode"), legend.querySelector(".d1-legend-rest")) : null,
-      facts: boxes(...facts),
-      dateText: (facts.at(-1)?.textContent ?? "").trim(),
+      facts: [...document.querySelectorAll(".sb-meta-item")].map((e) => ({ text: (e.textContent ?? "").replace(/\s+/g, " ").trim(), boxes: boxes(e) })),
       back,
       backUncovered: back === null ? null : top !== null && link!.contains(top),
       screen: { x0: 0, y0: 0, x1: window.innerWidth, y1: window.innerHeight },
@@ -107,21 +107,29 @@ function statusRows(c: ClientPage): Promise<StatusRows> {
 const overlap = (a: Rect, b: Rect) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0.5 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5;
 const onScreen = (a: Rect, s: Rect) => a.x0 >= s.x0 - 0.5 && a.y0 >= s.y0 - 0.5 && a.x1 <= s.x1 + 0.5 && a.y1 <= s.y1 + 0.5;
 
+/** The items by name, each fact on its own. */
+const rowItems = (s: StatusRows): (readonly [string, Rect[] | null])[] => [["the mode line", s.label], ...s.facts.map((f) => [`"${f.text}"`, f.boxes] as const), ["Back to live", s.back]];
+
 /**
- * The status line's failures, for the idle line or a viewer-opened recording: the mode line laid out; a recording's
- * date (the last fact) and Back to live laid out, Back to live uncovered at its centre; the idle
- * line without Back to live; each item whole on screen; and none of them over another.
+ * The status line's failures, for the idle line or a viewer-opened recording: the mode line laid out; every fact laid
+ * out, a recording's date (the last one) and the idle line's reason among them; a recording's Back to live laid out and
+ * uncovered at its centre, and none on the idle line; each item whole on screen; and none of them over another.
  */
 export function statusRowProblems(s: StatusRows, recording: boolean): string[] {
   const found: string[] = [];
   if (s.label === null) found.push("no mode line");
   if (recording) {
     // The date alone, "15 Oct 2026" ("— Recorded match" dropped).
-    if (s.facts === null || !/^\d{1,2} [A-Z][a-z]{2} \d{4}$/.test(s.dateText)) found.push(`no date line (it reads "${s.dateText}")`);
+    const date = s.facts.at(-1)?.text ?? "";
+    if (!/^\d{1,2} [A-Z][a-z]{2} \d{4}$/.test(date)) found.push(`no date line (it reads "${date}")`);
     if (s.back === null) found.push("no Back to live");
     else if (s.backUncovered === false) found.push("Back to live is covered at its centre");
-  } else if (s.back !== null) found.push("the idle line shows Back to live");
-  const items = [["the mode line", s.label], ["the match facts line", s.facts], ["Back to live", s.back]] as const;
+  } else {
+    if (!s.facts.some((f) => f.text === FALLBACK_LABEL.idle)) found.push(`the idle line does not say "${FALLBACK_LABEL.idle}"`);
+    if (s.back !== null) found.push("the idle line shows Back to live");
+  }
+  for (const f of s.facts) if (f.boxes === null) found.push(`"${f.text}" is not laid out`);
+  const items = rowItems(s);
   for (const [name, r] of items) if (r !== null && !r.every((b) => onScreen(b, s.screen))) found.push(`${name} is not whole on screen`);
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
@@ -214,11 +222,12 @@ export async function rowsLater(c: ClientPage): Promise<StatusRows> {
 }
 
 /** The status line's items where they were (1 px, as the motion check). */
-function held(before: StatusRows, after: StatusRows): string[] {
+export function held(before: StatusRows, after: StatusRows): string[] {
   const moved: string[] = [];
-  for (const key of ["label", "facts", "back"] as const) {
-    const a = before[key];
-    const b = after[key];
+  const was = new Map(rowItems(before)), is = new Map(rowItems(after));
+  for (const key of new Set([...was.keys(), ...is.keys()])) {
+    const a = was.get(key) ?? null;
+    const b = is.get(key) ?? null;
     if ((a === null) !== (b === null)) moved.push(`${key} ${a === null ? "appeared" : "went"} during play`);
     else if (a !== null && b !== null && (a.length !== b.length || a.some((r, i) => [r.x0 - b[i]!.x0, r.y0 - b[i]!.y0, r.x1 - b[i]!.x1, r.y1 - b[i]!.y1].some((d) => Math.abs(d) > 1)))) moved.push(`${key} moved during play (top ${a[0]!.y0.toFixed(1)} to ${b[0]!.y0.toFixed(1)})`);
   }
