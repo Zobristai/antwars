@@ -131,7 +131,7 @@ is not shown, and -0 reads as 0. It plays both tick paths: `advance` (the live s
 `step` (replay verification's). With `--held-out` it also plays the held-out matches whole. The report gives the horizon,
 the seeds and, for each run, a match or the first tick and stream that differ. It exits 1 on any difference.
 
-### `time --reference <c> --reference-sha256 <hex> (--candidate … | --candidate-dir <dir>) [--held-out] [--rounds 6]`
+### `time --reference <c> --reference-sha256 <hex> (--candidate … | --candidate-dir <dir>) [--held-out] [--rounds 24]`
 
 Paired timing on one host, with the Node heap flags of `npm start`:
 
@@ -145,17 +145,17 @@ The time covers reading the saved state and writing out the end state, equally o
 understates a gain. The command fails if a time is not a positive finite number, if a window runs over 10 times faster
 or slower than the base, or if one of the base's rounds takes over 3 times its median.
 
-### `noise --base <c> --reference-sha256 <hex> --session <name> --participant <id> [--expect 1] [--wait 600] [--rounds 6]`
+### `noise --base <c> --reference-sha256 <hex> --session <name> --participant <id> [--expect 1] [--wait 600] [--rounds 24]`
 
 Times the base against itself exactly as `time` and `score` do, at least three times. It reports each median, their
 range and the **noise bar**: the largest absolute median. A gain within the bar is not a gain. Run it the way the climb
-will run `score`, on the same machine.
+will run `score`, on the same machine and with the same `--rounds`: fewer rounds are quicker but noisier.
 
 To measure noise under a known concurrent load, start several participants with the same `--session` and `--expect <n>`.
 Admission closes when all have arrived or after `--wait` seconds. They start together, and each keeps the load up until
 all have finished. `--local <n>` starts `n` of them on this host.
 
-### `score --candidate-dir <dir> --reference <c> --reference-sha256 <hex> --noise-bar <fraction> [--rounds 6]`
+### `score --candidate-dir <dir> --reference <c> --reference-sha256 <hex> --noise-bar <fraction> [--rounds 24]`
 
 The hill climb's evaluator. It:
 
@@ -197,7 +197,7 @@ flock <lock file> node --disable-sigusr1 <evaluator checkout>/scripts/tuning/har
 ```
 
 - `flock` makes parallel workers take turns, so no two time at once. Set `--eval-timeout` to cover the queue as well as
-  the run: NanoClimb's default of 300 seconds is too short.
+  the run, which takes about a quarter of an hour: NanoClimb's default of 300 seconds is too short.
 - Keep the evaluator checkout, the store and the lock file where the climb's workers cannot write. The digest exposes a
   changed set; it cannot protect the harness's own code.
 - Keep `sets/<commit>/held-out/`, its digest and the held-out match ids where the workers cannot read them.

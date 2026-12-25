@@ -28,7 +28,8 @@ export const SCOPED_TESTS = ["test/sim/golden.test.ts", "test/sim/advance.test.t
   "test/sim/four-colony.test.ts", "test/sim/flyer-replay.test.ts",
   "test/replays/recording-goldens.test.ts", "test/replays/recording.test.ts", "test/replays/pre-compression-replays.test.ts",
   "test/replays/corrected-recordings.test.ts", "test/replays/recordings-across-change.test.ts"];
-export const DEFAULT_ROUNDS = 6;
+/** With 6 rounds, a base timed against itself came out as much as 3.4% from zero on a busy machine. */
+export const DEFAULT_ROUNDS = 24;
 
 const { positionals, values: o } = parseArgs({ allowPositionals: true, options: HARNESS_OPTIONS });
 const command = positionals[0];
