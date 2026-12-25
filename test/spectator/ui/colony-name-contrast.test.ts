@@ -9,7 +9,6 @@ import { COLONY_NAMES } from "../../../src/sim/config.ts";
 import { SUPERCOLONY_NAMES, type ColonyNamePair } from "../../../src/sim/colonyNames.ts";
 import { SUB_TILE, type StreamAgent, type StreamQueen } from "../../../src/live/format.ts";
 import { setMatchColonies } from "../../../web/src/colony-palette.ts";
-import { mountHud } from "../../../web/src/ui/hud.ts";
 import { mountDeckHud } from "../../../web/src/ui/deck/hud.ts";
 import { mountResultModal } from "../../../web/src/ui/deck/result-modal.ts";
 import { mountReplayControls } from "../../../web/src/replay-controls.ts";
@@ -68,7 +67,7 @@ const EVENTS: ReplayEvent[] = [
 ];
 
 const actions = { hover() {}, trails() {}, tilt() {}, focusMark() {}, select() {}, selectAgent() {}, openSheet() {}, pointOrder() {} } as unknown as HudActions;
-type Surface = "2d" | "3d" | "result" | "replay";
+type Surface = "hud" | "result" | "replay";
 
 /** One surface mounted on the test port for one match and moment; the page root as the palette sets it, and the markup. */
 function mounted(names: ColonyNamePair | undefined, surface: Surface, moment: "event" | "fall" | "label0" | "label1" | "list" | { winner: 0 | 1 }) {
@@ -88,7 +87,7 @@ function mounted(names: ColonyNamePair | undefined, surface: Surface, moment: "e
     const recording = { rate: 1, duration: 784_100, position: 0, error: null, durationError: null, seeking: false, events: null as ReplayEvent[] | null, setRate() {}, seek() {} };
     const controls = mountReplayControls(port.doc, recording as unknown as Recording, names ?? COLONY_NAMES);
     const el = controls.el as unknown as ElementPort & Record<string, unknown>;
-    // The row's layout as the 3D deck's desktop row measures it.
+    // The row's layout as the deck's desktop row measures it.
     Object.assign(el.children[1]!, { offsetLeft: 111.4, offsetTop: 4, offsetWidth: 230.4, offsetHeight: 28 });
     Object.assign(el, { clientWidth: 419.7, offsetWidth: 419.7 });
     // The marks are read once the row has its size, so they are laid out on it.
@@ -104,8 +103,8 @@ function mounted(names: ColonyNamePair | undefined, surface: Surface, moment: "e
     row.append(el);
     host.append(row);
   } else {
-    const hud = (surface === "3d" ? mountDeckHud : mountHud)({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
-    hud.update({ frame: frameOf(names, moment as "event" | "fall"), connection: "live", board: surface, selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
+    const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+    hud.update({ frame: frameOf(names, moment as "event" | "fall"), connection: "live", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
   }
   const html = port.html as ElementPort;
   const style = [...(html.style as unknown as { properties: Map<string, [string, string]> }).properties].map(([k, [v]]) => `${k}: ${v}`).join("; ");
@@ -219,7 +218,7 @@ async function expectVictoryBanner(page: string, width: number, winnerName: stri
 }
 
 const MOMENTS = [
-  ["2d", "event"], ["2d", "fall"], ["3d", "event"], ["3d", "fall"], ["result", { winner: 0 }], ["result", { winner: 1 }],
+  ["hud", "event"], ["hud", "fall"], ["result", { winner: 0 }], ["result", { winner: 1 }],
   ["replay", "label0"], ["replay", "label1"], ["replay", "list"],
 ] as const;
 const name = (m: unknown) => typeof m === "object" ? `winner ${(m as { winner: number }).winner}` : String(m);
@@ -227,7 +226,7 @@ const name = (m: unknown) => typeof m === "object" ? `winner ${(m as { winner: n
 describe("text in a colony's colour has no backing", () => {
   for (const pair of [...PAIRS, undefined]) {
     for (const [surface, moment] of MOMENTS) {
-      for (const width of surface === "2d" || surface === "3d" ? [1280] : [1280, 390]) {
+      for (const width of surface === "hud" ? [1280] : [1280, 390]) {
         it(`${pair ? pair.join(" against ") : "rated"}: ${surface} ${name(moment)} at ${width}px`, async () => {
           const { ground, page } = mounted(pair, surface, moment);
           if (surface === "result") {

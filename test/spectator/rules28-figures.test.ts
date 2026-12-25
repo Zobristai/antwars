@@ -1,4 +1,4 @@
-// The deck and the 2D HUD read a rules-28 board's unit figures from its own match's stream: a rules-28 match streams
+// The deck reads a rules-28 board's unit figures from its own match's stream: a rules-28 match streams
 // them with its setup marker, read from its config. A board without the marker keeps rules 27's frozen figures. Every
 // board here is decoded from a real match's public stream; no served config is replaced.
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { createMatch } from "../../src/sim/map.ts";
 import { dials, winConditions } from "../../web/src/ui/deck/model.ts";
 import { nextHatchCaste } from "../../web/src/overlays.ts";
 import { boardQueenHp, redesignFigures } from "../../web/src/variant.ts";
-import { mountHud } from "../../web/src/ui/hud.ts";
+import { mountDeckHud } from "../../web/src/ui/deck/hud.ts";
 import type { HudActions, HudHost, HudView } from "../../web/src/ui/types.ts";
 import { dom, type ElementPort } from "./pages/dom.ts";
 import { rules27Redesign } from "../rules27.ts";
@@ -35,13 +35,14 @@ const TICK = 4000;
 const queen = (colony: 0 | 1, tile: number, hp: number): StreamQueen => ({ id: 0, colony, x: tile * SUB_TILE + 2, y: 20 * SUB_TILE + 2, foundedTick: 0, lostTick: null, overrun: 0, hp });
 
 /** A board as its stream gives it, marked as rules 28 or not, with each colony's next hatch 15 ticks away. */
-function frameOf(marked: boolean, queenHp: number, nextCost: readonly [number, number]): Frame {
+function frameOf(marked: boolean, queenHp: number | readonly [number, number], nextCost: readonly [number, number]): Frame {
   const f = new Frame();
   f.tick = TICK; f.targetMs = TICK * 100; f.match = 1;
   f.ensure(0); f.count = 0;
   const { setup, hatch } = marked ? MARKED : UNMARKED;
+  const [hp0, hp1] = typeof queenHp === "number" ? [queenHp, queenHp] : queenHp;
   const b: Board = {
-    setup, queens: [queen(0, 8, queenHp), queen(1, 50, queenHp)],
+    setup, queens: [queen(0, 8, hp0), queen(1, 50, hp1)],
     territory: new Uint8Array(0), held: [500, 500], marks: [], agents: [],
     overrun: [0, 0], overrunRequired: 100, deaths: [0, 0], result: null,
     food: new Uint32Array(0), hatch,
@@ -54,15 +55,23 @@ function frameOf(marked: boolean, queenHp: number, nextCost: readonly [number, n
 
 const actions = { hover() {}, trails() {}, tilt() {}, focusMark() {}, select() {}, selectAgent() {}, openSheet() {}, pointOrder() {} } as unknown as HudActions;
 
-/** The 2D HUD's queen cells after one frame: each cell's fill width and its spoken reading. */
-function hudQueenCells(frame: Frame) {
+/**
+ * The deck's drawn queen lamps after one frame, by colony: the share the lamp gives its parts, the parts it draws (the
+ * coloured fill, her figure, and the figure again in dark over the fill) and its spoken reading. The stylesheet cuts the
+ * fill and the dark figure to that share: score-band-measure.test.ts measures both in a browser.
+ */
+function drawnLamps(frame: Frame) {
   const port = dom({ search: "" });
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
-  hud.update({ frame, connection: "live", board: "2d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
-  return host.byClass("d2-cell").map(cell => ({ width: (cell.byClass("d2-cell-fill")[0]!.style as unknown as { width: string }).width, label: cell.getAttribute("aria-label") }));
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+  hud.update({ frame, connection: "", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
+  return [0, 1].map(c => host.byClass("d1-lamps").find(e => e.classes().includes(`c${c}`))!.byClass("d1-lamp").map(lamp => ({
+    share: lamp.style.getPropertyValue("--d1-f"),
+    parts: lamp.children.map(part => [part.className, part.textContent]),
+    label: lamp.getAttribute("aria-label"),
+  })));
 }
 
 describe("a board's unit figures follow its rules generation", () => {
@@ -79,6 +88,7 @@ describe("a board's unit figures follow its rules generation", () => {
     const lamp = (frame: Frame) => winConditions(frame).lamps[0][0]!;
     expect(lamp(frameOf(true, 50_000, [2, 2]))).toMatchObject({ hp: "50", fill: 0.5 });
     expect(lamp(frameOf(false, 20_000, [3, 3]))).toMatchObject({ hp: "20", fill: 0.5 });
+    expect(lamp(frameOf(true, 20_000, [2, 2]))).toMatchObject({ hp: "20", fill: 0.2 });
   });
 
   it("the deck's next-spawn ring knows each caste by the generation's prices and fills a soldier's wait by its interval", () => {
@@ -99,9 +109,11 @@ describe("a board's unit figures follow its rules generation", () => {
     expect(nextHatchCaste(frameOf(false, 40_000, [3, 3]).board!, 2)).toBeNull();
   });
 
-  it("the 2D HUD's queen cells fill against the generation's full HP", () => {
-    expect(hudQueenCells(frameOf(true, 50_000, [2, 2])).map(c => c.width)).toEqual(["50.0%", "50.0%"]);
-    expect(hudQueenCells(frameOf(false, 20_000, [3, 3])).map(c => c.width)).toEqual(["50.0%", "50.0%"]);
-    expect(hudQueenCells(frameOf(true, 50_000, [2, 2]))[0]!.label).toContain("queen 1: 50 HP");
+  it("draws the deck's queen lamps filled against the generation's full HP, with her figure and words", () => {
+    const lamp = (colony: string, share: string, hp: string) => [{ share,
+      parts: [["d1-lamp-fill", ""], ["d1-lamp-hp", hp], ["d1-lamp-hp is-on", hp]], label: `${colony} Queen 1: ${hp} HP` }];
+    // Of 100 HP under rules 28, of 40 under rules 27: 20 HP is a fifth of the one and half of the other.
+    expect(drawnLamps(frameOf(true, [20_000, 70_000], [2, 2]))).toEqual([lamp("Very Large Colony", "20.0%", "20"), lamp("Lake Hodges Colony", "70.0%", "70")]);
+    expect(drawnLamps(frameOf(false, [20_000, 10_000], [3, 3]))).toEqual([lamp("Very Large Colony", "50.0%", "20"), lamp("Lake Hodges Colony", "25.0%", "10")]);
   });
 });
