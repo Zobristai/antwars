@@ -1,9 +1,9 @@
-/* The replay scrubber's marks (replay-controls.ts), shared by the 2D board, the 3D deck and the page without WebGL.
+/* The replay scrubber's marks (replay-controls.ts), shared by the deck and the page without WebGL.
    As the signed-off drawing: on the slider's track, under its thumb, inside today's row (its height unchanged); a
    light diamond for a fight, a downward triangle in the losing colony's colour for a nest lost, a dot in the leading
    colony's colour for the food lead; a counted mark for marks too close to tell apart. The label and a group's list
    stand on the line over the row, ending left of the Seeking chip's place. Sizes below are the desktop's; the phone
-   layouts (2D narrow, deck under 560px) take the larger targets at the end. */
+   layouts (deck under 560px) take the larger targets at the end. */
 .aw-replay-controls {
   --aw-mark-gap: 18px; --aw-mark-size: 16px; --aw-mark-hit-w: 18px; --aw-mark-hit-h: 28px;
   --aw-mark-count-width: 19px; --aw-mark-count-h: 14px; --aw-mark-count-font: 10px;

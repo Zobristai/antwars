@@ -64,6 +64,13 @@ class SiteIndex {
     const cell = this.cells.get(key); if (cell === undefined) this.cells.set(key, [p]); else cell.push(p);
   }
 }
+/** One place of the seeded organic layout around an anchor: lattice column x, row y, jittered and rounded. */
+function layoutSite(anchor: Vec, seed: number, mirror: number, rules: PointArrivalRules, x: number, y: number): Vec {
+  const offset = (y & 1) ? rules.pitch / 2 : 0, rowPitch = rules.pitch * Math.sqrt(3) / 2;
+  const jitterX = (unit(seed, x, y) * 2 - 1) * rules.jitter;
+  const jitterY = (unit(seed ^ 0x632be5ab, x, y) * 2 - 1) * rules.jitter;
+  return { x: Math.round(anchor.x + (x * rules.pitch + offset + jitterX) * mirror), y: Math.round(anchor.y + (y * rowPitch + jitterY)) };
+}
 /** Generate an exact distance-ordered prefix of the same seeded organic layout. */
 function candidates(state: SimState, anchor: Vec, colony: number, rules: PointArrivalRules, reach: number): readonly Vec[] {
   let cache = layouts.get(state.config);
@@ -72,20 +79,14 @@ function candidates(state: SimState, anchor: Vec, colony: number, rules: PointAr
   const cached = cache.get(key); if (cached !== undefined) return cached;
   const w = state.config.mapWidth * SUB, h = state.config.mapHeight * SUB;
   const raw: Vec[] = [], seed = hash(state.seed, anchor.x, anchor.y), mirror = colony === 0 ? 1 : -1;
-  const add = (dx: number, dy: number) => {
-    const x = Math.round(anchor.x + dx * mirror), y = Math.round(anchor.y + dy);
-    if (x >= 0 && y >= 0 && x < w && y < h &&
-      (x - anchor.x) ** 2 + (y - anchor.y) ** 2 <= reach ** 2) raw.push({ x, y });
-  };
   const rowPitch = rules.pitch * Math.sqrt(3) / 2;
   // Include every jittered, rounded site in the radius, including staggered rows.
   const rows = Math.ceil((reach + rules.jitter + 1) / rowPitch);
   const columns = Math.ceil((reach + rules.pitch / 2 + rules.jitter + 1) / rules.pitch);
   for (let y = -rows; y <= rows; y++) for (let x = -columns; x <= columns; x++) {
-    const offset = (y & 1) ? rules.pitch / 2 : 0;
-    const jitterX = (unit(seed, x, y) * 2 - 1) * rules.jitter;
-    const jitterY = (unit(seed ^ 0x632be5ab, x, y) * 2 - 1) * rules.jitter;
-    add(x * rules.pitch + offset + jitterX, y * rowPitch + jitterY);
+    const site = layoutSite(anchor, seed, mirror, rules, x, y);
+    if (site.x >= 0 && site.y >= 0 && site.x < w && site.y < h &&
+      (site.x - anchor.x) ** 2 + (site.y - anchor.y) ** 2 <= reach ** 2) raw.push(site);
   }
   raw.sort((a, b) => (a.x - anchor.x) ** 2 + (a.y - anchor.y) ** 2 - (b.x - anchor.x) ** 2 - (b.y - anchor.y) ** 2 ||
     a.y - b.y || mirror * (a.x - b.x));
@@ -94,6 +95,26 @@ function candidates(state: SimState, anchor: Vec, colony: number, rules: PointAr
   // Only memoized static candidates: eviction changes performance, never assignments.
   if (cache.size >= 64) cache.delete(cache.keys().next().value!);
   cache.set(key, result); return result;
+}
+/** The layout's lattice before jitter, nearest its anchor first. It depends on the pitch alone, so every anchor shares it. */
+interface Lattice { readonly reach: number; readonly x: Int32Array; readonly y: Int32Array; readonly distance: Float64Array }
+const lattices = new Map<number, Lattice>();
+/** Every lattice place within reach; a longer reach keeps the shorter one's order as its prefix. */
+function latticeWithin(pitch: number, reach: number): Lattice {
+  const old = lattices.get(pitch); if (old !== undefined && old.reach >= reach) return old;
+  const rowPitch = pitch * Math.sqrt(3) / 2, rows = Math.ceil(reach / rowPitch), columns = Math.ceil(reach / pitch + 0.5);
+  const places: { x: number; y: number; distance: number }[] = [];
+  for (let y = -rows; y <= rows; y++) for (let x = -columns; x <= columns; x++) {
+    const distance = Math.hypot(x * pitch + ((y & 1) ? pitch / 2 : 0), y * rowPitch);
+    if (distance <= reach) places.push({ x, y, distance });
+  }
+  places.sort((a, b) => a.distance - b.distance);
+  const next = { reach, x: Int32Array.from(places, p => p.x), y: Int32Array.from(places, p => p.y), distance: Float64Array.from(places, p => p.distance) };
+  lattices.set(pitch, next); return next;
+}
+/** Whether jitter and rounding can never bring two places of one layout within the minimum spacing, so its spacing pass drops none. */
+function layoutKeepsSpacing(rules: PointArrivalRules): boolean {
+  return rules.pitch - Math.SQRT2 * (2 * rules.jitter + 1) > rules.minimumSpacing;
 }
 export class PointRestCapacityError extends Error {
   readonly requested: number;
@@ -237,13 +258,65 @@ export function assignPointRests(state: SimState, goals: ReadonlyMap<number, Loc
   for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     const pending = group.ants.filter(ant => ant.pointRest === undefined);
     if (pending.length === 0) continue;
-    const assigned = allocateSites(state, group.anchor, group.colony, group.ants.length, pending.length, occupied, group.component, group.area, (i, site) => {
+    const assign = (i: number, site: Vec) => {
       const ant = pending[i]!;
       ant.pointRest = { key, x: site.x, y: site.y }; rest.set(ant.id, ant.pointRest);
-    });
+    };
+    const assigned = group.area === undefined && layoutKeepsSpacing(rules)
+      ? allocateNearestSites(state, group.anchor, group.colony, pending.length, occupied, group.component, assign)
+      : allocateSites(state, group.anchor, group.colony, group.ants.length, pending.length, occupied, group.component, group.area, assign);
     if (assigned < pending.length) throw new PointRestCapacityError(group.ants.length, group.ants.length - pending.length + assigned, group.anchor);
   }
   return rest;
+}
+
+/**
+ * The places allocateSites gives a ground group with no area, found without building its layout: for ants
+ * exploring with no known food, nearly every ant has an anchor of its own that moves each tick. Needs
+ * layoutKeepsSpacing, so every layout place counts and the group's own places never block each other. Walks
+ * the lattice outward, keeping the nearest free places in the layout's order, and stops once no later place can
+ * be nearer than the last one needed.
+ */
+function allocateNearestSites(state: SimState, anchor: Vec, colony: number, requested: number,
+  occupied: SiteIndex, component: number, assign: (index: number, site: Vec) => void): number {
+  const rules = state.config.pointArrival!, graph = topology(state), tiles = state.config.mapWidth;
+  const w = tiles * SUB, h = state.config.mapHeight * SUB, maximumReach = Math.hypot(w, h);
+  const seed = hash(state.seed, anchor.x, anchor.y), mirror = colony === 0 ? 1 : -1, rowPitch = rules.pitch * Math.sqrt(3) / 2;
+  // Jitter and rounding move a place at most this far, along each axis and in all; one sub-unit more covers float error.
+  const margin = rules.jitter + 1.5, shift = Math.SQRT2 * (rules.jitter + 0.5) + 1;
+  const distanceOf = (p: Vec) => (p.x - anchor.x) ** 2 + (p.y - anchor.y) ** 2;
+  const found: Vec[] = [];
+  let limit = maximumReach ** 2, at = 0, done = false;
+  for (let reach = rules.pitch * 16; !done; reach *= 2) {
+    const lattice = latticeWithin(rules.pitch, Math.min(reach, maximumReach + shift));
+    for (; at < lattice.distance.length; at++) {
+      const nearest = lattice.distance[at]! - shift;
+      if (nearest > 0 && nearest ** 2 > limit) { done = true; break; }
+      const x = lattice.x[at]!, y = lattice.y[at]!;
+      const aboutX = anchor.x + (x * rules.pitch + ((y & 1) ? rules.pitch / 2 : 0)) * mirror, aboutY = anchor.y + y * rowPitch;
+      if (aboutX < -margin || aboutY < -margin || aboutX > w + margin || aboutY > h + margin) continue;
+      const site = layoutSite(anchor, seed, mirror, rules, x, y);
+      if (!(site.x >= 0 && site.y >= 0 && site.x < w && site.y < h)) continue;
+      const distance = distanceOf(site);
+      if (distance > limit) continue;
+      const tile = Math.floor(site.y / SUB) * tiles + Math.floor(site.x / SUB);
+      if (!graph.land[tile] || graph.component[tile] !== component || occupied.hasNear(site)) continue;
+      // The layout's order: distance, then row, then mirrored column.
+      let place = found.length;
+      while (place > 0) {
+        const other = found[place - 1]!;
+        if ((distance - distanceOf(other) || site.y - other.y || mirror * (site.x - other.x)) >= 0) break;
+        place--;
+      }
+      if (place === requested) continue;
+      found.splice(place, 0, site);
+      if (found.length > requested) found.pop();
+      if (found.length === requested) limit = distanceOf(found[requested - 1]!);
+    }
+    if (lattice.reach >= maximumReach + shift) done = true;
+  }
+  found.forEach((site, i) => { assign(i, site); occupied.add(site); });
+  return found.length;
 }
 
 /** Fill a group's missing places, nearest usable sites first. Flight can cross between land components. */

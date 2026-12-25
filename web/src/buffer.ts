@@ -959,6 +959,8 @@ export type PreparedTick = {
   trails: Float32Array;
 } & ({ kind: "full"; board: Board } | { kind: "delta"; board: Partial<Board> });
 
+const NO_TRAILS = new Float32Array(0);
+
 /** Decode-adjacent state preparation only: event/story/engagement derivation stays in Playback. */
 export class TickPreparation {
   private state: SpectatorState | null = null;
@@ -968,7 +970,7 @@ export class TickPreparation {
   private trailLive = new Int32Array(0);
   private trailLiveCount = 0;
 
-  prepare(m: StreamMessage): PreparedTick | null {
+  prepare(m: StreamMessage, snapshotTrails = true): PreparedTick | null {
     if (m.full !== null) {
       this.state = new SpectatorState(cloneFull(m.full), m.tick, m.ants);
       this.previous = null;
@@ -1010,7 +1012,9 @@ export class TickPreparation {
       this.trailSeed[k] = Math.min(1, this.trailSeed[k]! + TRAIL_DEPOSIT);
     }
     // Retain one reusable seed; transfer the tick's copy without detaching future preparation.
-    const trails = this.trailSeed.slice();
+    // During a seek only the bracketing ticks can be drawn. Still round each fade and
+    // deposit into the Float32 seed, but don't copy the grid for unreachable ticks.
+    const trails = snapshotTrails ? this.trailSeed.slice() : NO_TRAILS;
     this.previous = { tick: m.tick, board };
     if (!prev) return { kind: "full", m, board, index, trails };
     const changed: Partial<Board> = {};
@@ -1125,8 +1129,8 @@ export class Playback {
   matches = 0;
 
   /** Recording/test route; live pages supply the same preparation from a worker. */
-  push(m: StreamMessage, arrivalMs: number): void {
-    const prepared = this.preparation.prepare(m);
+  push(m: StreamMessage, arrivalMs: number, snapshotTrails = true): void {
+    const prepared = this.preparation.prepare(m, snapshotTrails);
     if (prepared) this.pushPrepared(prepared, arrivalMs);
   }
 
@@ -1398,8 +1402,9 @@ export class Playback {
     return target > this.newestTick * TICK_MS;
   }
 
-  /** Fill frame for client time nowMs. Idempotent for the same nowMs and pushes. */
-  sample(nowMs: number, frame: Frame): boolean {
+  /** Fill frame for client time nowMs. A hidden seek only advances history, leaving frame untouched.
+   * Idempotent for the same nowMs and pushes. */
+  sample(nowMs: number, frame: Frame, hiddenSeek = false): boolean {
     const held = this.held;
     if (held.length === 0) return false;
     const target = this.targetMs(nowMs);
@@ -1432,6 +1437,13 @@ export class Playback {
     // Latest message at or before rt, and the next one after it.
     let ai = held.length - 1;
     while (ai > 0 && held[ai]!.tick * TICK_MS > rt) ai--;
+    if (hiddenSeek) {
+      // Carry both steering and facing from the start. Even a long stationary stretch
+      // need not erase the angle that determines the next move.
+      this.pivots.advance(held, ai);
+      this.trim(ai, rt);
+      return true;
+    }
     const A = held[ai]!;
     const B = held[ai + 1] ?? A;
     const span = (B.tick - A.tick) * TICK_MS;
@@ -1535,13 +1547,17 @@ export class Playback {
     frame.chat = this.story.chat.filter((l) => l.tick <= A.tick);
     frame.commands = reached(this.story.commands, A.tick, frame.commands);
 
-    // Drop history nothing can reach any more (playback never moves backward far).
+    this.trim(ai, rt);
+    if (this.playout) this.drawnFrame = frame;
+    return true;
+  }
+
+  /** Drop history nothing can reach any more (playback never moves backward far). */
+  private trim(ai: number, rt: number): void {
     if (ai > 4) this.held.splice(0, ai - 4);
     if (this.deaths.length > 4096) this.deaths = this.deaths.filter((d) => rt - d.tick * TICK_MS < CORPSE_FADE_MS);
     if (this.fights.length > 4096) this.fights = this.fights.filter((f) => rt - f.tick * TICK_MS < FIGHT_EFFECT_MS);
     if (this.flights.length > 4096) this.flights = this.flights.filter((f) => rt - f.tick * TICK_MS < FLIGHT_MOMENT_MS);
     if (this.hits.length > 1024) this.hits = this.hits.filter((h) => rt - h.tick * TICK_MS < HIT_FLASH_MS);
-    if (this.playout) this.drawnFrame = frame;
-    return true;
   }
 }

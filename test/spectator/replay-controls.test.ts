@@ -132,9 +132,13 @@ it("wires the shared controls and fresh playback into the board's loop and the b
     expect(source.match(/mountReplayControls\(document, input\.recording, colonyNamesOf\(head\.full!\.setup\)\)/g)).toHaveLength(1);
     // The HUD is given the controls themselves (HudHost.replay), never left to find them.
     expect(source.match(/replay: controls\?\.el \?\? null/g)).toHaveLength(1);
-    expect(source.match(/frames\.restart\(input\.recording\.generation\)\) playback = new Playback\(\)/g)).toHaveLength(1);
+    expect(source.match(/const intake = frames\.take\(input, realMs, playback\);\s*playback = intake\.playback;/g)).toHaveLength(1);
     expect(source.match(/frames\.sample\(playback, now, [^;]+;\s*frame = frames\.frame;\s*controls\?\.update\(\);/g)).toHaveLength(1);
   }
+  const intake = readFileSync(new URL("../../web/src/replay-frame.ts", import.meta.url), "utf8");
+  expect(intake).toContain("const recording = input.recording");
+  expect(intake).toContain("const arrivals = input.take(realMs)");
+  expect(intake.match(/this\.restart\(recording\.generation\)\) playback = new Playback\(\)/g)).toHaveLength(1);
   expect(board).toContain("endedAt = resultShownAt = null;");
   expect(board).toContain("fallTurned = false;");
   const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
@@ -203,7 +207,7 @@ describe("marks on the scrubber", () => {
     const words = (groups: ReturnType<typeof groupMarks>) => groups.map(g => g.events.map(e => `${e.kind}@${replayTime(e.ms)}`).join(" "));
     // 3D deck at 1280: a 230px slider, marks closer than 18px join.
     expect(words(groupMarks(DRAWN, DRAWN_MS, 230.4, 18))).toEqual(["fight@2:13", "food@3:25", "fight@8:39 fight@9:13", "nest@12:00 nest@12:07 nest@12:56 nest@13:04"]);
-    // 2D board at 390: a 185px slider, marks closer than 28px join.
+    // A 185px slider at the phone's mark size: marks closer than 28px join.
     expect(words(groupMarks(DRAWN, DRAWN_MS, 184.7, 28))).toEqual(["fight@2:13 food@3:25", "fight@8:39 fight@9:13", "nest@12:00 nest@12:07 nest@12:56 nest@13:04"]);
     // The thumb's travel: the first mark's centre 8px in, the last at the far end less 8px.
     const at = groupMarks([DRAWN[0]!, DRAWN[7]!], DRAWN_MS, 230.4, 18);
@@ -450,7 +454,7 @@ describe("marks on the scrubber", () => {
   });
 
   it("keeps every line of a long group's list reachable: the list holds to the board's room over the row and scrolls", () => {
-    // Twenty fights 30 s apart on the phone's 2D board: one group whose 44px lines, stacked, are taller than the window.
+    // Twenty fights 30 s apart at the phone's mark sizes: one group whose 44px lines, stacked, are taller than the board.
     const dense: ReplayEvent[] = Array.from({ length: 20 }, (_, i) => ({ kind: "fight", tick: 600 + 300 * i, ms: 60_000 + 30_000 * i, colony: null }));
     const phone: Record<string, string> = { "--aw-mark-gap": "28px", "--aw-mark-row": "44px", "--aw-mark-size": "20px", "--aw-mark-count-width": "26px" };
     const doc = Object.assign(fakeDoc(true), { defaultView: { getComputedStyle: () => ({ getPropertyValue: (name: string) => phone[name] ?? "" }) } }) as unknown as Document;
@@ -458,8 +462,8 @@ describe("marks on the scrubber", () => {
       setRate() {}, seek() {} } as unknown as Recording;
     const controls = mountReplayControls(doc, recording);
     const el = controls.el as unknown as Element;
-    // As the 2D board lays out a 390 x 844 phone: the board's stage below the score panel, the row at its foot.
-    const stage = Object.assign(new Element("div"), { className: "d2-stage", rectTop: 270 });
+    // The row at the foot of the board's frame. (On a phone it stands in the panel below the board, which scrolls instead.)
+    const stage = Object.assign(new Element("div"), { className: "d1-frame", rectTop: 270 });
     stage.append(el);
     el.rectTop = 540;
     const marks = el.children.find(c => c.className === "aw-marks")!.children;

@@ -231,9 +231,16 @@ export class Pivots {
     return paths;
   }
 
-  private prepare(ticks: readonly Tick[], at: number): Interval {
+  /** Advance through the same intervals as a draw, without generating any dense samples.
+   * The newest tick has no successor yet, so its zero-length interval wouldn't be cached. */
+  advance(ticks: readonly Tick[], at: number): void {
+    const last = Math.min(at, ticks.length - 2);
+    if (last >= 0) this.prepare(ticks, last, false);
+  }
+
+  private prepare(ticks: readonly Tick[], at: number, draw = true): Interval {
     const cached = this.intervals.get(ticks[at]!);
-    if (cached?.full) return cached;
+    if (cached && (!draw || cached.full)) return cached;
     if (cached?.redraw) return this.build(ticks, at, true, cached.redraw);
     let from = at;
     // Facing holds across a missing message; positional history still resets at
@@ -242,7 +249,7 @@ export class Pivots {
     let result: Interval | undefined;
     for (let q = from; q <= at; q++) {
       const old = this.intervals.get(ticks[q]!);
-      result = old && (q !== at || old.full) ? old : this.build(ticks, q, q === at);
+      result = old && (q !== at || old.full) ? old : this.build(ticks, q, draw && q === at);
       // A cold jump through a long recording needs only occasional end-state
       // checkpoints. Do not retain thousands of per-ant intermediate states.
       const previous = ticks[q - 1];
