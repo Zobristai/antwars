@@ -437,3 +437,26 @@ for (const fps of [30, 60]) it(`recorded worker 3463 completes near-half-turns a
     }
   } finally { scene.dispose(); engine.dispose(); }
 });
+
+it("carries steering across an unseen stop and reversal with the original batch lookahead and trails", () => {
+  const drawn = new Playback(), hidden = new Playback(), a = new Frame(), b = new Frame();
+  // The turn at 19 is invisible to the interval ending there. Later, ant 1 holds its
+  // position for two batches before resuming in the opposite direction.
+  for (let i = 0; i < 84; i++) {
+    const row = message(i, { full: i === 0, x: 2 + Math.min(i, 38 - Math.min(i, 20)) / 8 - Math.max(0, i - 78) / 8 });
+    drawn.push(row, i * 100);
+    hidden.push(row, i * 100, i >= 79);
+    if (i % 20 === 19) {
+      drawn.sample(i * 100 + RENDER_DELAY_MS, a);
+      hidden.sample(i * 100 + RENDER_DELAY_MS, b, true);
+      expect(b.board).toBeNull();
+    }
+  }
+  for (const ms of [7900, 7950.5, 8000, 8150, 8275]) {
+    sample(drawn, ms, a);
+    sample(hidden, ms, b);
+    expect(pose(b)).toEqual(pose(a));
+    expect(b.walk.subarray(0, b.count)).toEqual(a.walk.subarray(0, a.count));
+    expect(Buffer.from(b.trails.buffer).equals(Buffer.from(a.trails.buffer))).toBe(true);
+  }
+});

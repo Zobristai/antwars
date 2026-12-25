@@ -95,8 +95,10 @@ it("all renderer branches use the shared loading and paced ingestion seam", () =
   for (const path of ["../../web/src/main.ts", "../../web/src/board3d/main3d.ts"]) {
     const source = readFileSync(new URL(path, import.meta.url), "utf8");
     expect(source).toMatch(/await openSource\(/);
-    expect(source).toMatch(/input\.take\(realMs\)/);
+    expect(source.match(/frames\.take\(input, realMs, playback\)/g) ?? [], path).toHaveLength(1);
     expect(source).toMatch(/input\.now\(realMs\)/);
     expect(source).not.toMatch(/loadRecording\(|REPLAY_PATH/);
   }
+  const intake = readFileSync(new URL("../../web/src/replay-frame.ts", import.meta.url), "utf8");
+  expect(intake.match(/input\.take\(realMs\)/g) ?? []).toHaveLength(1);
 });
