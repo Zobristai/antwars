@@ -30,7 +30,7 @@ it("keeps mounted narrow History readable and sticky at doubled desktop text", a
           import { scoreFrame } from "/test/spectator/ui/score-band-frame.ts";
           const actions = { select() {}, selectAgent() {}, pointOrder() {}, hover() {}, focusMark() {}, openSheet() {} };
           const host = document.querySelector(".aw-hud");
-          const hud = mountDeckHud({ doc: document, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions });
+          const hud = mountDeckHud({ doc: document, host, tips: [], replay: null, teamView: null, waiting: null, actions });
           const frame = scoreFrame(4);
           frame.story = Array.from({ length: 80 }, (_, i) => ({ id: i + 1, kind: "queen_founded", tick: 10 + i * 10, colony: 0, agent: -1, x: 0, y: 0, queenId: i + 1 }));
           frame.commands = [{ id: 1, tick: 5000, agent: 0, colony: 0, call: "order", accepted: true, order: { kind: "attack", tileX: 0, tileY: 0, intent: "protect the colony while scouting nearby territory ".repeat(20).trim() } }];

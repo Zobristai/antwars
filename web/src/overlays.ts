@@ -4,7 +4,7 @@ import type { HudView, Mounted } from "./ui/types.ts";
 import type { ModeCopy } from "./replay.ts";
 /**
  * The spectator page's host for its shared Score Band HUD (web/src/ui/deck/hud.ts),
- * and the words both HUDs share: the score's figures, the timeline's entries, the agents' cards. The host mounts the HUD,
+ * and the words the HUD draws: the score's figures, the timeline's entries, the agents' cards. The host mounts the HUD,
  * hands it the board's live controls and tooltips, publishes what it draws (HudView), and keeps the viewer's selection,
  * hover and pointed order for the board, with the board's area and what the board labels keep clear of.
  */
@@ -423,7 +423,6 @@ export class Overlays {
   private blockedCache: Rect[] | null = null;
   /** The board's area on screen, as last measured. */
   private stageRect: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
-  private boardAspect: number | null = null;
   private readonly parent: HTMLElement;
   private readonly handlers: OverlayHandlers;
 
@@ -449,7 +448,7 @@ export class Overlays {
     this.parent.append(host);
     this.hud = mountDeckHud({
       doc, host, tips: [this.tips.mark.el, this.tips.squad.el],
-      replay: board.replay, teamView: board.teamView, waiting: board.waiting, boardAspect: this.boardAspect,
+      replay: board.replay, teamView: board.teamView, waiting: board.waiting,
       actions: { ...this.handlers, select: info => this.select(info), selectAgent: agent => this.selectAgent(agent), pointOrder: agent => this.pointOrder(agent) },
     });
     this.publishHud();
@@ -497,12 +496,6 @@ export class Overlays {
   /** The tooltips shown now, for checks of what is on screen. */
   tipRects(): Rect[] {
     return [this.tips.mark.rect, this.tips.squad.rect].filter((r): r is Rect => r !== null);
-  }
-
-  /** The board's stable frame ratio, which sizes the 2D HUD's window when it mounts (HudHost.boardAspect). */
-  setBoardAspect(aspect: number | null): void {
-    if (aspect !== null && (!Number.isFinite(aspect) || aspect <= 0)) throw new RangeError("Board aspect must be finite and positive, or null");
-    this.boardAspect = aspect;
   }
 
   /** The screen area the whole board is shown in by default: the HUD's window, or the whole screen before it mounts. */

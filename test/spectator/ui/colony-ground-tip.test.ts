@@ -47,7 +47,7 @@ function deckPage(names: ColonyNamePair | undefined) {
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
   hud.update({ frame: frameOf(names), connection: "live", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
   const html = port.html as ElementPort;
   const style = [...(html.style as unknown as { properties: Map<string, [string, string]> }).properties].map(([k, [v]]) => `${k}: ${v}`).join("; ");

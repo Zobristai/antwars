@@ -1,11 +1,11 @@
-// The match result as a modal over the whole screen, shared by the deck and the 2D board: one native
+// The match result as a modal over the whole screen: one native
 // modal dialog, the page dimmed and inert behind it: the winner in the colony's colour, how it ended, rating changes, the
 // decisive moments and the next start. It is named by its headline and described by how it ended, heard as it opens with
 // the focus on Close. Close, Escape or a click on the dimmed page closes it, and it stays closed for that match's end: a
 // replay seeked back before the end hides it, reaching the end again leaves it closed, and the next match's result opens
 // it again, even when that result reads the same (Frame.match).
 //
-// Overlay exports are read only inside functions: overlays.ts imports both HUDs, which import this module.
+// Overlay exports are read only inside functions: overlays.ts imports the HUD, which imports this module.
 import type { Frame } from "../../buffer.ts";
 import { colonyNameNote, colonyNamesOf } from "../../../../src/sim/colonyNames.ts";
 import { COLONY_INK, h, setAttr, setColonyText, setHidden, setText } from "../dom.ts";

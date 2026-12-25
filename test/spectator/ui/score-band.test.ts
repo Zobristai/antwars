@@ -18,7 +18,7 @@ function evalMedia(query: string, width: number, height: number, rootPx: number)
     return bound === "min" ? value >= limit : value <= limit;
   });
 }
-function mount(board: "2d" | "3d", width = 1280, height = 800, rootPx = 16) {
+function mount(board: HudView["board"], width = 1280, height = 800, rootPx = 16) {
   const port = dom({ wide: true });
   let curW = width, curH = height, curRoot = rootPx;
   const queries: { query: string; matches: boolean; listeners: Set<(e: Event) => void> }[] = [];
@@ -44,18 +44,18 @@ function mount(board: "2d" | "3d", width = 1280, height = 800, rootPx = 16) {
       }
     }
   };
-  Object.assign(port.win.location, { href: `https://antwars.example/?board=${board}`, pathname: "/" });
+  Object.assign(port.win.location, { href: "https://antwars.example/", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort; port.body.append(host);
   let selectedAgent = -1;
   const actions = { select() {}, selectAgent(index: number) { selectedAgent = index; }, pointOrder() {}, hover() {}, focusMark() {}, openSheet() {} } as unknown as HudActions;
-  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
   return { host, doc: port.doc, events: port.events, hud, resizeTo, chosen: () => selectedAgent,
     show: (frame: ReturnType<typeof scoreFrame> | null) => hud.update({ frame, board, connection: "live", selected: null, selectedAgent, mode: null, stalled: false } as HudView) };
 }
 
 describe("one Score Band for every match", () => {
   it("keeps the ordered figures and their accessible names as the colony count changes", () => {
-    const { host, show } = mount("2d");
+    const { host, show } = mount("3d");
     for (const count of [2, 3, 4, 2]) {
       const frame = scoreFrame(count, count * 2);
       frame.board!.kills = Array.from({ length: count }, (_, i) => 10 + i);
@@ -78,14 +78,14 @@ describe("one Score Band for every match", () => {
   });
   for (const width of [390, 1100, 1180, 1199, 1200, 1280]) {
     it(`keeps reading order consistent with the ${width}px layout`, () => {
-      const { host, show } = mount("2d", width); show(scoreFrame(4));
+      const { host, show } = mount("3d", width); show(scoreFrame(4));
       const root = host.byClass("d1-hud")[0]!, frame = host.byClass("d1-frame")[0]!, below = host.byClass("d1-below")[0]!;
       expect(root.children.indexOf(below) < root.children.indexOf(frame)).toBe(width >= 1200);
       expect(host.byClass("d1-foot")[0]!.parent).toBe(width >= 1200 ? root : below);
     });
   }
-  for (const board of ["2d", "3d"] as const) for (const grouped of [false, true]) {
-    it(`keeps each ${grouped ? "grouped" : "individual"} seat's identity and idle state in ${board}`, () => {
+  for (const board of ["3d", "unavailable"] as const) for (const grouped of [false, true]) {
+    it(`keeps each ${grouped ? "grouped" : "individual"} seat's identity and idle state (board: ${board})`, () => {
       const { host, doc, show, chosen } = mount(board), frame = scoreFrame(2, 8);
       if (grouped) frame.board!.agents.forEach((a, index) => {
         a.identity = { displayName: `player-${index % 2} #${Math.floor(index / 2) + 1}`, elo: 1500 };
@@ -126,8 +126,8 @@ describe("one Score Band for every match", () => {
       expect(idle.hidden).toBe(false);
     });
   }
-  for (const board of ["2d", "3d"] as const) {
-    it(`offers the existing match Key beside Rules in ${board}`, () => {
+  for (const board of ["3d", "unavailable"] as const) {
+    it(`offers the existing match Key beside Rules (board: ${board})`, () => {
       const { host, show } = mount(board); show(scoreFrame(2));
       const button = host.byClass("sb-key-toggle")[0]!, key = host.byClass("sb-key")[0]!;
       expect(button, "Key toggle exists").toBeDefined();
@@ -146,8 +146,8 @@ describe("one Score Band for every match", () => {
     });
   }
 
-  for (const board of ["2d", "3d"] as const) {
-    it(`shows all eight distinct agents and their badges in ${board}`, () => {
+  for (const board of ["3d", "unavailable"] as const) {
+    it(`shows all eight distinct agents and their badges (board: ${board})`, () => {
       const { host, show } = mount(board); show(scoreFrame(2, 8));
       expect(host.byClass("d1-team").filter(visible)).toHaveLength(2);
       const rows = host.byClass("d1-agent-pick").filter(visible);
@@ -161,7 +161,7 @@ describe("one Score Band for every match", () => {
   it("keeps complete field-limit names and models in the text, hover titles and row accessibility", () => {
     const name = "N".repeat(32), model = "W".repeat(64);
     for (const seats of [4, 8]) {
-      const { host, show } = mount("2d"), frame = scoreFrame(4, seats);
+      const { host, show } = mount("3d"), frame = scoreFrame(4, seats);
       frame.board!.agents[0]!.identity = { displayName: name, elo: 1500 };
       frame.board!.agents[0]!.modelLabel = model;
       show(frame);
@@ -188,8 +188,8 @@ describe("one Score Band for every match", () => {
     expect(players[0]!.byClass("d1-model")[0]!.title).toBe(model);
     expect(players[0]!.byClass("d1-team-player-name")[0]!.title).toBe(`${name} ${model}`);
   });
-  for (const board of ["2d", "3d"] as const) {
-    it(`restores cumulative hatched totals only inside expanded colony details in ${board}`, () => {
+  for (const board of ["3d", "unavailable"] as const) {
+    it(`restores cumulative hatched totals only inside expanded colony details (board: ${board})`, () => {
       const { host, show } = mount(board), frame = scoreFrame(2);
       frame.ensure(2); frame.count = 2; frame.colony[0] = 0; frame.colony[1] = 1;
       frame.board!.deaths = [1248, 60]; frame.board!.hatched = [2, 3];
@@ -206,7 +206,7 @@ describe("one Score Band for every match", () => {
       show(null); expect(details[0]!.textContent).toBe("Hatched—");
       show(scoreFrame(4)); expect(host.byClass("d1-team").filter(visible)).toHaveLength(4);
     });
-    it(`opens every grouped seat's own thoughts, marks and orders in ${board} in numbered seat order`, () => {
+    it(`opens every grouped seat's own thoughts, marks and orders in numbered seat order (board: ${board})`, () => {
       const { host, doc, show, chosen } = mount(board), frame = scoreFrame(2, 8);
       const seats = [1, 1, 2, 4, 4, 3, 3, 2];
       frame.board!.agents.forEach((a, index) => {

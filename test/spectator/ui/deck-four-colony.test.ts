@@ -105,7 +105,7 @@ function mounted(wide = true) {
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
   return { host, hud };
 }
 const one = (host: ElementPort, cls: string) => host.byClass(cls)[0]!;

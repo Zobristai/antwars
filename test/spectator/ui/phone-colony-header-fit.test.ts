@@ -18,7 +18,7 @@ function openColony() {
   const actions = { select() {}, selectAgent() {}, hover() {}, pointOrder() {}, focusMark() {} };
   const pane = mountTeams(doc, actions, { search: () => "", economy: [doc.createElement("div"), doc.createElement("div")] });
   pane.setWide(false);
-  pane.update({ frame, selected: null, selectedAgent: -1, connection: "", board: "2d", mode: null, stalled: false }, false);
+  pane.update({ frame, selected: null, selectedAgent: -1, connection: "", board: "3d", mode: null, stalled: false }, false);
   const team = pane.teams[0]!;
   team.querySelector<HTMLButtonElement>(".sb-history")!.click();
   return markup(team as unknown as ElementPort);

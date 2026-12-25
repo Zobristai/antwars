@@ -8,7 +8,7 @@ import type { Rect } from "../words.ts";
 export interface HudView {
   readonly frame: Frame | null;
   readonly connection: string;
-  readonly board: "2d" | "3d" | "unavailable";
+  readonly board: "3d" | "unavailable";
   readonly selected: AntInfo | null;
   readonly selectedAgent: number;
   /** The page's live/recorded line as the board computes it (replay.ts modeCopy); null until the board sets it. */
@@ -39,8 +39,6 @@ export interface HudHost {
   readonly teamView: HTMLElement | null;
   /** What the page shows in the board's window when no board runs (main.ts startWithoutBoard); null with a board. */
   readonly waiting: HTMLElement | null;
-  /** The board's stable frame ratio (Overlays.setBoardAspect), which sizes the 2D window; null for the setup's. */
-  readonly boardAspect: number | null;
   readonly actions: HudActions;
 }
 
