@@ -7,7 +7,7 @@
  *   match (README's "Run it locally") has no lobby: its page opens LOCAL_STREAM_PATH.
  * - Recorded: a packed recording written by src/live/record.ts (uncompressed
  *   messages, the first a full snapshot), handed to the buffer one tick of
- *   client time apart, for the bench and whole-match capture.
+ *   client time apart, for whole-match capture.
  */
 import { decodeMessage, LIVE_OPT_INS, type StreamMessage } from "../../src/live/format.ts";
 import { unpackMessages } from "../../src/live/snapshot.ts";

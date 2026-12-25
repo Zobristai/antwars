@@ -1,6 +1,6 @@
 /** Opening-only fits from the public, finalized delayed layout; never provisional picks. */
 import { SUB_TILE, streamQueens, type StreamQueen, type StreamSetup } from "../../src/live/format.ts";
-import type { Box, View } from "./camera.ts";
+import type { Box } from "./camera.ts";
 import { gridScale } from "./grid-scale.ts";
 import { isStartingQueen, visibleStartBoxes } from "./start-boxes.ts";
 
@@ -40,12 +40,3 @@ export function openingBounds(board: OpeningBoard, extraRadius = 0): Box | null 
 
 /** CSS-pixel allowance for the fixed-size crown, HP bar and bracket stroke. */
 export const OPENING_MARGIN = 24;
-
-/** Containment outranks the live camera's cover and ant-size floor only during opening. */
-export function fitOpeningView(box: Box, area: Box): View {
-  const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
-  const margin = Math.min(OPENING_MARGIN, aw / 4, ah / 4);
-  const tilePx = Math.min((aw - 2 * margin) / (box.x1 - box.x0), (ah - 2 * margin) / (box.y1 - box.y0));
-  return { tilePx, ox: (area.x0 + area.x1 - (box.x0 + box.x1) * tilePx) / 2,
-    oy: (area.y0 + area.y1 - (box.y0 + box.y1) * tilePx) / 2 };
-}

@@ -1,7 +1,7 @@
 /**
  * The 3D board's two camera views: the prototype's tilted hero angle, the default, and a
  * top-down view, as orbit-camera poses (alpha, beta, radius about a ground target). Both frame
- * the board as the 2D board's initial view does, centred on the area between the overlay panels:
+ * the board centred on the area between the overlay panels:
  * the whole board, or the fight lane between the nests given as `frame` (web/src/camera.ts
  * fightLane), no further than HOME_TILE_PX per tile at the lane's middle; the viewer then
  * orbits, pans and zooms freely from either.
@@ -40,7 +40,7 @@ export const HERO_BETA = 0.6;
 const TOP_ALPHA = -Math.PI / 2;
 export const TOP_BETA = 0.01;
 
-/** The 2D board's fit: the screen point of tile (0, 0) and the pixels per tile (web/src/camera.ts). */
+/** A flat fit of the board: the screen point of tile (0, 0) and the pixels per tile (web/src/camera.ts). */
 export interface Fit {
   ox: number;
   oy: number;
@@ -158,8 +158,7 @@ export function covers(pose: Pose, mapW: number, mapH: number, w: number, h: num
 /**
  * pose brought to show only board in the area, its angles kept. The ground the area shows moves with the target
  * one for one, so the camera first comes nearer, by bisection, until that ground is no larger than the board, and
- * the target then slides along the ground until the ground shown lies within the board's edge, as the 2D camera
- * stops the board at the area's edge (web/src/camera.ts clamped). With an aim (a ground point and the screen point
+ * the target then slides along the ground until the ground shown lies within the board's edge. With an aim (a ground point and the screen point
  * it is to land on) the nearer pose is aimed again before it slides, so the slide is only what the edge asks; with
  * the aim held, the camera comes nearer instead until the ground shown lies within the board as aimed, and nothing
  * slides (the default view keeps the lane's middle at the stage's middle: a stage off the screen's centre sees ground
@@ -218,14 +217,14 @@ export function aimAt(pose: Pose, w: number, h: number, ground: readonly [number
  * the view's default pose turned onto the middle of the fallen colony's nests (box, in tiles) at the middle of the
  * area and brought nearer — at least FALL_ZOOM times, and until the box spans FALL_FILL of the area on its larger
  * side, found by bisection, never the box fitted — then kept to the board (coverBoard), so near the board's edge the
- * nests sit off-centre with the board's edge at the stage's, as on the 2D board. Kept to the board, the fallen queen
+ * nests sit off-centre with the board's edge at the stage's. Kept to the board, the fallen queen
  * (queen: buffer.ts fallenQueenBox, every fallen queen's tile and QUEEN_FRAME_TILES around) can still be cut: the slide
  * puts the board's edge at the stage's far corner, and the near corners, which see less ground, start tiles further
  * in. Then the camera comes nearer again until her box lies whole in the area, since a smaller trapezoid starts fewer
  * tiles in: in steps to a distance that shows her whole, then by bisection back towards the farthest that does. Where
  * no nearer distance shows them whole (a colony of several nests, far apart), the camera stands back instead, below
  * the FALL_ZOOM floor: in steps to a distance that shows the nests' box, on the board, whole —
- * every fallen queen with her zone and FALL_FRAME_PAD tiles around as the margin, as the 2D fall fits it — then by
+ * every fallen queen with her zone and FALL_FRAME_PAD tiles around as the margin — then by
  * bisection back towards the nearest that does; where the board's edge stops it first (coverBoard), as far back as
  * the board allows. Her box is judged at the
  * ground's height under its corners (heightAt), as the board draws her and the stills measure her: the relief she
@@ -546,8 +545,8 @@ export function fitTilted(mapW: number, mapH: number, w: number, h: number, area
 /**
  * A view's pose for a screen of w x h CSS px. Tilted: fitted to the board area (fitTilted), on the
  * frame when one is given. Top: as in rev 10, looking at the tile at the screen's centre from far
- * enough that the ground there spans as many tiles across the screen as the 2D board's view
- * (`fit`: its initial view) shows.
+ * enough that the ground there spans as many tiles across the screen as
+ * `fit` (web/src/camera.ts, the flat initial view) shows.
  */
 export function viewPose(name: ViewName, mapW: number, mapH: number, w: number, h: number, fit: Fit, area: Area, frame?: Area, keep?: Area, physicalScale = 1): Pose {
   // Solve in original physical units so padding, minimum radius and pixel-size floors
@@ -593,13 +592,13 @@ export function poseAfterResize(current: Pose, lastDefault: Pose, nextDefault: P
 export const ANT_BODY = 0.875;
 /**
  * Ant length in tiles, the mesh's scale, at px CSS px per tile: the ant's body, abdomen to head,
- * spans the 2D board's own ant length (web/src/ants.ts antLengthPx) on screen.
+ * spans web/src/ants.ts antLengthPx on screen.
  */
 export function antTiles(px: number, physicalScale = 1): number {
   return antLengthPx(px * physicalScale) / px / ANT_BODY;
 }
 
-/** How far from an ant a hover or tap still picks it, in tiles, as on the 2D board (web/src/main.ts antAt). */
+/** How far from an ant a hover or tap still picks it, in tiles. */
 export const PICK_TILES = 1.2;
 
 /**
