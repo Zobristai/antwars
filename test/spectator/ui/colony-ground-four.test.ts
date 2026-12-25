@@ -17,11 +17,11 @@ const FOUR = SUPERCOLONY_NAMES.map(n => n.label);
 
 /** Each label or figure previously backed, including the distinct four-colony selectors. */
 const texts = (c: number) => [
-  `<div class="d2-qrow c${c}"><span class="d2-qname" data-t="2d four-colony">Name</span></div>`,
+  `<div class="d2-qrow c${c}"><span class="d2-qname" data-t="d2 four-colony">Name</span></div>`,
   `<div class="d1-crow c${c}"><span class="d1-crow-name" data-t="3d four-colony">Name</span></div>`,
   `<span class="aw-colony-name c${c}" data-t="name">Name</span>`,
   `<span class="aw-mark-colony c${c}" data-t="mark">Name</span>`,
-  `<div class="d2-name c${c}"><span class="d2-name-text" data-t="2d name">Name</span></div>`,
+  `<div class="d2-name c${c}"><span class="d2-name-text" data-t="d2 name">Name</span></div>`,
   `<span class="d1-name c${c}" data-t="3d name">Name</span>`,
   `<div class="d1-fig c${c}"><span data-t="figure">12</span></div>`,
   `<div class="d1-mv c${c}"><span data-t="move">3</span></div>`,
@@ -29,7 +29,7 @@ const texts = (c: number) => [
   `<div class="d1-outcome c${c}" data-t="outcome">Won</div>`,
   `<div class="d1-result-head c${c}" data-t="result head">Name won</div>`,
   `<div class="d1-moment-what c${c}" data-t="moment">Queen lost</div>`,
-  `<div class="d2-toast" data-colony="${c}" data-kind="fall"><span class="d2-toast-what" data-t="2d fall">Queen 1 lost</span></div>`,
+  `<div class="d2-toast" data-colony="${c}" data-kind="fall"><span class="d2-toast-what" data-t="d2 fall">Queen 1 lost</span></div>`,
   `<div class="d1-caption" data-colony="${c}" data-kind="fall" style="--d1-side: ${COLONY_INK[c]}"><span class="d1-cap-when"></span>`
     + `<span class="d1-cap-text"><span class="d1-cap-what" data-t="3d fall">Queen 1 lost</span> <span class="d1-cap-who">Name</span></span></div>`,
 ];
@@ -108,11 +108,11 @@ describe("a four-colony match's 3D fall headline", () => {
 });
 
 describe("a four-colony match's agent rows", () => {
-  it("draw each row's colour stripe in its colony's table colour, on the 2D board's agent list and the 3D deck's, for all four colonies", async () => {
+  it("draw each row's colour stripe in its colony's table colour, on the .d2 agent list and the deck's, for all four colonies", async () => {
     const { props, attrs } = rootFor(FOUR);
     const style = [...props].map(([k, v]) => `${k}: ${v}`).join("; ");
     const root = [...attrs].map(([k, v]) => ` ${k}="${v}"`).join("");
-    const rows = FOUR.map((_, c) => `<ul class="d2-agent-list"><li class="d2-agent-item c${c}" data-c="${c}" data-t="2d"></li></ul>`
+    const rows = FOUR.map((_, c) => `<ul class="d2-agent-list"><li class="d2-agent-item c${c}" data-c="${c}" data-t="d2"></li></ul>`
       + `<ul class="d1-agents"><li class="d1-agent-item c${c}"><button class="d1-agent" data-c="${c}" data-t="3d">Agent</button></li></ul>`).join("");
     const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {

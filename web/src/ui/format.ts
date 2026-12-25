@@ -1,4 +1,4 @@
-// The broadcast HUD: pure rules shared by its three pages. No DOM, no requests, no clock.
+// Pure rules shared by the match screen and the site's pages. No DOM, no requests, no clock.
 import { neverJoined, recordedColonies } from "../../../src/replays/listed-colonies.ts";
 export { neverJoined, recordedColonies };
 import { COLONY_NAMES } from "../../../src/sim/config.ts";
