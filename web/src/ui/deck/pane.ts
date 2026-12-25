@@ -738,7 +738,7 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
   };
 
   // ---------------------------------------------------------------- Result: a modal over the whole screen
-  // Shared with the 2D board (result-modal.ts); once closed it stays closed for that match's end.
+  // Once closed it stays closed for that match's end.
   const resultModal = mountResultModal(doc);
 
   // Escape closes the asterisk's explanation.

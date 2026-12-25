@@ -466,7 +466,7 @@ describe("the /rules page follows the drawn map", () => {
   });
 });
 
-// Moved from the retired dock.test.ts: the key the Agents panel shows (ui/agents.ts) and the public server's route.
+// Moved from the retired dock.test.ts: the key the page shows and the public server's route.
 describe("the key and the public route, as the spectator page shows them", () => {
   // A line breaks only after a separator: inside a term and before its separator the spaces are no-break spaces.
   it("keeps each term of the key whole and every separator at a line's end", () => {
