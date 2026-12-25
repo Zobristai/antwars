@@ -2,7 +2,7 @@
 // end to end against a store as documented in docs/tuning-harness.md.
 import { describe, expect, it } from "vitest";
 import { functionTimes, type CpuProfile } from "../../scripts/tuning/profile.ts";
-import { median, noiseBar, quantile, repetitionsFor, roundGain, sideOrder } from "../../scripts/tuning/stats.ts";
+import { FALSE_GAIN_LIMIT, falseGains, median, noiseBar, quantile, repetitionsFor, roundGain, sideOrder } from "../../scripts/tuning/stats.ts";
 
 describe("paired timing statistics", () => {
   it("takes the median and nearest-rank quantiles", () => {
@@ -30,6 +30,21 @@ describe("paired timing statistics", () => {
 describe("noise check", () => {
   it("reports every median, their range and the largest absolute median as the bar", () => {
     expect(noiseBar([0.01, -0.03, 0.02])).toEqual({ medians: [0.01, -0.03, 0.02], min: -0.03, max: 0.02, range: 0.05, bar: 0.03 });
+  });
+
+  it("says how often an unchanged candidate would reach the bar, and suggests one it rarely reaches", () => {
+    // Rounds spread evenly from -6% to +6%: medians of 24 often pass 0.5%, and hardly ever 4%.
+    const gains = Array.from({ length: 72 }, (_, i) => -0.06 + (0.12 * i) / 71), low = falseGains(gains, 24, 0.005);
+    expect(low.rate).toBeGreaterThan(0.2);
+    expect(low.suggestedBar).toBeGreaterThan(0.01);
+    expect(low.suggestedBar).toBeLessThanOrEqual(0.04);
+    expect(low.suggestedRate).toBeLessThanOrEqual(FALSE_GAIN_LIMIT);
+    expect(falseGains(gains, 24, 0.005)).toEqual(low);
+    // Fewer rounds are noisier; a bar that is already safe is kept, rounded up to half a per cent.
+    expect(falseGains(gains, 6, 0.005).suggestedBar).toBeGreaterThan(low.suggestedBar);
+    expect(falseGains(gains, 24, 0.0512)).toEqual({ rate: 0, suggestedBar: 0.055, suggestedRate: 0 });
+    expect(falseGains([0, 0], 2, 0)).toMatchObject({ suggestedBar: 0.005, suggestedRate: 0 });
+    expect(() => falseGains([], 24, 0.01)).toThrow();
   });
 
   it("repeats so that at least three medians exist", () => {

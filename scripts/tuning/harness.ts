@@ -16,7 +16,7 @@ import { endWithHarness, pairedRound, playExact, productionFlags, Rejected, STRE
 import { participantArgs, participate } from "./noise.ts";
 import { HARNESS_OPTIONS } from "./options.ts";
 import { functionTimes, type CpuProfile } from "./profile.ts";
-import { median, noiseBar, repetitionsFor, roundGain, scoreOf, timingProblem, type SegmentTimes } from "./stats.ts";
+import { falseGains, median, noiseBar, repetitionsFor, roundGain, scoreOf, timingProblem, type SegmentTimes } from "./stats.ts";
 import { openSet, openStore, storeWrite, writeSet, type SetFiles } from "./store.ts";
 import { materialise, privateDir, resolveCommit, type PatchInput, type Tree } from "./trees.ts";
 import type { Grown, GrowJob, GrownWindow, ProfileJob, SeedsJob } from "./worker.ts";
@@ -203,7 +203,7 @@ async function noise(): Promise<void> {
   const all = outcome.results as { participant: string; medians: number[] }[], verdict = noiseBar(all.flatMap(r => r.medians));
   const report = { session, participant: me, base: describeTree(base), host: { before, after: host() }, admitted: outcome.admitted, expected: expect, waitedS: outcome.waitedMs / 1000,
     repetitionsPerParticipant: timings.length, rounds, participantMedians: Object.fromEntries(all.map(r => [r.participant, r.medians])), ...verdict,
-    roundGains: timings.map(t => t.roundGains), wallMs: timings.map(t => t.wallMs), windows: timings[0]!.windows, heldLoadAfterFinishS: outcome.heldLoadMs / 1000 };
+    falseGains: falseGains(timings.flatMap(t => t.roundGains), rounds, verdict.bar), roundGains: timings.map(t => t.roundGains), wallMs: timings.map(t => t.wallMs), windows: timings[0]!.windows, heldLoadAfterFinishS: outcome.heldLoadMs / 1000 };
   writeRun(`noise-${session}-${me}`, report);
   print(report);
 }

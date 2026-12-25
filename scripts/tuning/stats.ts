@@ -59,12 +59,33 @@ export function scoreOf(gain: number, bar: number): number {
 
 /**
  * The noise check's verdict over every base-against-itself median paired gain: their range and the noise bar,
- * the largest absolute median. A candidate's median paired gain must exceed the bar to count as a gain.
+ * the largest absolute median. A few medians can all land near zero by luck, so falseGains says how safe that bar is.
  */
 export function noiseBar(medians: readonly number[]): { readonly medians: readonly number[]; readonly min: number; readonly max: number; readonly range: number; readonly bar: number } {
   if (medians.length === 0) throw new RangeError("no noise medians");
   const min = Math.min(...medians), max = Math.max(...medians);
   return { medians, min, max, range: max - min, bar: Math.max(Math.abs(min), Math.abs(max)) };
+}
+
+/** The most often an unchanged candidate may reach a suggested bar. */
+export const FALSE_GAIN_LIMIT = 0.005;
+const RESAMPLES = 20_000, BAR_STEP = 0.005;
+/**
+ * How often an unchanged candidate would be scored a gain at this bar, and a bar at which that is rare: the smallest
+ * half per cent that no more than FALSE_GAIN_LIMIT of them reach, never below the given bar. Estimated by drawing the
+ * rounds of one timing, with replacement, from base-against-itself rounds. Both sides ran the same code, so a gain of x
+ * was as likely as one of −x, and each draw takes either sign. The draws are seeded: the same rounds give the same answer.
+ */
+export function falseGains(gains: readonly number[], rounds: number, bar: number): { readonly rate: number; readonly suggestedBar: number; readonly suggestedRate: number } {
+  if (gains.length === 0 || rounds < 1) throw new RangeError("no noise rounds");
+  let seed = 1;
+  const random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
+  const medians = Array.from({ length: RESAMPLES }, () => median(Array.from({ length: rounds }, () => gains[Math.floor(random() * gains.length)]! * (random() < 0.5 ? -1 : 1))));
+  const rateAt = (at: number) => medians.filter(m => m >= at).length / RESAMPLES;
+  let steps = Math.max(1, Math.ceil(bar / BAR_STEP - 1e-9));
+  const stepBar = () => Number((steps * BAR_STEP).toFixed(3));
+  while (rateAt(stepBar()) > FALSE_GAIN_LIMIT) steps++;
+  return { rate: rateAt(bar), suggestedBar: stepBar(), suggestedRate: rateAt(stepBar()) };
 }
 
 /** Repetitions each admitted participant runs so that at least `minimum` medians exist. */

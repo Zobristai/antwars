@@ -151,6 +151,16 @@ Times the base against itself exactly as `time` and `score` do, at least three t
 range and the **noise bar**: the largest absolute median. A gain within the bar is not a gain. Run it the way the climb
 will run `score`, on the same machine and with the same `--rounds`: fewer rounds are quicker but noisier.
 
+**Neither one noise median nor the largest of a few is a safe bar by itself:** they can all land near zero by luck. So the
+report's `falseGains` resamples every round it timed and gives:
+
+- `rate`: how often an unchanged candidate would still be scored a gain at that noise bar;
+- `suggestedBar`: the smallest half per cent, not below the noise bar, that at most 0.5% of them would reach;
+- `suggestedRate`: how often they would reach the suggested bar.
+
+Give `score` the suggested bar, or 0.02 if that is higher. These are estimates from the rounds it had: on a machine
+whose load changes, measure again.
+
 To measure noise under a known concurrent load, start several participants with the same `--session` and `--expect <n>`.
 Admission closes when all have arrived or after `--wait` seconds. They start together, and each keeps the load up until
 all have finished. `--local <n>` starts `n` of them on this host.
@@ -193,7 +203,7 @@ clean copy of the candidate, so use full paths to a separate evaluator checkout,
 
 ```sh
 flock <lock file> node --disable-sigusr1 <evaluator checkout>/scripts/tuning/harness.ts score --store <store> \
-  --reference <base commit> --reference-sha256 <scored digest> --noise-bar <bar> --candidate-dir "$PWD"
+  --reference <base commit> --reference-sha256 <scored digest> --noise-bar 0.02 --candidate-dir "$PWD"
 ```
 
 - `flock` makes parallel workers take turns, so no two time at once. Set `--eval-timeout` to cover the queue as well as
@@ -202,8 +212,14 @@ flock <lock file> node --disable-sigusr1 <evaluator checkout>/scripts/tuning/har
   changed set; it cannot protect the harness's own code.
 - Keep `sets/<commit>/held-out/`, its digest and the held-out match ids where the workers cannot read them.
 
+- Raise `--noise-bar` above 0.02 when `noise` suggests a higher bar.
+
+**A winner must be timed again before anything is kept.** Even at a safe bar, a climb that tries hundreds of candidates
+will now and then score an unchanged one as a gain, and it keeps exactly those. Run `score` on the winner again, afresh, with
+the 2% bar (`--noise-bar 0.02`, or the higher one the climb used). If it does not score above 0 again, it was luck: drop it.
+
 **What a score proves.** The candidate was exact and faster on short windows of the scored workload. It says nothing about
-the rest of those matches, other maps or other seeds. Before a winner is merged, run on it:
+the rest of those matches, other maps or other seeds. After the fresh timing, and before a winner is merged, run on it:
 
 1. `exact --held-out`: held-out windows and whole matches, on both tick paths.
 2. `time --held-out`: the gain on matches the climb never saw.
