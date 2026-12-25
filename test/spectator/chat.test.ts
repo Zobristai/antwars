@@ -272,7 +272,7 @@ describe("the early-look chat fixture", () => {
   });
 
   it("bounds a stuck ready promise with the scene name using a real clock", async () => {
-    await expect(boundedReady(new Promise<never>(() => {}), "2d-1920x1080-live", 20)).rejects.toThrow("2d-1920x1080-live: client ready timed out after 20 ms");
+    await expect(boundedReady(new Promise<never>(() => {}), "1920x1080-live", 20)).rejects.toThrow("1920x1080-live: client ready timed out after 20 ms");
     await expect(boundedReady(Promise.resolve("ready"), "working", 20)).resolves.toBe("ready");
     await expect(boundedReady(Promise.reject(new Error("renderer failed")), "failed", 20)).rejects.toThrow("renderer failed");
   });

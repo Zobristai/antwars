@@ -579,7 +579,7 @@ describe("Score Band side-by-side History ledger", () => {
     Object.assign(hudPort.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
     const host = hudPort.doc.createElement("div") as unknown as ElementPort;
     hudPort.body.append(host);
-    const hud = mountDeckHud({ doc: hudPort.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
+    const hud = mountDeckHud({ doc: hudPort.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
     hud.update({ frame: makeFrame(1), connection: "live", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
     expect(host.byClass("d1-foot")[0]!.parent).toBe(host.byClass("d1-hud")[0]);
     expect(host.byClass("d1-credit-handle")).toHaveLength(0);

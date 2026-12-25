@@ -399,7 +399,7 @@ describe("the team section's agents", () => {
       ["GLM-5.3 Highspeed", [], "", false],
     ]);
     expect(r.groups[0]!.rows[1]!.label).toBe("GPT-6 Luna max Fast · Rating 1500 · Very Large Colony · badge Triangle");
-    // The member icons and the 2D HUD's rows show the same display name; the rows above still knew each Benchmark
+    // The member icons show the same display name; the rows above still knew each Benchmark
     // from its raw identity, so its badges survive the shown name.
     expect(r.groups.map(g => g.members.map(m => m.lines[0]))).toEqual([["Claude Opus 5.5", "GPT-6 Luna"], ["Unlisted model", "GLM-5.3 Highspeed"]]);
     expect(r.groups[0]!.members[1]!.label).toBe("GPT-6 Luna · GPT-6 Luna (max · Fast) · Rating 1500 · badge Triangle");

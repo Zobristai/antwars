@@ -12,7 +12,7 @@ function png(width = 1179, height = 2556) {
 }
 function fixture() {
   const bytes = png(), pin = imagePin("map.png", bytes, 393, 852);
-  const captured: ScaleImage = { image: pin, context: { map: "open-field", phase: "candidate", board: "2d", browser: "webkit", device: "iphone15", tick: 0, label: "default" }, scale: { pixelsPerPhysicalTile: [{ x: 12, y: 12 }] } };
+  const captured: ScaleImage = { image: pin, context: { map: "open-field", phase: "candidate", board: "3d", browser: "webkit", device: "desktop", tick: 0, label: "default" }, scale: { pixelsPerPhysicalTile: [{ x: 12, y: 12 }] } };
   const entry: BoundsEntry = { file: pin.file, sha256: pin.sha256, objects: OBJECTS.map(kind => ({ kind, identity: "visible isolated object at the specified pixel box", status: "measured", bounds: [30, 60, 66, 84] })) };
   return { bytes, pin, captured, entry };
 }
@@ -106,10 +106,10 @@ describe("reached-zoom normalization", () => {
   });
   it("reports each object type for every pair without borrowing other contexts or default images", () => {
     const { candidate, baseline } = pair();
-    const other = { ...candidate, image: { ...candidate.image, file: "other.png" }, context: { ...candidate.context, browser: "chromium", device: "desktop", map: "central-lake", board: "3d" } };
+    const other = { ...candidate, image: { ...candidate.image, file: "other.png" }, context: { ...candidate.context, browser: "chromium", device: "other-device", map: "central-lake" } };
     const result = compareMatchedImages([candidate, baseline, other]);
     expect(result.coverage).toHaveLength(2);
-    expect(result.coverage[0]).toMatchObject({ map: "open-field", board: "2d", engine: "webkit", device: "iphone15", hasEveryObjectType: true, hasSmallerObjects: false });
+    expect(result.coverage[0]).toMatchObject({ map: "open-field", board: "3d", engine: "webkit", device: "desktop", hasEveryObjectType: true, hasSmallerObjects: false });
     expect(result.coverage[0]!.objects.map(o => [o.kind, o.hasMeasuredInstance, o.measuredInstances])).toEqual(OBJECTS.map(kind => [kind, true, 1]));
     expect(result.coverage[1]!.hasEveryObjectType).toBe(false);
     for (const object of result.coverage[1]!.objects) {
@@ -134,8 +134,8 @@ describe("reached-zoom normalization", () => {
   });
   it("requires actual phone 3D nest-body evidence and never counts crowns or unconfirmed historical bounds", async () => {
     const { candidate, baseline, smallerRaw, entry } = pair();
-    const phoneCandidate = { ...candidate, context: { ...candidate.context, board: "3d" } };
-    const phoneBaseline = { ...baseline, context: { ...baseline.context, board: "3d" } };
+    const phoneCandidate = { ...candidate, context: { ...candidate.context, device: "iphone15" } };
+    const phoneBaseline = { ...baseline, context: { ...baseline.context, device: "iphone15" } };
     expect(measurementTemplate([phoneCandidate])[0]!.objects[1]).toMatchObject({ reason: expect.stringContaining("not the queen crown") });
     // Even direct comparison callers cannot bypass the declaration.
     const unconfirmed = compareMatchedImages([phoneCandidate, phoneBaseline]);
