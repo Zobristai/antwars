@@ -19,7 +19,7 @@ import { types } from "node:util";
 import { runInNewContext } from "node:vm";
 
 /** Reply frame types. */
-export const FRAME = { state: 0, events: 1, results: 2, recorded: 3, timed: 4, tampered: 7, hidden: 8, end: 9 } as const;
+export const FRAME = { state: 0, events: 1, results: 2, recorded: 3, unshown: 4, timed: 5, tampered: 7, hidden: 8, end: 9 } as const;
 
 /** One tick that carries inputs or a server ending: [tick, inputs, terminal]. */
 export type TapeEntry = readonly [tick: number, inputs: readonly unknown[], terminal: unknown];
@@ -68,12 +68,13 @@ async function main(): Promise<void> {
       return found;
     },
   });
-  for (const name of ["process", "fetch", "WebSocket", "EventSource", "Worker", "BroadcastChannel", "navigator"]) Reflect.deleteProperty(globalThis, name);
+  for (const name of ["process", "fetch", "WebSocket", "EventSource", "Worker", "BroadcastChannel", "navigator", "console"]) Reflect.deleteProperty(globalThis, name);
 
   const unchanged = builtins();
   /** Check what the simulator's code has just returned; anything wrong ends the process, with no reply. */
-  const trust = (value: unknown, whole: boolean): void => {
-    const bad = !unchanged() ? TAMPERED : !plain(value, whole) ? HIDDEN : null;
+  const trust = (value: unknown): void => {
+    unshown = []; visited = 0;
+    const bad = !unchanged() ? TAMPERED : !plain(value, "") ? HIDDEN : null;
     if (bad !== null) { writeSync(1, bad); throw new Error("refused"); }
   };
   const load = (file: string): Promise<any> => import(`./src/${file}`);
@@ -97,27 +98,34 @@ async function main(): Promise<void> {
         state = out.state; ticks++;
         events.push(out.events); results.push(out.results);
       }
-      trust([state, events, results], false);
-      send(FRAME.timed, `${JSON.stringify(state)}\n${JSON.stringify(events)}\n${JSON.stringify(results)}`);
+      trust([state, events, results]);
+      send(FRAME.timed, `${JSON.stringify(state)}\n${JSON.stringify(events)}\n${JSON.stringify(results)}\n${JSON.stringify(unshown)}`);
     } else {
-      trust(state, true);
+      trust(state);
       send(FRAME.state, JSON.stringify(state));
+      send(FRAME.unshown, JSON.stringify(unshown));
       // The recorder copies states through the simulator's map.ts, so its own code can run here too.
       const recorder = new Model.SpectatorRecorder(state), opening = { ...recorder.initial(), full: recorder.initialFull() };
-      trust(null, false);
-      send(FRAME.recorded, Format.encodeMessage(opening));
+      trust(null);
+      const first = Format.encodeMessage(opening);
+      trust(null);
+      send(FRAME.recorded, first);
       while (more()) {
-        const out = play();
+        // Each part is read once, and only what was read is checked, sent, recorded and played on.
+        const played = play(), out = { state: played.state, events: played.events, results: played.results };
         ticks++;
-        // The last state of a window is looked at whole.
-        trust(out, out.state?.result !== null || ticks === header.ticks);
+        trust(out);
         state = out.state;
         send(FRAME.state, JSON.stringify(state));
         send(FRAME.events, JSON.stringify(out.events));
         send(FRAME.results, JSON.stringify(out.results));
+        send(FRAME.unshown, JSON.stringify(unshown));
+        // Recording and encoding call into the simulator's files too, so the built-ins are checked after each.
         const recorded = recorder.record(out);
-        trust(null, false);
-        send(FRAME.recorded, Format.encodeMessage({ tick: recorded.tick, ants: recorded.ants, full: null, events: recorded.events }));
+        trust(null);
+        const message = Format.encodeMessage({ tick: recorded.tick, ants: recorded.ants, full: null, events: recorded.events });
+        trust(null);
+        send(FRAME.recorded, message);
       }
     }
     send(FRAME.end, "");
@@ -127,8 +135,9 @@ async function main(): Promise<void> {
 // ---- checks on the simulator's results ----------------------------------------------------------------------------
 // Taken before any of the tree's code loads. Below, loops count and own properties are read by descriptor: no iterator,
 // array method or other built-in that the tree's code could have replaced is used.
-const { getOwnPropertyDescriptor, getPrototypeOf, ownKeys } = Reflect, { isArray } = Array, { getOwnPropertySymbols, hasOwn, is, prototype: objectPrototype } = Object;
-const { isProxy } = types, arrayPrototype = Array.prototype;
+const { getOwnPropertyDescriptor, getPrototypeOf, ownKeys } = Reflect, { isArray } = Array, { getOwnPropertyNames, getOwnPropertySymbols, hasOwn, is, prototype: objectPrototype } = Object;
+const { isProxy, isBoxedPrimitive, isMap, isSet, isWeakMap, isWeakSet, isDate, isRegExp, isAnyArrayBuffer, isArrayBufferView, isPromise, isNativeError, isArgumentsObject } = types;
+const arrayPrototype = Array.prototype;
 const emptyFrame = (type: number): Buffer => Buffer.from([type, 0, 0, 0, 0]);
 const TAMPERED = emptyFrame(FRAME.tampered), HIDDEN = emptyFrame(FRAME.hidden);
 
@@ -138,7 +147,7 @@ const TAMPERED = emptyFrame(FRAME.tampered), HIDDEN = emptyFrame(FRAME.hidden);
  */
 function builtins(): () => boolean {
   // A new context's global object has the language's own names and no others. Node adds to its global object as it runs.
-  const names = [...runInNewContext("Object.getOwnPropertyNames(globalThis)") as string[], "Buffer", "TextEncoder", "TextDecoder"].filter(name => name !== "console" && hasOwn(globalThis, name));
+  const names = [...runInNewContext("Object.getOwnPropertyNames(globalThis)") as string[], "Buffer", "TextEncoder", "TextDecoder"].filter(name => hasOwn(globalThis, name));
   interface Kept { readonly object: object; readonly prototype: object | null; readonly keys: readonly PropertyKey[]; readonly own: readonly PropertyDescriptor[] }
   const kept: Kept[] = [], seen = new Set<unknown>([globalThis]), globals = names.map(name => getOwnPropertyDescriptor(globalThis, name)!);
   // Everything reachable from those names, and the prototypes only syntax or a method call leads to.
@@ -167,24 +176,35 @@ function builtins(): () => boolean {
   };
 }
 
-/** An array longer than this holds a value per tile. */
-const LONG = 4096;
 /**
- * Whether a value is only what JSON shows: plain objects and arrays, every property an ordinary visible one. False for a
- * proxy, a getter, a symbol or non-enumerable key, a gap or an extra name in an array, a function, or another prototype.
- * Looking at every tile takes longer than playing some ticks, so unless whole, a long array's elements are left out.
+ * What JSON leaves out or shows as something else, as the last plain() found it: a field set to undefined, -0, NaN and
+ * the infinities, each with how many values came before it and its key. It is sent and compared beside the JSON.
  */
-function plain(value: unknown, whole: boolean): boolean {
+let unshown: string[] = [], visited = 0;
+/** Objects with contents or a value of their own that no property shows, whatever prototype they have been given. */
+const exotic = (value: object): boolean => isBoxedPrimitive(value) || isMap(value) || isSet(value) || isWeakMap(value) || isWeakSet(value) || isDate(value) || isRegExp(value) ||
+  isAnyArrayBuffer(value) || isArrayBufferView(value) || isPromise(value) || isNativeError(value) || isArgumentsObject(value);
+/**
+ * Whether a value is wholly shown by its JSON and unshown: plain objects and arrays, every property an ordinary visible
+ * one. False for a proxy, a getter, a method (toJSON, say), a symbol or non-enumerable key, a gap or an extra name in an
+ * array, another prototype, or a disguised built-in object. JSON.stringify runs no code of the tree's on what passes.
+ */
+function plain(value: unknown, key: PropertyKey): boolean {
+  visited++;
+  if (typeof value === "number") {
+    if (value === 0 ? is(value, -0) : value - value !== 0) unshown[unshown.length] = `${visited} ${String(key)} ${is(value, -0) ? "-0" : value}`;
+    return true;
+  }
+  if (value === undefined) { unshown[unshown.length] = `${visited} ${String(key)} undefined`; return true; }
   if (typeof value !== "object" || value === null) return typeof value !== "function" && typeof value !== "symbol" && typeof value !== "bigint";
-  if (isProxy(value)) return false;
-  const shown = (key: PropertyKey): boolean => {
-    const d = getOwnPropertyDescriptor(value, key);
-    return d !== undefined && hasOwn(d, "value") && d.enumerable === true && plain(d.value, whole);
+  if (isProxy(value) || exotic(value)) return false;
+  const shown = (name: PropertyKey): boolean => {
+    const d = getOwnPropertyDescriptor(value, name);
+    return d !== undefined && hasOwn(d, "value") && d.enumerable === true && plain(d.value, name);
   };
   if (isArray(value)) {
-    if (getPrototypeOf(value) !== arrayPrototype || getOwnPropertySymbols(value).length > 0) return false;
-    if (value.length > LONG && !whole) return true;
-    if (ownKeys(value).length !== value.length + 1) return false;
+    // Its elements and its length, and nothing else.
+    if (getPrototypeOf(value) !== arrayPrototype || getOwnPropertySymbols(value).length > 0 || getOwnPropertyNames(value).length !== value.length + 1) return false;
     for (let i = 0; i < value.length; i++) if (!shown(i)) return false;
     return true;
   }

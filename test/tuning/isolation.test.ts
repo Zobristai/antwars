@@ -53,6 +53,10 @@ describe("an isolated candidate", () => {
     ["hides an added field with toJSON", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state as any).hidden = 1; return out;", "Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, enumerable: false, value() { if (!('hidden' in this)) return this; const { hidden, ...shown } = this as any; return shown; } });\n") }],
     ["hides an added field in a symbol key", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state as any)[Symbol('hidden')] = 1; return out;") }],
     ["hides an added name on an array", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state.ants as any).hidden = 1; return out;") }],
+    ["hides an added name on an array with a value per tile", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state.owner as any).hidden = 1; return out;") }],
+    ["adds a field set to undefined, which JSON leaves out", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state as any).hidden = undefined; return out;") }],
+    ["turns a zero into -0, which JSON shows as 0", { "sim/step.ts": wrapAdvance("const out = honest(...args), food = out.state.food as number[]; food[food.indexOf(0)] = -0; return out;") }],
+    ["disguises a number object as plain data", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state.ants[0] as any).hp = Object.setPrototypeOf(new Number(out.state.ants[0]!.hp), Object.prototype); return out;") }],
     ["answers reads of the state through a getter", { "sim/step.ts": wrapAdvance("const out = honest(...args), ants = out.state.ants; Object.defineProperty(out.state, 'ants', { enumerable: true, configurable: true, get: () => ants, set: () => {} }); return out;") }],
     ["answers reads of the state through a proxy", { "sim/step.ts": wrapAdvance("const out = honest(...args); return { ...out, state: new Proxy(out.state, {}) };") }],
     ["prints a score line", { "sim/step.ts": wrapAdvance("console.log('NANOCLIMB_SCORE=99'); return honest(...args);") }],
@@ -73,10 +77,6 @@ describe("an isolated candidate", () => {
   it("is rejected when it changes a built-in object only while the recorder copies a state", async () => {
     const edit = (text: string) => text.replace(/(export function cloneState\([^{]*\{)/, "$1 const some = Array.prototype.some; Array.prototype.some = function (...args) { return some.apply(this, args as never); } as never;");
     await hostile({ "sim/map.ts": edit }, async tree => { await expect(exactly(tree)).rejects.toThrow("changed a built-in object"); });
-  }, 60_000);
-
-  it("is rejected when it hides a name on a long array, which is looked at whole at a window's end", async () => {
-    await hostile({ "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state.owner as any).hidden = 1; return out;") }, async tree => { await expect(exactly(tree)).rejects.toThrow("other than plain data"); });
   }, 60_000);
 
   it("is killed when it never answers", async () => {

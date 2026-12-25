@@ -135,7 +135,8 @@ export class Player {
 }
 
 // ---- exactness --------------------------------------------------------------------------------------------------
-export const STREAMS = ["state", "events", "results", "recorded"] as const;
+/** In the order of their frame types. unshown is what the JSON of the first three cannot show (player.ts). */
+export const STREAMS = ["state", "events", "results", "recorded", "unshown"] as const;
 /** Per tick, each stream's own SHA-256 (first 128 bits) over its raw bytes; nothing is normalised. */
 export interface Digests { readonly ticks: number; readonly streams: Readonly<Record<(typeof STREAMS)[number], readonly string[]>> }
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex").slice(0, 32);
@@ -145,7 +146,7 @@ const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
  * state and the opening full message. With a reference, stops at the first difference and says where it was.
  */
 export async function playExact(tree: Tree, what: string, play: Play, path: PlayHeader["path"], reference?: Digests, limitMs?: number): Promise<Digests> {
-  const player = new Player(tree, what, limitMs), streams: Record<string, string[]> = { state: [], events: [], results: [], recorded: [] };
+  const player = new Player(tree, what, limitMs), streams: Record<string, string[]> = { state: [], events: [], results: [], recorded: [], unshown: [] };
   try {
     await player.exchange(request(play, "exact", path), (type, body) => {
       const name = STREAMS[type];

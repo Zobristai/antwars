@@ -129,6 +129,13 @@ describe("score", () => {
     refused(workingCopy(store, { "step.ts": wrapAdvance("const out = honest(...args); Object.defineProperty(out.state, 'hidden', { value: 1, enumerable: false }); return out;") }), "other than plain data");
   }, 120_000);
 
+  it("fails without a number for a candidate that changes a tile and puts it back while its state is written out", () => {
+    // No built-in changes, and the last tick of a window is left honest: the method on the array removes itself when
+    // JSON.stringify calls it, so without a check of the whole array on every tick nothing would show.
+    const cheat = "const out = honest(...args), owner = out.state.owner as any, was = owner[5]; if (out.state.tick % 4 !== 0) { owner[5] = was + 1; owner.toJSON = () => { delete owner.toJSON; owner[5] = was; return owner; }; } return out;";
+    refused(workingCopy(store, { "step.ts": wrapAdvance(cheat) }), "other than plain data");
+  }, 120_000);
+
   it("fails without a number for a candidate that reads the clock, imports a module, or is not plain files", () => {
     refused(workingCopy(store, { "combat.ts": text => `${text}\nexport const now = Date.now();\n` }), "src/sim/combat.ts adds a use of Date");
     refused(workingCopy(store, { "forage.ts": text => `import "node:os";\n${text}` }), "imports from outside the simulator");

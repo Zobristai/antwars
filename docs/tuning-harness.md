@@ -66,8 +66,8 @@ user, and removes it on exit. Trees are never kept in or run from the store.
 - **The child checks what it is about to send.** The simulator's code shares the child's built-in objects, so it could
   replace `JSON.stringify` and leave out a field it added. Each time that code has run, before anything is written, the
   child checks that every built-in object of the language is as it was before the tree loaded, and that the results are
-  plain data: no proxies, getters, hidden or symbol keys, or other prototypes. A tree that fails is refused. Arrays with
-  a value per tile are looked at whole at the start and end of each window; in between, only as JSON shows them.
+  plain data in every part: no proxies, getters, methods, hidden or symbol keys, or other prototypes. A tree that fails
+  is refused.
 - **The harness** (`scripts/tuning/isolate.ts`) holds the clock, the references, the comparison and the score. The clock
   starts as it sends the saved state, so nothing can be played ahead of time, and stops at the last byte of the reply.
   The reply holds the whole end state and every tick's events and results, and must hash to the reference, so an early
@@ -118,16 +118,17 @@ each set's `referenceSha256`. Keep both. `--spec` replaces the workload with one
 
 ### `exact --reference <c> --reference-sha256 <hex> (--candidate <c> [--patch …] | --candidate-dir <dir>) [--held-out] [--paths advance,step] [--scenarios …]`
 
-Plays every window on the candidate and compares four streams after every tick:
+Plays every window on the candidate and compares five streams after every tick:
 
 - the full state
 - the events
 - the input results
 - the recorded and sent spectator message bytes
+- what the JSON of the first three cannot show: fields set to `undefined`, -0, NaN and the infinities
 
 Each is a SHA-256 over raw bytes; **nothing is normalised**, so even another order of the fields in the state is a
-difference. State, events and results are compared as JSON, the form the game saves and sends: a field that is `undefined`
-is not shown, and -0 reads as 0. It plays both tick paths: `advance` (the live server's) and
+difference. What a tree keeps outside the state, such as a cache in one of its files, and which
+fields share one object, are not compared. It plays both tick paths: `advance` (the live server's) and
 `step` (replay verification's). With `--held-out` it also plays the held-out matches whole. The report gives the horizon,
 the seeds and, for each run, a match or the first tick and stream that differ. It exits 1 on any difference.
 
@@ -224,6 +225,8 @@ the rest of those matches, other maps or other seeds. After the fresh timing, an
 1. `exact --held-out`: held-out windows and whole matches, on both tick paths.
 2. `time --held-out`: the gain on matches the climb never saw.
 3. `test`.
+
+Then read its diff. No evaluator can rule out code that recognises the evaluator and behaves only there.
 
 A child has no network permission to lose under Node 24, so it could open a connection if it got past both the import
 block and the source check. Run a climb where that would not matter.
