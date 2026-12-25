@@ -9,7 +9,7 @@ import { adjacentWithSlack, type Engagement } from "./bite.ts";
 import { isAirborne } from "./flyer-state.ts";
 import { gridScale } from "./grid-scale.ts";
 
-/** The single drawn-body tuning point, shared by both boards and all facing paths. */
+/** The single drawn-body tuning point, shared by all facing paths. */
 export const BODY_TURN_SPEED_DEGREES_PER_SECOND = 540;
 const BODY_TURN_PER_MS = BODY_TURN_SPEED_DEGREES_PER_SECOND * Math.PI / 180 / 1000;
 const REVERSAL_ARC = 150 * Math.PI / 180;

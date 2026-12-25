@@ -92,7 +92,7 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d1 { visibility: 
   :is(.fg-hero-actions, .d1p-end) > .d1-agent-button { white-space: normal; text-align: center; }
 }
 .d1 .d1-agent-button { color: var(--aw-bg); }
-/* The result dialog also stands in the 2D board's .d2 root, whose links inherit their ink (ui.css .d2 a). */
+/* The same ink in the deck's dialogs. */
 .d1-dialog .d1-agent-button { color: var(--aw-bg); }
 .d1-agent-button:hover { background: color-mix(in srgb, var(--aw-c1) 60%, #fff); }
 .d1-agent-button:disabled { opacity: 0.45; cursor: default; }
@@ -162,7 +162,7 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d1 { visibility: 
    metadata or the board and never clips at the top of the stacked scroller. */
 .d1 .aw-replay-state { grid-column: 1 / -1; justify-self: start; min-width: 0; max-width: calc(100% - 6px); min-height: 0; margin-right: 6px; padding: 2px 8px; border-radius: 6px; background: var(--aw-surface); font-size: var(--aw-text-badge); line-height: var(--aw-lh-badge); color: var(--aw-ink-2); white-space: nowrap; }
 .d1 .aw-replay-state:empty { display: none; }
-/* A recording's Back to live, at the legend's end, as today's HUD offers it on its status line. */
+/* A recording's Back to live, at the legend's end. */
 .d1-back { flex: none; margin-left: 10px; color: var(--aw-ink-bright); font-weight: 600; letter-spacing: 0; text-transform: none; text-underline-offset: 3px; }
 
 /* ---------------------------------------------------------------- the deck: the shared score in the middle, a team at each side */
@@ -413,7 +413,7 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
 /* Result: a modal over the whole screen, the winner or a draw, how it ended, rating changes, the decisive
    moments, the next start; the colony's colour down its side. Centred at every width, scrolling inside when taller. */
 .d1-dialog.d1-result-dialog { width: min(440px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); margin: auto; border-radius: 14px; overflow: auto; font-size: var(--aw-text-body); }
-/* The 2D board shows the same modal outside the deck: it carries the deck's text resets itself. */
+/* The modal carries the deck's text resets itself. */
 .d1-result-dialog :where(p, ol, ul) { margin: 0; padding: 0; }
 .d1-result-dialog :where(ol, ul) { list-style: none; }
 .d1-result { display: grid; align-content: start; gap: 2px; padding: 12px 12px 16px 20px; box-shadow: inset 4px 0 0 var(--d1-side, var(--aw-ink-3)); }
@@ -543,7 +543,7 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
   .d1-legend.is-four > .d1-back { margin-left: 0; }
   .d1-window { border-radius: 0; }
   .d1-lane { padding: 0 4px 0 10px; border-radius: 0; gap: 8px; }
-  /* A replay's controls take their own row over the event and the board controls (as today's HUD does, ui.css), so
+  /* A replay's controls take their own row over the event and the board controls, so
      every control stays on the screen; the lane grows by that row and the seek bar takes the row's width. */
   .d1-frame:has(> .d1-lane > .d1-transport:not([hidden])) { --d1-lane: calc(var(--d1-tap) * 2 + 16px); }
   .d1-lane:has(> .d1-transport:not([hidden])) { flex-wrap: wrap; align-content: center; row-gap: 4px; }
