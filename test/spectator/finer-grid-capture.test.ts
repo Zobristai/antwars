@@ -14,8 +14,9 @@ import { rulesConfig } from "../../src/sim/config.ts";
 import { encodeMessage } from "../../src/live/format.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
 import { PAGE_COPY } from "../../web/src/story.ts";
-import { OVERVIEW_LABEL } from "../../web/src/ui/hud.ts";
 
+/** The page's whole-board button on the 3D board, by the name it shows. */
+const OVERVIEW_LABEL = "Whole board, from above";
 const pin = { path: "recording.bin", sha256: "a".repeat(64) };
 function manifest(): CaptureManifest {
   return { head: "a".repeat(40), baselineHead: "b".repeat(40), dist: "candidate", baselineDist: "baseline", cases: [

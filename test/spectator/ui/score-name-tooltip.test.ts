@@ -1,23 +1,26 @@
-// A drawn score name's source note must be on the actual pointer target: its own name on phone rows, or its half
-// on desktop. Render the mounted plate's markup with the real stylesheet so media rules and ancestor selectors
-// participate in hit testing. This checks tooltip reachability, not the browser chrome's native tooltip rendering.
+// A two-colony match's drawn colony names show their source notes under the pointer in the score, each on its own name.
+// The HUD is mounted on the test port, written out as markup and laid out in headless Chromium with the page's tokens and
+// stylesheets, so media rules and ancestor selectors take part in the hit test. This checks that the tooltip is reached,
+// not how the browser draws it.
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser } from "playwright-core";
 import { Frame, type Board } from "../../../web/src/buffer.ts";
-import { colonyNameNote } from "../../../src/sim/colonyNames.ts";
-import { mountHud } from "../../../web/src/ui/hud.ts";
+import { SUPERCOLONY_NAMES, colonyNameNote } from "../../../src/sim/colonyNames.ts";
+import { mountDeckHud } from "../../../web/src/ui/deck/hud.ts";
 import type { HudActions, HudHost, HudView } from "../../../web/src/ui/types.ts";
 import { dom, type ElementPort } from "../pages/dom.ts";
-
 import { markup } from "./port-markup.ts";
 
-const CSS = readFileSync(new URL("../../../web/src/ui/ui.css", import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const TOKENS = /:root \{[^}]*\}/.exec(read("../../../web/index.html"))![0];
+const STYLES = [TOKENS, ...["ui/ui.css", "design-system/tokens.css", "ui/deck/deck.css"].map(path => read(`../../../web/src/${path}`))].join("\n");
 const DRAWN = ["Sweetwater Colony", "Lake Skinner Colony"] as const;
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", headless: true, args: ["--no-sandbox"] }); });
 afterAll(async () => { await browser?.close(); });
 
+/** An unrated match with these drawn names, or a rated one, which draws none. */
 function frameOf(drawn: readonly [string, string] | null): Frame {
   const f = new Frame();
   f.tick = 400; f.targetMs = 40_000; f.match = 1;
@@ -34,54 +37,55 @@ function frameOf(drawn: readonly [string, string] | null): Frame {
   return f;
 }
 
-const actions = { hover() {}, trails() {}, tilt() {}, focusMark() {}, select() {}, selectAgent() {}, openSheet() {}, pointOrder() {} } as unknown as HudActions;
+const actions = { hover() {}, focusMark() {}, select() {}, selectAgent() {}, openSheet() {}, pointOrder() {} } as unknown as HudActions;
 
-function plate(drawn: readonly [string, string] | null): ElementPort {
-  const port = dom({ search: "" });
+/** The HUD after showing these matches in turn. */
+function mounted(wide: boolean, ...matches: (readonly [string, string] | null)[]): ElementPort {
+  const port = dom({ search: "", wide });
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
-  hud.update({ frame: frameOf(drawn), connection: "live", board: "2d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
-  return host.byClass("d2-plate")[0]!;
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+  for (const drawn of matches) hud.update({ frame: frameOf(drawn), connection: "live", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
+  return host;
 }
 
-describe("the score plate's drawn colony names", () => {
+describe("the score's drawn colony names in a two-colony match", () => {
   for (const width of [390, 1280]) {
-    it(`exposes each source note on its own ${width === 390 ? "phone name" : "desktop half-control"} at ${width}px`, async () => {
+    it(`show each source note at both ends of its own name at ${width}px`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       try {
-        // The surrounding shell selects the same two layout modes as the HUD. The plate itself is produced by
-        // mountHud above; no pointer, tooltip or name-position rules are supplied by the fixture.
-        await page.setContent(`<!doctype html><style>${CSS}</style><div class="aw-hud"><div class="d2 d2-hud" data-layout="${width === 390 ? "narrow" : "wide"}" data-plate="${width === 390 ? "stacked" : "inline"}"><header class="d2-score"><div class="d2-plate-wrap">${markup(plate(DRAWN))}</div></header></div></div>`);
-        expect(await page.locator(".d2-rows").evaluate(node => getComputedStyle(node).pointerEvents)).toBe("none");
+        await page.setContent(`<!doctype html><html><head><style>${STYLES}</style></head><body><div class="aw-hud">${markup(mounted(width >= 760, DRAWN))}</div></body></html>`);
+        const names = page.locator(".d1-name:visible");
+        expect(await names.allTextContents()).toEqual([...DRAWN]);
         for (const colony of [0, 1]) {
-          const name = page.locator(`.d2-name.c${colony}`);
-          expect(await name.evaluate(node => getComputedStyle(node).pointerEvents)).toBe(width === 390 ? "auto" : "none");
-          const words = await name.locator(".d2-name-text").boundingBox();
-          const chevron = await name.locator(".d2-chevron").boundingBox();
-          expect(words).not.toBeNull(); expect(chevron).not.toBeNull();
-          const points = [
-            { x: words!.x + 1, y: words!.y + words!.height / 2 },
-            { x: words!.x + words!.width - 1, y: words!.y + words!.height / 2 },
-            { x: chevron!.x + chevron!.width / 2, y: chevron!.y + chevron!.height / 2 },
-          ];
-          for (const point of points) {
-            await page.mouse.move(point.x, point.y);
+          const name = names.nth(colony);
+          await name.scrollIntoViewIfNeeded();
+          // The words' own box, not the heading's, which may run wider.
+          const words = await name.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); const r = range.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+          expect(words.width).toBeGreaterThan(20);
+          for (const x of [words.x + 1, words.x + words.width - 1]) {
+            const y = words.y + words.height / 2;
+            await page.mouse.move(x, y);
             const hit = await page.evaluate(({ x, y }) => {
-              const node = document.elementFromPoint(x, y);
-              return { target: node?.closest(".d2-name, .d2-half")?.className ?? null,
-                tooltip: node?.closest("[title]")?.getAttribute("title") ?? null };
-            }, point);
-            expect(hit).toEqual({ target: `d2-${width === 390 ? "name" : "half"} c${colony}`, tooltip: colonyNameNote(DRAWN[colony]!) });
+              const node = document.elementFromPoint(x, y)?.closest("[title]");
+              return { name: node?.textContent ?? null, hovered: node?.matches(".d1-name:hover") ?? false, tooltip: node?.getAttribute("title") ?? null };
+            }, { x, y });
+            expect(hit).toEqual({ name: DRAWN[colony], hovered: true, tooltip: `${DRAWN[colony]} · ${colonyNameNote(DRAWN[colony]!)}` });
           }
         }
       } finally { await page.close(); }
     });
   }
 
-  it("shows no note on a rated match's plate", () => {
-    const root = plate(null);
-    expect(root.all().filter(node => node.getAttribute("title") || node.title)).toEqual([]);
-  });
+  for (const [when, matches] of [["shown first", [null]], ["after a match with drawn names", [DRAWN, null]]] as const) {
+    it(`have no source note in a rated match ${when}`, () => {
+      const host = mounted(true, ...matches);
+      const names = host.byClass("d1-name").slice(0, 2);
+      expect(names.map(name => [name.textContent, name.title])).toEqual([["Very Large Colony", "Very Large Colony"], ["Lake Hodges Colony", "Lake Hodges Colony"]]);
+      const titles = host.all().map(node => node.getAttribute("title") ?? node.title).filter(Boolean);
+      expect(titles.length).toBeGreaterThan(0);
+      for (const { note } of SUPERCOLONY_NAMES) expect(titles.filter(title => title.includes(note))).toEqual([]);
+    });
+  }
 });

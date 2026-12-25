@@ -9,9 +9,10 @@ import { Frame, type Board, type StoryEntry } from "../../../web/src/buffer.ts";
 import { colonyNameNote } from "../../../src/sim/colonyNames.ts";
 import { SUB_TILE, type StreamAgent, type StreamQueen } from "../../../src/live/format.ts";
 import { mountDeck } from "../../../web/src/ui/deck/deck.ts";
+import { mountDeckHud } from "../../../web/src/ui/deck/hud.ts";
 import { mountTeams } from "../../../web/src/ui/deck/pane.ts";
 import { mountResultModal } from "../../../web/src/ui/deck/result-modal.ts";
-import type { HudActions, HudView } from "../../../web/src/ui/types.ts";
+import type { HudActions, HudHost, HudView } from "../../../web/src/ui/types.ts";
 import { dom, type ElementPort } from "../pages/dom.ts";
 
 const CSS = readFileSync(new URL("../../../web/src/ui/deck/deck.css", import.meta.url), "utf8");
@@ -437,6 +438,50 @@ describe("the match result as a modal over the screen", () => {
     expect(HUD).toMatch(/root\.append\([^)]*teams\.result\)/);
   });
 
+  it("closes with no frame and leaves with the HUD", () => {
+    const port = dom();
+    Object.assign(port.win.location, { href: "https://antwars.example/", pathname: "/" });
+    const host = port.doc.createElement("div") as unknown as ElementPort;
+    port.body.append(host);
+    const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+    const dialogs = () => host.all().filter(node => node.tag === "dialog" && node.classes().includes("d1-result-dialog"));
+    hud.update(view(frameOf({ ended: false })));
+    expect(dialogs().map(node => node.open)).toEqual([false]);
+    hud.update(view(frameOf({ ended: true })));
+    expect(dialogs()).toHaveLength(1);
+    const dialog = dialogs()[0]!;
+    expect(dialog.open).toBe(true);
+    hud.update({ ...view(frameOf()), frame: null });
+    expect(dialog.open).toBe(false);
+    hud.destroy();
+    expect(host.all().some(node => node === dialog)).toBe(false);
+  });
+
+  it("carries the deck's text resets on the modal itself, so it reads the same outside the deck", () => {
+    expect(CSS).toContain(".d1-result-dialog :where(p, ol, ul) { margin: 0; padding: 0; }");
+    expect(CSS).toContain(".d1-result-dialog :where(ol, ul) { list-style: none; }");
+    // Before the modal's own rules, which set their margins over it.
+    expect(CSS.indexOf(".d1-result-dialog :where(p, ol, ul)")).toBeLessThan(CSS.indexOf(".d1-ratings {"));
+  });
+
+  it("names each rating line's player by its display name, its level and Fast badges as tags, then the change; no antwars/ handle", () => {
+    const { dialog, show } = mount();
+    const f = frameOf({ ended: true, rated: true });
+    f.board!.agents = [agent(0, "antwars/gpt-6-luna", 1198.33), agent(1, "tidewater", 1488.6)];
+    f.board!.result = { ...f.board!.result!, ratingChanges: [{ agent: 0, before: 1198.33, after: 1144.46 }, { agent: 1, before: 1488.6, after: 1542.47 }] };
+    show(f);
+    const ratings = dialog.byClass("d1-ratings")[0]!;
+    const [luna, tide] = ratings.children;
+    expect(luna!.byClass("d1-rating-name")[0]!.textContent).toBe("GPT-6 Luna");
+    expect(luna!.byClass("d1-tag").map(tag => tag.textContent)).toEqual(["max", "Fast"]);
+    expect(luna!.byClass("rd-numbers")[0]!.textContent).toBe("1144 (−54)");
+    // Read whole, as assistive technology hears it.
+    expect(luna!.textContent).toBe("Very Large GPT-6 Luna max Fast 1144 (−54)");
+    expect(tide!.byClass("d1-tag")).toHaveLength(0);
+    expect(tide!.textContent).toBe("Lake Hodges tidewater 1542 (+53)");
+    expect(ratings.textContent).not.toContain("antwars/");
+  });
+
   it("centres the rendered result dialog on phones while keeping the agent dialog a bottom sheet", async () => {
     const tokens = readFileSync(new URL("../../../web/src/design-system/tokens.css", import.meta.url), "utf8");
     const roboto = readFileSync(new URL("../../../node_modules/@expo-google-fonts/roboto/400Regular/Roboto_400Regular.ttf", import.meta.url)).toString("base64");
@@ -485,20 +530,25 @@ describe("the match result as a modal over the screen", () => {
 });
 
 describe("Share on X in the deck's result modal", () => {
-  it("carries the page's share link from the HUD view into the modal, and none without one", () => {
-    const port = dom();
-    const deck = mountDeck(port.doc);
-    const teams = mountTeams(port.doc, actions, { search: () => "", economy: deck.economy });
-    port.body.append(teams.result as unknown as ElementPort);
-    const dialog = teams.result as unknown as ElementPort;
-    const ended = frameOf({ ended: true });
-    teams.update({ ...view(ended), share: "https://antwars.example/?replay=2026-10-28-12" }, false);
-    const link = dialog.byClass("d1-share")[0]!;
+  it("carries the page's share link from the HUD view into the modal, in a new tab, and none before the end or without one", () => {
+    const { dialog, link, show } = shareDialog(frameOf({ ended: false }));
+    const none = () => { expect(link.hidden).toBe(true); expect(link.getAttribute("href")).toBeNull(); };
+    // Before the end a public match has a link to share, but no result to post.
+    expect(dialog.open).toBe(false);
+    none();
+    show(frameOf({ ended: true }));
+    expect(dialog.open).toBe(true);
     expect(link.hidden).toBe(false);
-    expect(new URL(link.getAttribute("href")!).searchParams.get("text"))
+    expect([link.tag, link.textContent]).toEqual(["a", "Share on X"]);
+    expect([link.getAttribute("target"), link.getAttribute("rel")]).toEqual(["_blank", "noopener noreferrer"]);
+    const href = link.getAttribute("href")!;
+    expect(href.startsWith("https://x.com/intent/post?text=")).toBe(true);
+    expect(new URL(href).searchParams.get("text"))
       .toBe("fennec/forager beat tidewater on Antwars — Queens killed. Watch: https://antwars.example/?replay=2026-10-28-12");
-    teams.update({ ...view(ended), share: null }, false);
-    expect(link.hidden).toBe(true);
+    // A private match's result has nothing to share.
+    show(frameOf({ ended: true }), null);
+    expect(dialog.open).toBe(true);
+    none();
   });
 
   it("draws Share with the same winning-colony banner colour", () => {
@@ -533,6 +583,7 @@ function shareDialog(frame: Frame) {
   const teams = mountTeams(port.doc, actions, { search: () => "", economy: deck.economy });
   port.body.append(teams.result as unknown as ElementPort);
   const dialog = teams.result as unknown as ElementPort;
-  teams.update({ ...view(frame), share: "https://antwars.example/?replay=2026-10-28-12" }, false);
-  return { dialog, link: dialog.byClass("d1-share")[0]! };
+  const show = (next: Frame, share: string | null = "https://antwars.example/?replay=2026-10-28-12") => teams.update({ ...view(next), share }, false);
+  show(frame);
+  return { dialog, link: dialog.byClass("d1-share")[0]!, show };
 }

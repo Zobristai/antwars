@@ -151,6 +151,50 @@ describe("Score Band in a four-colony match", () => {
     expect(host.byClass("d1-team-out").map(shownIn)).toEqual([true, true, false, false]);
   });
 
+  it("fills the territory bar to each colony's share, an eliminated colony's gone, and empties it while no tile is held", () => {
+    const { host, hud } = mounted();
+    const territory = () => {
+      const gauge = host.byClass("sb-gauge")[1]!;
+      return { said: gauge.byClass("sb-value").map(n => n.textContent), drawn: gauge.byClass("sb-segment").map(n => n.style.getPropertyValue("width")) };
+    };
+    hud.update(view(quadFrame({ held: [1, 1, 1, 0] })));
+    expect(territory()).toEqual({ said: ["34%", "33%", "33%", "0%"], drawn: ["34%", "33%", "33%", "0%"] });
+    hud.update(view(quadFrame({ held: [600, 0, 300, 100], lost: [1] })));
+    expect(territory()).toEqual({ said: ["60%", "0%", "30%", "10%"], drawn: ["60%", "0%", "30%", "10%"] });
+    // The colonies stay named under a result with no tile held.
+    hud.update(view(quadFrame({ held: [0, 0, 0, 0], winner: 2 })));
+    expect(territory().drawn).toEqual(["0%", "0%", "0%", "0%"]);
+    expect(host.byClass("d1-team").filter(shownIn).map(t => one(t, "d1-name").textContent)).toEqual(NAMES);
+  });
+
+  it("tells no queen lost in the caption when a colony is eliminated or the match ends, and still names the winner", () => {
+    const { host, hud } = mounted();
+    const caption = () => { const c = one(host, "d1-caption"); return { kind: c.dataset.kind, text: one(c, "d1-cap-text").textContent.trim(), title: c.getAttribute("title") }; };
+    const nothing = { kind: "none", text: "", title: null };
+    const result = host.all().find(n => n.classes().includes("d1-result-dialog"))!;
+    // Two colonies, for comparison: the fall of one is the match's, and the caption tells it.
+    const pair = pairFrame();
+    pair.board!.queens = pair.board!.queens!.map(q => q.colony === 1 ? { ...q, hp: 0, lostTick: TICK - 30 } : q);
+    hud.update(view(pair));
+    expect(caption()).toMatchObject({ kind: "fall", text: expect.stringContaining("Queen 1 lost") });
+    // Four: one eliminated while the rest play on.
+    hud.update(view(quadFrame({ lost: [1] })));
+    expect(caption()).toEqual(nothing);
+    // Every colony lost on one tick, before the result shows and after.
+    const end = quadFrame({ lost: [0, 1, 2, 3], winner: 0 });
+    end.targetMs = TICK * 100;
+    hud.update(view(end));
+    expect(result.open).toBe(false);
+    expect(caption()).toEqual(nothing);
+    const after = quadFrame({ lost: [0, 1, 2, 3], winner: 0 });
+    hud.update(view(after));
+    expect(caption()).toEqual(nothing);
+    expect(result.open).toBe(true);
+    const head = one(result, "d1-result-head");
+    expect([head.textContent, head.getAttribute("aria-label")]).toEqual(["Very Large wins", "Very Large Colony wins"]);
+    expect(head.classes()).toContain("c0");
+  });
+
   it("opens a selected agent's details in its own colony, including colonies two and three", () => {
     const { host, hud } = mounted();
     for (const c of [2, 3]) {
