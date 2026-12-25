@@ -1,4 +1,4 @@
-// The broadcast HUD: the three pages' one navigation, text tabs; the page shown is marked, not a link to itself.
+// The site's one navigation, text tabs; the page shown is marked, not a link to itself.
 import { PAGES, keep, type PageName } from "./format.ts";
 
 export function navigation(doc: Document, page: PageName, search: string): HTMLElement {
