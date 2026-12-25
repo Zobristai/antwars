@@ -330,18 +330,18 @@ export function fallenNests(b: Pick<Board, "queens" | "setup">): { x0: number; y
 }
 
 /**
- * Ground counted as a queen herself, in tiles around her tile: her mound and rim on the 3D board (board3d/nests.ts
- * MOUND_R) and her emblem on the 2D one. The fall keeps the fallen queen's box whole in the stage at every viewport,
+ * Ground counted as a queen herself, in tiles around her tile: her mound and rim (board3d/nests.ts
+ * MOUND_R). The fall keeps the fallen queen's box whole in the stage at every viewport,
  * and the stills check it.
  */
 export const QUEEN_FRAME_TILES = 2;
 
 /**
- * Fall framing only (narrowing the stage filled on both
- * boards): where her ground margin (QUEEN_FRAME_TILES) cannot stay whole down the stage, each fallen queen keeps her tile
+ * Fall framing only (narrowing the filled
+ * stage): where her ground margin (QUEEN_FRAME_TILES) cannot stay whole down the stage, each fallen queen keeps her tile
  * and her emblem whole, and only her zone and ground margin give way, at the stage's top and bottom. Her emblem is drawn
- * at one size on both boards whatever the zoom (effects.ts QUEEN_EMBLEM: a disc of radius r and its ring, centred on
- * her), so it is counted in CSS px from her tile's centre: r plus half the ring. Read by camera.ts fallView,
+ * at one size whatever the zoom (effects.ts QUEEN_EMBLEM: a disc of radius r and its ring, centred on
+ * her), so it is counted in CSS px from her tile's centre: r plus half the ring. Read by
  * board3d/view.ts fallPose and the stills' fall check (web/capture/stills.ts).
  */
 export const FALL_EMBLEM_PX = 12.25;
@@ -349,7 +349,7 @@ export const FALL_EMBLEM_PX = 12.25;
 /**
  * The fallen queens' box: the box around every queen of the fallen colony (fallenQueen's), each her tile and
  * QUEEN_FRAME_TILES around, in tiles — one fallen queen's own box where the colony had one (the fall
- * frames every fallen queen whole); null while both colonies stand, and in a four-colony match. Its callers are the 3D fall's framing (fallPose) and the 2D one (camera.ts fallView), which never cuts it.
+ * frames every fallen queen whole); null while both colonies stand, and in a four-colony match. It is for the fall's framing (board3d/view.ts fallPose).
  */
 export function fallenQueenBox(b: Pick<Board, "queens">): { x0: number; y0: number; x1: number; y1: number } | null {
   const felled = fallenQueen(b);
