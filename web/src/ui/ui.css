@@ -73,7 +73,7 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d2-hud { visibili
 .d2-lane { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; height: var(--d2-lane); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px; pointer-events: none; }
 .d2-cluster, .d2-transport > * { pointer-events: auto; }
 .d2-cluster { display: flex; align-items: center; gap: 4px; }
-/* One treatment for every board control: a round button, its icon or its two letters centred. */
+/* One treatment for every board control: a round button, its icon centred. */
 .d2-btn { display: inline-grid; place-items: center; width: var(--d2-tap); height: var(--d2-tap); padding: 0; border: 0; border-radius: 999px; background: var(--aw-raise); color: var(--aw-ink); font-size: 18px; font-weight: 500; line-height: 1; text-decoration: none; cursor: pointer; box-shadow: inset 0 0 0 1px var(--aw-line), 0 1px 3px rgba(0, 0, 0, 0.4); }
 .d2-btn:hover { background: var(--aw-raise-hover); color: var(--aw-ink-bright); }
 .d2-btn svg { display: block; }
@@ -198,7 +198,7 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d2-hud { visibili
 .d2-hud[data-plate="stacked"] .d2-cells { gap: 1.5px; }
 .d2-hud[data-plate="stacked"] .d2-cell { flex-basis: 11px; }
 
-/* Four colonies (a Quadrants match, hud.ts): the clock, then one row a colony in the plate's own four rows: its name in
+/* Four colonies (a Quadrants match): the clock, then one row a colony in the plate's own four rows: its name in
    its colour, its share of the held ground as a track and a figure, or the Eliminated mark in the track's place. The
    heading over the figures says Territory, or that no territory is held. Colonies 2 and 3 have no classic colour: they
    play only in a match that names them (colony-palette.ts). */
@@ -271,7 +271,7 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d2-hud { visibili
 /* ---------------------------------------------------------------- the pane */
 .d2-pane-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; }
 .d2-brand { display: inline-flex; align-items: baseline; gap: 8px; min-height: 28px; padding-top: 6px; }
-/* The wordmark's link home (hud.ts): its baseline is the wordmark's, so nothing moves; the credit beside it is plain text. */
+/* The wordmark's link home: its baseline is the wordmark's, so nothing moves; the credit beside it is plain text. */
 .d2-home { display: inline-flex; color: inherit; text-decoration: none; }
 .d2-pane-head .d2-nav { margin: 0 -8px; }
 .d2-card { flex: none; padding: 4px 4px 8px 10px; border-left: 4px solid var(--aw-ink-3); border-radius: 10px; background: var(--aw-raise); font-size: 12px; line-height: 1.4; }
@@ -283,7 +283,7 @@ body:has(> #aw-waiting:not([hidden]):not([data-needs-webgl])) .d2-hud { visibili
 .d2-card-label { color: var(--aw-ink-3); }
 .d2-card-label::after { content: ": "; }
 .d2-card-value { color: var(--aw-ink); }
-/* The agents: the deck's panel (agents.ts), one dense list, each agent with its newest thought or mark; a chosen
+/* The agents: one dense list, each agent with its newest thought or mark; a chosen
    agent opens in place. The colonies meet where the rows' edge colour changes, over a gap; no heading repeats it. */
 .d2-agents { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; margin: 0 -10px; overflow-y: auto; scroll-padding-block: 8px; scrollbar-width: thin; scrollbar-color: rgba(233, 239, 240, 0.25) transparent; }
 .d2-agents-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 10px 2px 12px; }
@@ -406,7 +406,7 @@ button.d2-history-button:hover .d2-said { text-decoration: underline; text-under
 @media (prefers-reduced-motion: reduce) {
   .d2 *, .d2 *::before, .d2 *::after { animation: none !important; }
   .d2-toast, .d2-toast[data-state="shown"] { transform: translate(-50%, 0); }
-  /* The spawn ring steps in quarters (hud.ts), never sweeping; the tracks, cells and rings jump to each reading. */
+  /* The spawn ring steps in quarters, never sweeping; the tracks, cells and rings jump to each reading. */
   .d2-hud :is(.d2-plate-wrap, .d2-foot, .d2-pane, .d2-cluster, .d2-transport), .d2-chevron, .d2-tfill, .d2-qfill, .d2-soldiers, .d2-cell-fill, .d2-pie { transition: none; }
 }
 

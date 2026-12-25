@@ -19,7 +19,7 @@
  * and labels sit in the layout so the squads' badges keep clear of them
  * (placeBadges). Sizes follow the screen and are rebuilt on resize and rotation.
  * A LINE mark (rules 26) keeps that marker and label at its first tile and adds a dotted line to its
- * second, ending in a larger dot (lineDots); one drawing for both boards, through each board's toScreen.
+ * second, ending in a larger dot (lineDots), drawn through the board's toScreen.
  * A chain of flyer PATROL marks (the chains the simulation links, airRoutes) keeps each mark's marker and joins them
  * into an air route: straight dashes on a light halo from marker to marker in chain order, closed into a loop for three
  * or more (airRouteDashes), each of its markers in a light ring, unlike any ground mark; a lone flyer mark, and every
@@ -1236,7 +1236,7 @@ export class Words {
    * squad's badge anchor ant on screen [agent, x, y], in rank order, and badgeR
    * the badge radius: the badges are placed after the markers. inFront: the board's ground projection with no screen
    * point (NaN) for ground at or behind the 3D camera's near plane, through which the flyer LINE marks' air segments
-   * are sampled and the air routes' legs end at that plane; the 2D board's toScreen already is one. span: the 3D board's
+   * are sampled and the air routes' legs end at that plane. span: the board's
    * bound on its ground's screen points (groundSpan), which keeps a LINE mark's dots to the screen (lineDots).
    */
   update(frame: Frame, toScreen: (tx: number, ty: number) => [number, number], blocked: readonly Rect[], viewKey: unknown, badgeAnchors: readonly (readonly [number, number, number])[] = [], badgeR = 0, inFront: Project = toScreen, cues: readonly Rect[] = [], span?: GroundSpan): Placer {
