@@ -132,9 +132,13 @@ it("wires the shared controls and fresh playback into the board's loop and the b
     expect(source.match(/mountReplayControls\(document, input\.recording, colonyNamesOf\(head\.full!\.setup\)\)/g)).toHaveLength(1);
     // The HUD is given the controls themselves (HudHost.replay), never left to find them.
     expect(source.match(/replay: controls\?\.el \?\? null/g)).toHaveLength(1);
-    expect(source.match(/frames\.restart\(input\.recording\.generation\)\) playback = new Playback\(\)/g)).toHaveLength(1);
+    expect(source.match(/const intake = frames\.take\(input, realMs, playback\);\s*playback = intake\.playback;/g)).toHaveLength(1);
     expect(source.match(/frames\.sample\(playback, now, [^;]+;\s*frame = frames\.frame;\s*controls\?\.update\(\);/g)).toHaveLength(1);
   }
+  const intake = readFileSync(new URL("../../web/src/replay-frame.ts", import.meta.url), "utf8");
+  expect(intake).toContain("const recording = input.recording");
+  expect(intake).toContain("const arrivals = input.take(realMs)");
+  expect(intake.match(/this\.restart\(recording\.generation\)\) playback = new Playback\(\)/g)).toHaveLength(1);
   expect(board).toContain("endedAt = resultShownAt = null;");
   expect(board).toContain("fallTurned = false;");
   const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");

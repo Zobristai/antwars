@@ -67,15 +67,19 @@ describe("entrypoint wiring", () => {
       const source = readFileSync(new URL(path, import.meta.url), "utf8");
       expect(source).toMatch(/import \{[^}]*\bopenSource\b[^}]*\} from "\.\.?\/source\.ts"/);
       expect(source).toMatch(/const input = await openSource\(params, clock, document,/);
-      expect(source).toContain("for (const arrival of input.take(realMs)) {");
-      expect(source).toMatch(/if \(arrival.kind === "prepared"\) (?:\{\s*)?playback.pushPrepared\(arrival.prepared, arrival.at\)/);
-      expect(source).toContain("else playback.push(arrival.m, arrival.at)");
+      expect(source).toContain("const intake = frames.take(input, realMs, playback)");
+      expect(source).toContain("playback = intake.playback");
       expect(source).toContain("new Playback({ live: !input.recorded })");
       expect(source).toContain("const now = input.now(realMs)");
       expect(source).not.toMatch(/loadRecording\(|REPLAY_PATH/);
       expect(source).toContain("modeCopy(mode, board.agents.length, ended, location.pathname, input.storedId, board.setup.rated, input.delaySeconds)");
       expect(source).toContain("excerptEnded(frame.tick, input.lastTick)");
     }
+    const intake = readFileSync(new URL("../../web/src/replay-frame.ts", import.meta.url), "utf8");
+    expect(intake).toContain("const arrivals = input.take(realMs)");
+    expect(intake).toContain("for (const arrival of arrivals) {");
+    expect(intake).toMatch(/if \(arrival.kind === "prepared"\) \{\s*playback.pushPrepared\(arrival.prepared, arrival.at\)/);
+    expect(intake).toContain("else playback.push(arrival.m, arrival.at,");
     // The stills tap a mark on its label where one is drawn (a label tap opens the mark, never the ant beneath): the board exposes the drawn labels.
     expect(readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8")).toContain("markLabels: () => (words.layer.visible ? words.drawnLabels() : [])");
   });

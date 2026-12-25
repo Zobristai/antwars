@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { decodeMessage, encodeMessage, type StreamMessage } from "../../src/live/format.ts";
 import { packMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback, RENDER_DELAY_MS, resultShownAt } from "../../web/src/buffer.ts";
+import { ReplayFrames } from "../../web/src/replay-frame.ts";
 import { excerptEnded } from "../../web/src/replay.ts";
 import { openRecording, RECORDING_AHEAD, RESUME_RETRY_MS, SCAN_RETRY_MS, type Recording } from "../../web/src/recording.ts";
 import { recordedEndTick } from "../../web/src/source.ts";
@@ -325,4 +326,72 @@ it("keeps the requested scrubber position while earlier batches are being recons
   expect(r.position).toBeLessThan(6300);
   r.seek(-100);
   expect(r.seekTarget).toBe(0);
+});
+
+it("reads several batches ahead on a deep jump but never delivers more than one at a time", async () => {
+  const count = 205;
+  const data = packMessages(Array.from({ length: count }, (_, i) => encodeMessage({
+    ...first, tick: first.tick + i, full: i === 0 ? first.full : null, events: [],
+  })));
+  const r = open(async () => first.tick + count - 1, async () => new Response(new Uint8Array(data)));
+  await r.first;
+  await vi.waitFor(() => expect(r.duration).toBe(20400));
+  r.seek(15975);
+  await turn();
+  const batch = r.take(0);
+  expect(batch).toHaveLength(20);
+  await turn();
+  expect(r.stats.bufferedMessages).toBeGreaterThan(RECORDING_AHEAD);
+  expect(r.stats.bufferedMessages).toBeLessThanOrEqual(4 * RECORDING_AHEAD);
+  const ticks = batch.map(a => a.m.tick);
+  while (r.seeking) {
+    const next = r.take(0);
+    expect(next).toHaveLength(Math.min(20, 163 - ticks.length));
+    ticks.push(...next.map(a => a.m.tick));
+    await turn();
+  }
+  expect(ticks).toEqual(Array.from({ length: 163 }, (_, i) => first.tick + i));
+  expect(r.position).toBe(15975);
+  expect(r.stats.bufferedMessages).toBe(RECORDING_AHEAD);
+  expect(r.stats.peakBufferedMessages).toBeLessThanOrEqual(4 * RECORDING_AHEAD);
+});
+
+it("spends only the remaining frame budget on whole batches and lands once, even at a prefetched EOF", async () => {
+  const data = packMessages(Array.from({ length: 87 }, (_, i) => encodeMessage({
+    ...first, tick: first.tick + i, full: i === 0 ? first.full : null, events: [],
+  })));
+  const r = open(async () => first.tick + 86, async () => new Response(new Uint8Array(data)));
+  const frames = new ReplayFrames();
+  let playback = new Playback();
+  const input = { recording: r, take: (ms: number) => r.take(ms).map(a => ({ ...a, kind: "recorded" as const })) };
+  const step = (measure = () => 0) => {
+    playback = frames.take(input, 0, playback, measure).playback;
+    frames.sample(playback, r.time, r.seeking);
+  };
+  await r.first;
+  await vi.waitFor(() => expect(r.duration).toBe(8600));
+  step();
+  const held = frames.frame;
+  r.seek(8600);
+  await turn();
+  step();
+  expect(playback.newestTick).toBe(first.tick + 19);
+  await turn();
+  expect(r.complete).toBe(true);
+  let clock = 0;
+  step(() => clock += 20);
+  expect(playback.newestTick).toBe(first.tick + 39);
+  expect(r.seeking).toBe(true);
+  expect(frames.frame).toBe(held);
+  expect(frames.frame.tick).toBe(first.tick);
+  expect(frames.landed).toBe(false);
+  step(); // Two batches fit this time; the seven remaining messages are the final partial batch.
+  expect(playback.newestTick).toBe(first.tick + 79);
+  expect(frames.frame).toBe(held);
+  step();
+  expect(frames.frame.tick).toBe(first.tick + 86);
+  expect(frames.landed).toBe(true);
+  expect(r.seeking).toBe(false);
+  step();
+  expect(frames.landed).toBe(false);
 });
