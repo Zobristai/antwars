@@ -18,6 +18,11 @@ const SLIDER = 'input[aria-label="Replay position"]';
 /** Short: a seek draws every batch of the recording on its way, and software-drawn 3D can take seconds a frame. */
 const SEEK_MS = 2000;
 const TIMEOUT = 120_000;
+/** SwiftShader can fall over a minute behind on a busy machine, and the page then freezes, even after its controls say a seek has
+ * landed. So each test's first seek may take this long to land, and so may the reload that follows it on a 3D board. */
+const SLOW_DRAW_MS = 90_000;
+/** A test's limit with one such wait, and with both: a minute more for each, past Playwright's own 30 seconds. */
+const SEEK_TIMEOUT = TIMEOUT + 60_000, SEEK_AND_RELOAD_TIMEOUT = SEEK_TIMEOUT + 60_000;
 const NOW = new Date("2026-12-01T00:00:00Z");
 const launch = (flags: string[]) => chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/opt/chrome-for-testing/chrome-linux64/chrome", args: ["--no-sandbox", ...flags] });
 
@@ -71,6 +76,7 @@ const seek = async (page: Page, ms: number, landingTimeout?: number) => {
   await page.locator(SLIDER).evaluate((el, ms) => new Promise(next => { const input = el as HTMLInputElement; input.value = String(ms); input.dispatchEvent(new Event("change", { bubbles: true })); requestAnimationFrame(next); }), ms);
   await landed(page, ms, landingTimeout);
 };
+const firstSeek = (page: Page) => seek(page, SEEK_MS, SLOW_DRAW_MS);
 const renderer = async (page: Page) => {
   await page.waitForFunction(() => !!window.__antwar);
   expect(await boardReadiness(page, 60_000)).toEqual({ state: "ready" });
@@ -145,7 +151,7 @@ it.each([1280, 390])("without WebGL at %i px the message stands in the board's f
     const before = await position(page);
     if (width < 600) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
     await expect.poll(() => position(page)).toBeGreaterThan(before + 1000);
-    await page.waitForFunction(() => !!document.querySelector('.aw-replay-controls[aria-busy="false"]'));
+    await page.waitForFunction(() => !!document.querySelector('.aw-replay-controls[aria-busy="false"]'), undefined, { timeout: SLOW_DRAW_MS });
     await scored(page);
     expect(await page.locator(".d1-controls").isVisible()).toBe(false);
     if (width < 600) await page.locator(".d1-pages").click();
@@ -153,7 +159,7 @@ it.each([1280, 390])("without WebGL at %i px the message stands in the board's f
     await shown();
     expect(documents).toHaveLength(1);
   } finally { release(); await close(); }
-}, TIMEOUT);
+}, SEEK_TIMEOUT);
 
 it("an old 2D link opens the 3D board, with no control or link for another board", async () => {
   const { page, documents, close } = await open(withWebgl, 390, undefined, `?replay=${FREE_FOR_ALL_REPLAY}&board=2d`);
@@ -172,15 +178,15 @@ it("a lost graphics context reloads on 3D at the same position, and is remembere
   const { page, documents, close } = await open(withWebgl, 390);
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
-    await seek(page, SEEK_MS);
+    await firstSeek(page);
     const address = page.url();
-    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    await Promise.all([page.waitForEvent("load", { timeout: SLOW_DRAW_MS }), loseContext(page)]);
     expect(await renderer(page)).toMatch(/^babylon /);
     await landed(page, SEEK_MS);
     expect(documents).toEqual([address, address]);
     expect(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), CONTEXT_LOST_KEY)).toEqual([loss(FREE_FOR_ALL_REPLAY, NOW.getTime())]);
   } finally { await close(); }
-}, TIMEOUT);
+}, SEEK_AND_RELOAD_TIMEOUT);
 
 it("a loss while the replay length loads shows no earlier frame before resuming", async () => {
   // Let each document play the recording, but hold its independent read for the length.
@@ -237,17 +243,15 @@ it("a graphics context lost again within a minute is not reloaded on 3D: the boa
   const { page, documents, close } = await open(withWebgl, 390, page => page.addInitScript(([key, at]) => sessionStorage.setItem(key!, at!), [CONTEXT_LOST_KEY, JSON.stringify([loss(FREE_FOR_ALL_REPLAY, NOW.getTime() - 59_000)])]));
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
-    // SwiftShader can block the landing frame for over a minute after the controls clear aria-busy.
-    // Allow for that paint only on this setup seek, not on recovery or the later boardless seek.
-    await seek(page, SEEK_MS, 90_000);
+    await firstSeek(page);
     const address = page.url();
-    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    await Promise.all([page.waitForEvent("load", { timeout: SLOW_DRAW_MS }), loseContext(page)]);
     expect(documents).toEqual([address, withoutBoardUrl(address)]);
     await worksWithoutBoard(page, SEEK_MS);
     expect(documents).toEqual([address, withoutBoardUrl(address)]);
     expect(page.url()).toBe(address);
   } finally { await close(); }
-}, 180_000);
+}, SEEK_AND_RELOAD_TIMEOUT);
 
 it("a graphics context lost on the next replay opened in the tab within a minute is that replay's first and reloads on 3D; back on the first replay, it is the second", async () => {
   const { page, documents, close } = await open(withWebgl, 390);
@@ -273,17 +277,17 @@ it("a board that throws while running says it couldn't start, at the same positi
   const { page, close } = await open(withWebgl, 390);
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
-    await seek(page, SEEK_MS);
+    await firstSeek(page);
     const address = page.url();
     // The next drawn frame reads the window's size and throws.
-    await Promise.all([page.waitForEvent("load"), page.evaluate(() => {
+    await Promise.all([page.waitForEvent("load", { timeout: SLOW_DRAW_MS }), page.evaluate(() => {
       Object.defineProperty(window, "innerWidth", { get() { throw new Error("thrown by the test"); } });
       window.dispatchEvent(new Event("resize"));
     })]);
     await worksWithoutBoard(page, SEEK_MS);
     expect(page.url()).toBe(address);
   } finally { await close(); }
-}, TIMEOUT);
+}, SEEK_AND_RELOAD_TIMEOUT);
 
 it("the viewer's own refresh of a page without its failed board tries 3D again", async () => {
   const { page, close } = await open(withWebgl, 390, undefined, WITHOUT_BOARD);
@@ -306,22 +310,22 @@ it("when the browser gives no new context after a loss, the board's area still s
   const { page, close } = await open(withWebgl, 390);
   try {
     expect(await renderer(page)).toMatch(/^babylon /);
-    await seek(page, SEEK_MS);
+    await firstSeek(page);
     await refuseWebgl(page);
-    await Promise.all([page.waitForEvent("load"), loseContext(page)]);
+    await Promise.all([page.waitForEvent("load", { timeout: SLOW_DRAW_MS }), loseContext(page)]);
     await worksWithoutBoard(page, SEEK_MS);
   } finally { await close(); }
-}, TIMEOUT);
+}, SEEK_AND_RELOAD_TIMEOUT);
 
 it("a page reloaded without its failed board says the board couldn't start, though the browser now gives no context", async () => {
   const { page, close } = await open(withoutWebgl, 390, undefined, WITHOUT_BOARD, true);
   try {
-    await seek(page, SEEK_MS);
+    await firstSeek(page);
     // A clock that ran on after the seek would have moved the replay past it by now.
     await stopped(page);
     await worksWithoutBoard(page, SEEK_MS);
   } finally { await close(); }
-}, TIMEOUT);
+}, SEEK_TIMEOUT);
 
 const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
 
@@ -462,17 +466,17 @@ it("a board that fails to start says so in its area", async () => {
     } as typeof real;
   }));
   try {
-    await seek(page, SEEK_MS);
+    await firstSeek(page);
     await worksWithoutBoard(page, SEEK_MS);
     expect(page.url()).not.toContain("aw-3d-");
   } finally { await close(); }
-}, TIMEOUT);
+}, SEEK_TIMEOUT);
 
 it("a board whose code fails to download is retried in one fresh document, then its area says it couldn't start", async () => {
   const { page, documents, close } = await open(withWebgl, 390, page => page.route("**/assets/main3d-*", route => route.abort()));
   try {
-    await seek(page, SEEK_MS);
+    await firstSeek(page);
     await worksWithoutBoard(page, SEEK_MS);
     expect(documents).toEqual([page.url(), retry3dUrl(page.url())]);
   } finally { await close(); }
-}, TIMEOUT);
+}, SEEK_TIMEOUT);
