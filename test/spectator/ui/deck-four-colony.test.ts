@@ -151,6 +151,57 @@ describe("Score Band in a four-colony match", () => {
     expect(host.byClass("d1-team-out").map(shownIn)).toEqual([true, true, false, false]);
   });
 
+  it("fills the territory bar to each colony's share, an eliminated colony's gone, and says so in place of shares while no tile is held", () => {
+    const { host, hud } = mounted();
+    /** What the bar's row shows: each colony's percentage, its segment's width, and the line that takes the percentages' place. */
+    const territory = () => {
+      const gauge = host.byClass("sb-gauge")[1]!, line = one(gauge, "sb-unavailable");
+      return { said: gauge.byClass("sb-value").filter(shownIn).map(n => n.textContent),
+        drawn: gauge.byClass("sb-segment").filter(shownIn).map(n => n.style.getPropertyValue("width")), line: shownIn(line) ? line.textContent : null };
+    };
+    const shares = (...of: string[]) => ({ said: of, drawn: of, line: null });
+    hud.update(view(quadFrame({ held: [1, 1, 1, 0] })));
+    expect(territory()).toEqual(shares("34%", "33%", "33%", "0%"));
+    hud.update(view(quadFrame({ held: [600, 0, 300, 100], lost: [1] })));
+    expect(territory()).toEqual(shares("60%", "0%", "30%", "10%"));
+    // Every tile neutral under a result: no share is invented, and the colonies stay named.
+    hud.update(view(quadFrame({ held: [0, 0, 0, 0], winner: 2 })));
+    expect(territory()).toEqual({ said: [], drawn: ["0%", "0%", "0%", "0%"], line: "No territory held" });
+    expect(host.byClass("d1-team").filter(shownIn).map(t => one(t, "d1-name").textContent)).toEqual(NAMES);
+    // An all-idle end on one tick: every colony is eliminated, the winner too, and each keeps the ground it held.
+    hud.update(view(quadFrame({ held: [500, 500, 0, 0], lost: [0, 1, 2, 3], winner: 0 })));
+    expect(host.byClass("d1-team-out").map(shownIn)).toEqual([true, true, true, true]);
+    expect(territory()).toEqual(shares("50%", "50%", "0%", "0%"));
+  });
+
+  it("tells no queen lost in the caption when a colony is eliminated or the match ends, and still names the winner", () => {
+    const { host, hud } = mounted();
+    const caption = () => { const c = one(host, "d1-caption"); return { kind: c.dataset.kind, text: one(c, "d1-cap-text").textContent.trim(), title: c.getAttribute("title") }; };
+    const nothing = { kind: "none", text: "", title: null };
+    const result = host.all().find(n => n.classes().includes("d1-result-dialog"))!;
+    // Two colonies, for comparison: the fall of one is the match's, and the caption tells it.
+    const pair = pairFrame();
+    pair.board!.queens = pair.board!.queens!.map(q => q.colony === 1 ? { ...q, hp: 0, lostTick: TICK - 30 } : q);
+    hud.update(view(pair));
+    expect(caption()).toMatchObject({ kind: "fall", text: expect.stringContaining("Queen 1 lost") });
+    // Four: one eliminated while the rest play on.
+    hud.update(view(quadFrame({ lost: [1] })));
+    expect(caption()).toEqual(nothing);
+    // Every colony lost on one tick, before the result shows and after.
+    const end = quadFrame({ lost: [0, 1, 2, 3], winner: 0 });
+    end.targetMs = TICK * 100;
+    hud.update(view(end));
+    expect(result.open).toBe(false);
+    expect(caption()).toEqual(nothing);
+    const after = quadFrame({ lost: [0, 1, 2, 3], winner: 0 });
+    hud.update(view(after));
+    expect(caption()).toEqual(nothing);
+    expect(result.open).toBe(true);
+    const head = one(result, "d1-result-head");
+    expect([head.textContent, head.getAttribute("aria-label")]).toEqual(["Very Large wins", "Very Large Colony wins"]);
+    expect(head.classes()).toContain("c0");
+  });
+
   it("opens a selected agent's details in its own colony, including colonies two and three", () => {
     const { host, hud } = mounted();
     for (const c of [2, 3]) {
@@ -301,6 +352,36 @@ function root(): string {
   const vars = colours.map((c, i) => `--aw-k${i}: ${colourCss(c)}`).join("; ");
   return `<html style="${vars}">`;
 }
+
+describe("in a browser, a four-colony match's territory bar", () => {
+  it.each([1280, 390])("draws each share in its colony's colour, and one line in place of the shares while no tile is held, at %i px", async width => {
+    const { host, hud } = mounted(width >= 760);
+    const page = await browser.newPage({ viewport: { width, height: 844 } });
+    const drawn = async (held: number[]) => {
+      hud.update(view(quadFrame({ held })));
+      await page.setContent(`<!doctype html>${root()}<head><style>${STYLES}</style></head><body><div class="aw-hud">${markup(host)}</div></body></html>`);
+      return page.locator(".sb-gauge").nth(1).evaluate(gauge => {
+        const bar = gauge.querySelector(".sb-bar")!.getBoundingClientRect();
+        const colour = (node: Element) => getComputedStyle(node).backgroundColor;
+        const seen = [...gauge.querySelectorAll<HTMLElement>(".sb-value, .sb-unavailable")].filter(node => node.checkVisibility());
+        return {
+          // Each segment that covers any of the bar: its colour, where it starts and ends, and its height, in percent of the bar.
+          segments: [...gauge.querySelectorAll(".sb-segment")].map(node => ({ colour: colour(node), box: node.getBoundingClientRect() })).filter(s => s.box.width > 0 && s.box.height > 0)
+            .map(s => [s.colour, ...[(s.box.left - bar.left) / bar.width, (s.box.right - bar.left) / bar.width, s.box.height / bar.height].map(part => Math.round(100 * part))]),
+          swatches: [...gauge.querySelectorAll(".sb-swatch")].filter(node => node.checkVisibility()).map(colour),
+          words: seen.map(node => node.textContent),
+        };
+      });
+    };
+    const colours = SUPERCOLONY_NAMES.map(({ colour }) => `rgb(${(colour >> 16) & 255}, ${(colour >> 8) & 255}, ${colour & 255})`);
+    try {
+      expect(await drawn([400, 300, 200, 100])).toEqual({
+        segments: [[colours[0], 0, 40, 100], [colours[1], 40, 70, 100], [colours[2], 70, 90, 100], [colours[3], 90, 100, 100]], swatches: colours, words: ["40%", "30%", "20%", "10%"],
+      });
+      expect(await drawn([0, 0, 0, 0])).toEqual({ segments: [], swatches: [], words: ["No territory held"] });
+    } finally { await page.close(); }
+  });
+});
 
 describe("in a browser, a four-colony match's colony names", () => {
   for (const width of [1280, 390]) {

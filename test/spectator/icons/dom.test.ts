@@ -309,11 +309,8 @@ describe("runtime SVG attributes and text controls", () => {
     } finally { await page.close(); }
   });
 
-  it("registers only the named zoom and close call sites in both HUDs", () => {
-    const flat = readFileSync("web/src/ui/hud.ts", "utf8"), deck = readFileSync("web/src/ui/deck/hud.ts", "utf8");
-    expect(flat).toContain('textIcon("zoom-out", button("d2-btn", PAGE_COPY.zoomOut, "−"))');
-    expect(flat).toContain('textIcon("zoom-in", button("d2-btn", PAGE_COPY.zoomIn, "+"))');
-    expect(flat).toContain('textIcon("close", button("d2-close", D2_COPY.closeCard, "×"))');
+  it("registers the named zoom call sites in the HUD", () => {
+    const deck = readFileSync("web/src/ui/deck/hud.ts", "utf8");
     expect(deck).toContain('textIcon("zoom-out", control(PAGE_COPY.zoomOut, "−"))');
     expect(deck).toContain('textIcon("zoom-in", control(PAGE_COPY.zoomIn, "+"))');
   });
