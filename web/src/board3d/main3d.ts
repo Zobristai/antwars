@@ -78,17 +78,18 @@ const NEXT_MATCH_POLL_MS = 30_000;
 /** At the result the board's labels and badges fade out over this long, leaving the board and the result. */
 const FINALE_FADE_MS = 800;
 
-/** Exclude only the interval spent applying/rendering a reconnect snapshot.
- * Do not reset the controller: repeated reconnects must not erase evidence of a
- * genuinely slow device. Playback and the renderer continue using the real clock.
+/** Exclude reconnect snapshots and replay rebuilds, including the frame that lands the seek.
+ * Advance the clock baseline without resetting the controller: repeated catch-ups must
+ * not erase evidence of a genuinely slow device.
  */
 export function createQualitySampler(quality: Pick<QualityController, "frame">) {
   let previous: number | null = null;
   let measuredTime = 0;
-  return (now: number, reconnectCatchUp: boolean) => {
-    if (previous !== null && !reconnectCatchUp) measuredTime += Math.max(0, now - previous);
+  return (now: number, reconnectCatchUp: boolean, replay?: { seeking: boolean; landed: boolean }) => {
+    const catchUp = reconnectCatchUp || replay?.seeking || replay?.landed;
+    if (previous !== null && !catchUp) measuredTime += Math.max(0, now - previous);
     previous = now;
-    return reconnectCatchUp ? "hold" : quality.frame(measuredTime);
+    return catchUp ? "hold" : quality.frame(measuredTime);
   };
 }
 
@@ -806,7 +807,7 @@ export async function start3d(client: Client3d): Promise<void> {
     if (render || frames.landed || clipSubstep) {
       const reconnectCatchUp = !input.recorded && playback.resets > 1 && playback.resets !== qualityResets;
       qualityResets = playback.resets;
-      if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();
+      if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyTier();
       if (frameTimesOn) frameTimes = frameTimeLine();
     }
     const t3 = realNow?.() ?? 0;

@@ -5,7 +5,29 @@ import { captureQuery } from "../../web/capture/browser.ts";
 import { QualityController, TIERS, WINDOW } from "../../web/src/board3d/quality.ts";
 import { createQualitySampler } from "../../web/src/board3d/main3d.ts";
 
-describe("reconnect catch-up quality sampling", () => {
+describe("catch-up quality sampling", () => {
+  it("excludes a replay seek through landing, then steps down only for slow drawing", () => {
+    const q = new QualityController(0);
+    const times: number[] = [];
+    const sample = createQualitySampler({ frame: t => { times.push(t); return q.frame(t); } });
+    const playing = { seeking: false, landed: false };
+    let now = 0;
+    sample(now, false, playing);
+    sample(now += 40, false, playing);
+
+    for (let i = 0; i < 2 * WINDOW; i++) sample(now += 50, false, { seeking: true, landed: false });
+    sample(now += 250, false, { seeking: false, landed: true });
+    expect(q.tier).toBe(0);
+    expect(q.filling).toBe(1);
+    sample(now += 40, false, playing);
+    expect(times).toEqual([0, 40, 80]);
+
+    for (let i = 3; i <= 2 * WINDOW; i++) {
+      expect(sample(now += 40, false, playing)).toBe(i === 2 * WINDOW ? "step" : "hold");
+    }
+    expect(q.tier).toBe(1);
+  });
+
   it("excludes reconnect catch-up intervals without carrying their cost into the next frame", () => {
     const q = new QualityController(0), sample = createQualitySampler(q);
     let now = 0;
@@ -45,7 +67,7 @@ describe("reconnect catch-up quality sampling", () => {
     expect(q.tier).toBe(1);
   });
 
-  it("uses real intervals unchanged when there is no live reconnect (including recordings)", () => {
+  it("uses real intervals unchanged outside reconnects and seeks", () => {
     const direct = new QualityController(TIERS.length - 1);
     const sampled = new QualityController(TIERS.length - 1), sample = createQualitySampler(sampled);
     for (let i = 0; i <= WINDOW * 2; i++) expect(sample(5000 + i * 60, false)).toBe(direct.frame(5000 + i * 60));
@@ -109,7 +131,7 @@ describe("entrypoint wiring", () => {
     expect(three.slice(three.indexOf("export async function start3d("), three.indexOf("client.matchKnown(known)"))).not.toContain("await");
     expect(three).toContain('giveUp(client.failed, "it threw while running")');
     expect(three).toContain("if (gaveUp) return");
-    expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp) === "step") applyTier();');
+    expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyTier();');
     expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
     expect(main).toContain("contextLost, failed: reloadWithoutBoard, matchKnown: id => { shownMatch = id; }, keepMatch: keep => { handOver = keep; }, isRecoveryReload: () => recovering");
   });
