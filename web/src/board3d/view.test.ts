@@ -366,7 +366,7 @@ describe("framing the tilted view", () => {
     expect(b.x1).toBeLessThanOrEqual(area.x1 + 1);
   });
 
-  it("ants' bodies, abdomen to head, span the 2D board's ant length at the board's centre: 10 px on the phone", () => {
+  it("ants' bodies, abdomen to head, span antLengthPx's length at the board's centre: 10 px on the phone", () => {
     const { pose } = fitTilted(128, 96, 390, 844, cases[1]!.area);
     const px = viewTilePx(pose, 390, 844);
     expect(antLengthPx(px)).toBe(10);
@@ -621,7 +621,7 @@ describe("resizing the 3D board", () => {
   });
 });
 
-describe("the 3D board stays out of the 2D page", () => {
+describe("the board's code stays out of the page's entry", () => {
   it("web/src/main.ts imports the 3D board only inside the injected 3D start", () => {
     const src = readFileSync(new URL("../main.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/^\s*import\b[^;]*board3d/m);
