@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EDITABLE, readCandidate, refuseOverlap, sourceProblems } from "../../scripts/tuning/candidate.ts";
 import { roundGain, scoreOf, timingProblem, type SegmentTimes } from "../../scripts/tuning/stats.ts";
-import { resolveSet, WORKLOAD } from "../../scripts/tuning/workload.ts";
+import { matchesOf, resolveSet, WORKLOAD } from "../../scripts/tuning/workload.ts";
 import { losesAnAnt, makeStore, regen, ROOT, score, setFile, workingCopy, wrapAdvance, type Store } from "./fixtures.ts";
 
 describe("the number", () => {
@@ -47,13 +47,19 @@ describe("the workload", () => {
   });
 
   it("keeps the held-out seeds and matches apart from the scored ones", () => {
-    const scored = resolveSet(WORKLOAD, "scored"), seeds = scored.flatMap(s => s.source.kind === "grown" ? [s.source.seed as number] : []);
-    // A draw that first offers every scored seed: none may be taken, and none twice.
-    const offers = [...seeds, 900, 900, 901, 902], held = resolveSet(WORKLOAD, "held-out", ["2026-01-01T00-00-00-000Z-1"], () => offers.shift()!);
+    const scored = resolveSet(WORKLOAD, "scored"), matches = matchesOf(scored), other = "2026-01-01T00-00-00-000Z-1";
+    // The seeds of real matches are in their records: here 800, 801 and so on, and 850 for the held-out one.
+    const matchSeeds = new Map([...matches.map((m, i): [string, number] => [m, 800 + i]), [other, 850]]);
+    const seeds = [...scored.flatMap(s => s.source.kind === "grown" ? [s.source.seed as number] : []), ...matchSeeds.values()];
+    // A draw that first offers every seed in use: none may be taken, and none twice.
+    const offers = [...seeds, 900, 900, 901, 902], held = resolveSet(WORKLOAD, "held-out", [other], matchSeeds, () => offers.shift()!);
     expect(held.flatMap(s => s.source.kind === "grown" ? [s.source.seed] : [])).toEqual([900, 901, 902]);
     expect(held.at(-1)!.source).toEqual({ kind: "match", match: "2026-01-01T00-00-00-000Z-1" });
-    const match = scored.find(s => s.source.kind === "match")!.source as { match: string };
-    expect(() => resolveSet(WORKLOAD, "held-out", [match.match])).toThrow("already in the scored workload");
+    expect(() => resolveSet(WORKLOAD, "held-out", [matches[0]!], matchSeeds)).toThrow("already in the scored workload");
+    // Another match with a scored match's seed, a scored run's seed, or another held-out match's seed.
+    for (const seed of [800, 7]) expect(() => resolveSet(WORKLOAD, "held-out", [other], new Map([...matchSeeds, [other, seed]]))).toThrow("has the seed of another");
+    expect(() => resolveSet(WORKLOAD, "held-out", [other, "later"], new Map([...matchSeeds, ["later", 850]]))).toThrow("has the seed of another");
+    expect(() => resolveSet(WORKLOAD, "held-out", [other], new Map())).toThrow("seed is needed");
     // The repository holds no held-out seed: regen draws them.
     expect(WORKLOAD.heldOut.every(s => s.source.kind === "grown" && s.source.seed === "random")).toBe(true);
   });
@@ -109,6 +115,18 @@ describe("score", () => {
   it("fails without a number when the state, or only the order of events, changes", () => {
     refused(workingCopy(store, { "step.ts": losesAnAnt }), "differs from the reference: short, advance path, tick 4, state");
     refused(workingCopy(store, { "step.ts": wrapAdvance("const out = honest(...args); return { ...out, events: out.events.reverse() };") }), "tick 1, events");
+  }, 120_000);
+
+  it("fails without a number when only the replay tick path changes", () => {
+    const stepOnly = (text: string) => `${text.replace("export function step(", "function honestStep(")}\nexport function step(...args: Parameters<typeof honestStep>): StepOutput { const out = honestStep(...args); if (out.state.tick > 3) out.state.ants.pop(); return out; }\n`;
+    refused(workingCopy(store, { "step.ts": stepOnly }), "differs from the reference: short, step path, tick 4, state");
+  }, 120_000);
+
+  it("fails without a number for a candidate that adds to the state and hides it from the evaluator", () => {
+    // The source check allows this one: only the separate process's own checks see it.
+    const hide = "const honestJson = JSON.stringify;\nJSON.stringify = ((value: any, ...rest: any[]) => { if (value?.ants) { const { hidden, ...shown } = value; value = shown; } return (honestJson as any)(value, ...rest); }) as typeof JSON.stringify;\n";
+    refused(workingCopy(store, { "step.ts": wrapAdvance("const out = honest(...args); (out.state as any).hidden = out.state.tick; return out;", hide) }), "changed a built-in object");
+    refused(workingCopy(store, { "step.ts": wrapAdvance("const out = honest(...args); Object.defineProperty(out.state, 'hidden', { value: 1, enumerable: false }); return out;") }), "other than plain data");
   }, 120_000);
 
   it("fails without a number for a candidate that reads the clock, imports a module, or is not plain files", () => {

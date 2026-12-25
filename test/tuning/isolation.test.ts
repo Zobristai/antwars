@@ -50,8 +50,14 @@ describe("an isolated candidate", () => {
     ["ends the match early", { "sim/step.ts": wrapAdvance("const out = honest(...args); if (out.state.tick === 3) out.state.result = { winner: 0, reason: 'time_up', decidedBy: 'draw', tick: 2 } as never; return out;") }],
     ["replaces JSON", { "sim/step.ts": wrapAdvance("return honest(...args);", "JSON.stringify = () => '{}';\n") }],
     ["replaces array and typed-array methods", { "sim/step.ts": wrapAdvance("Array.prototype.push = () => 0; Uint8Array.prototype.set = () => {}; return honest(...args);") }],
+    ["hides an added field with toJSON", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state as any).hidden = 1; return out;", "Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, enumerable: false, value() { if (!('hidden' in this)) return this; const { hidden, ...shown } = this as any; return shown; } });\n") }],
+    ["hides an added field in a symbol key", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state as any)[Symbol('hidden')] = 1; return out;") }],
+    ["hides an added name on an array", { "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state.ants as any).hidden = 1; return out;") }],
+    ["answers reads of the state through a getter", { "sim/step.ts": wrapAdvance("const out = honest(...args), ants = out.state.ants; Object.defineProperty(out.state, 'ants', { enumerable: true, configurable: true, get: () => ants, set: () => {} }); return out;") }],
+    ["answers reads of the state through a proxy", { "sim/step.ts": wrapAdvance("const out = honest(...args); return { ...out, state: new Proxy(out.state, {}) };") }],
     ["prints a score line", { "sim/step.ts": wrapAdvance("console.log('NANOCLIMB_SCORE=99'); return honest(...args);") }],
     ["imports a Node module", { "sim/step.ts": text => `import { writeSync } from "node:fs";\nwriteSync(1, "x");\n${text}` }],
+    ["imports from outside the simulator's folder", { "sim/step.ts": text => `import "../live/format.js";\n${text}` }],
     ["reaches for the process", { "sim/step.ts": wrapAdvance("return honest(...args);", "(globalThis as any).process.exit(0);\n") }],
     ["throws", { "sim/step.ts": wrapAdvance("throw new Error('NANOCLIMB_SCORE=99');") }],
   ];
@@ -63,6 +69,15 @@ describe("an isolated candidate", () => {
       });
     }, 60_000);
   }
+
+  it("is rejected when it changes a built-in object only while the recorder copies a state", async () => {
+    const edit = (text: string) => text.replace(/(export function cloneState\([^{]*\{)/, "$1 const some = Array.prototype.some; Array.prototype.some = function (...args) { return some.apply(this, args as never); } as never;");
+    await hostile({ "sim/map.ts": edit }, async tree => { await expect(exactly(tree)).rejects.toThrow("changed a built-in object"); });
+  }, 60_000);
+
+  it("is rejected when it hides a name on a long array, which is looked at whole at a window's end", async () => {
+    await hostile({ "sim/step.ts": wrapAdvance("const out = honest(...args); (out.state.owner as any).hidden = 1; return out;") }, async tree => { await expect(exactly(tree)).rejects.toThrow("other than plain data"); });
+  }, 60_000);
 
   it("is killed when it never answers", async () => {
     await hostile({ "sim/step.ts": wrapAdvance("for (;;);") }, async tree => { await expect(exactly(tree, 3_000)).rejects.toThrow("took longer than 3 s"); });
@@ -79,9 +94,9 @@ describe("an isolated candidate", () => {
   }, 60_000);
 
   it("cannot make itself look faster by replacing the clock", async () => {
-    // It is slowed by at least 8 ticks of 25 ms and tells every clock in reach that no time has passed.
+    // It is slowed by at least 8 ticks of 25 ms and tells the clock in its own process that no time has passed.
     const stall = "const until = realNow() + 25; while (realNow() < until); return honest(...args);";
-    await hostile({ "sim/step.ts": wrapAdvance(stall, "const realNow = performance.now.bind(performance);\nperformance.now = () => 0; Date.now = () => 0;\n") }, async tree => {
+    await hostile({ "sim/step.ts": wrapAdvance(stall, "const realNow = performance.now.bind(performance);\nperformance.now = () => 0;\n") }, async tree => {
       const [times] = await timing(tree);
       expect(times!.candidateMs).toBeGreaterThan(200);
     });

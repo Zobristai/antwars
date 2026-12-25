@@ -105,6 +105,8 @@ export class Player {
       const at = performance.now(), all = this.chunks.length === 1 ? this.chunks[0]! : Buffer.concat(this.chunks);
       this.chunks = all.length === need ? [] : [all.subarray(need)]; this.length -= need;
       if (this.onFrame === null) { this.fail("sent a reply nobody asked for"); return; }
+      if (all[0] === FRAME.tampered) { this.fail("changed a built-in object, such as JSON or an array method"); return; }
+      if (all[0] === FRAME.hidden) { this.fail("returned something other than plain data, which could hide a difference"); return; }
       if (all[0] === FRAME.end) { const done = this.onEnd!; this.onFrame = null; this.onEnd = null; done(at); }
       else { try { this.onFrame(all[0]!, all.subarray(5, need)); } catch (error) { this.failed = error as Error; this.fail(""); return; } }
     }

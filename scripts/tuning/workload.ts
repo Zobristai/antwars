@@ -62,17 +62,31 @@ export const WORKLOAD: WorkloadSpec = {
   ],
 };
 
+/** The public matches among some scenarios. */
+export const matchesOf = (scenarios: readonly ScenarioSpec[]): string[] => scenarios.flatMap(s => s.source.kind === "match" ? [s.source.match] : []);
 export type SetName = "scored" | "held-out";
-/** A spec with every seed fixed: held-out seeds drawn at random, never one the scored set uses. */
-export function resolveSet(spec: WorkloadSpec, set: SetName, heldOutMatches: readonly string[] = [], draw = () => randomInt(1, 2 ** 31)): ScenarioSpec[] {
-  const scoredSeeds = new Set(spec.scored.flatMap(s => s.source.kind === "grown" ? [s.source.seed] : []));
-  const scoredMatches = new Set(spec.scored.flatMap(s => s.source.kind === "match" ? [s.source.match] : []));
+/**
+ * A spec with every seed fixed. Held-out seeds are drawn at random. No held-out scenario may share a seed with a scored
+ * one or with another held-out one, matches included: matchSeeds gives the seed in each match's record.
+ */
+export function resolveSet(spec: WorkloadSpec, set: SetName, heldOutMatches: readonly string[] = [], matchSeeds: ReadonlyMap<string, number> = new Map(), draw = () => randomInt(1, 2 ** 31)): ScenarioSpec[] {
   if (set === "scored") {
-    if (scoredSeeds.has("random")) throw new Error("a scored seed must be fixed in the workload");
+    if (spec.scored.some(s => s.source.kind === "grown" && s.source.seed === "random")) throw new Error("a scored seed must be fixed in the workload");
     return [...spec.scored];
   }
-  for (const match of heldOutMatches) if (scoredMatches.has(match)) throw new Error("a held-out match is already in the scored workload");
-  const fresh = (): number => { for (;;) { const seed = draw(); if (!scoredSeeds.has(seed)) { scoredSeeds.add(seed); return seed; } } };
+  const seedOf = (match: string): number => {
+    const seed = matchSeeds.get(match);
+    if (seed === undefined) throw new Error("a match's seed is needed to keep the held-out seeds apart from the scored ones");
+    return seed;
+  };
+  const scoredMatches = new Set(matchesOf(spec.scored));
+  const used = new Set(spec.scored.map(s => s.source.kind === "match" ? seedOf(s.source.match) : s.source.seed as number));
+  for (const match of heldOutMatches) {
+    if (scoredMatches.has(match)) throw new Error("a held-out match is already in the scored workload");
+    if (used.has(seedOf(match))) throw new Error("a held-out match has the seed of another match or run in the workload: choose another match");
+    used.add(seedOf(match));
+  }
+  const fresh = (): number => { for (;;) { const seed = draw(); if (!used.has(seed)) { used.add(seed); return seed; } } };
   return [...spec.heldOut, ...heldOutMatches.map(match => matchScenario(match, 0.7 / heldOutMatches.length))].map(s => {
     if (s.source.kind !== "grown") return s;
     if (s.source.seed !== "random") throw new Error("held-out seeds are drawn by regen, never written in the workload");

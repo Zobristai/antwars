@@ -21,6 +21,8 @@ export interface GrowJob {
 export interface ProfileJob {
   readonly mode: "profile"; readonly tree: string; readonly scenario: string; readonly state?: string; readonly startTick: number; readonly ticks: number; readonly out: string;
 }
+/** Prints the seed in each public record file, in order. */
+export interface SeedsJob { readonly mode: "seeds"; readonly tree: string; readonly records: readonly { readonly id: string; readonly file: string }[] }
 /** What a saved state holds; every report shows it for each window. */
 export interface Population { readonly ants: number; readonly perColony: readonly number[]; readonly flyers: number; readonly airborne: number; readonly marks: number }
 export interface GrownWindow extends WindowSpec {
@@ -35,7 +37,7 @@ export interface Grown {
   readonly growth: readonly { readonly tick: number; readonly ants: number; readonly airborne: number; readonly meanMs: number }[];
 }
 
-const job = JSON.parse(process.argv[2]!) as GrowJob | ProfileJob;
+const job = JSON.parse(process.argv[2]!) as GrowJob | ProfileJob | SeedsJob;
 const src = (file: string): Promise<any> => import(join(job.tree, "src", file));
 const [Map_, Step, Config] = [await src("sim/map.ts"), await src("sim/step.ts"), await src("sim/config.ts")];
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -158,4 +160,10 @@ async function profile(p: ProfileJob) {
   return { population: before, ticks: tickMs.length, endTick: state.tick, tickMs: tickMs.length > 0 ? tickSummary(tickMs) : null };
 }
 
-console.log(JSON.stringify(job.mode === "grow" ? await grow(job) : await profile(job)));
+async function seeds(s: SeedsJob): Promise<number[]> {
+  const found: number[] = [];
+  for (const { id, file } of s.records) found.push((await fromRecord(file, id)).scenario.seed);
+  return found;
+}
+
+console.log(JSON.stringify(job.mode === "grow" ? await grow(job) : job.mode === "seeds" ? await seeds(job) : await profile(job)));

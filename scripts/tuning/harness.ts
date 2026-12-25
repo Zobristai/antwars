@@ -19,8 +19,8 @@ import { functionTimes, type CpuProfile } from "./profile.ts";
 import { median, noiseBar, repetitionsFor, roundGain, scoreOf, timingProblem, type SegmentTimes } from "./stats.ts";
 import { openSet, openStore, storeWrite, writeSet, type SetFiles } from "./store.ts";
 import { materialise, privateDir, resolveCommit, type PatchInput, type Tree } from "./trees.ts";
-import type { Grown, GrowJob, GrownWindow, ProfileJob } from "./worker.ts";
-import { resolveSet, WORKLOAD, type ScenarioSpec, type SetName, type WorkloadSpec } from "./workload.ts";
+import type { Grown, GrowJob, GrownWindow, ProfileJob, SeedsJob } from "./worker.ts";
+import { matchesOf, matchScenario, resolveSet, WORKLOAD, type ScenarioSpec, type SetName, type WorkloadSpec } from "./workload.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 /** The scoped simulator tests: simulation goldens, advance/step agreement, grid, combat, four colonies, flyers, and every replay/recording test. */
@@ -118,7 +118,7 @@ async function pool<T>(jobs: readonly (() => Promise<T>)[], width: number): Prom
 const defaultJobs = () => int(o.jobs, Math.max(1, cpus().length - 1), "jobs");
 
 /** Run a trusted worker.ts job on a tree and return the JSON it prints. */
-function runWorker<T>(tree: Tree, job: GrowJob | ProfileJob): Promise<T> {
+function runWorker<T>(tree: Tree, job: GrowJob | ProfileJob | SeedsJob): Promise<T> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [...productionFlags(tree), "--max-old-space-size=8192", "--import", join(tree.dir, "src", "ts-resolve.mjs"), join(ROOT, "scripts", "tuning", "worker.ts"), JSON.stringify(job)],
       { cwd: ROOT, env: { ...process.env, NODE_OPTIONS: "" }, stdio: ["ignore", "pipe", "pipe"] });
@@ -209,12 +209,17 @@ async function noise(): Promise<void> {
 
 // ---- regen --------------------------------------------------------------------------------------------------------
 function readSpec(): WorkloadSpec { return o.spec === undefined ? WORKLOAD : JSON.parse(readFileSync(o.spec, "utf8")) as WorkloadSpec; }
+/** The public record file of a match, in --matches. */
+function recordFile(match: string): string {
+  const file = join(required(o.matches, "matches"), `${match}.json`);
+  if (!existsSync(file)) throw new Error(`no record file for ${matchScenario(match, 0).id}: download https://antwars.ai/matches/<match id> to <match id>.json in --matches`);
+  return file;
+}
 /** Play each scenario once at the base commit, save its windows, and record what every later play must reproduce. */
 async function regenSet(trusted: Tree, isolated: Tree, set: SetName, specs: readonly ScenarioSpec[], step: number): Promise<object> {
   const files = writeSet(STORE, setDir(trusted.commit, set)), t0 = Date.now(), width = defaultJobs();
   const grown = await pool(specs.map(spec => async () => {
-    const out = privatePath(`grown-${randomUUID()}`), record = spec.source.kind === "match" ? join(required(o.matches, "matches"), `${spec.source.match}.json`) : undefined;
-    if (record !== undefined && !existsSync(record)) throw new Error(`no record file for ${spec.id}: download https://antwars.ai/matches/<match id> to <match id>.json in --matches`);
+    const out = privatePath(`grown-${randomUUID()}`), record = spec.source.kind === "match" ? recordFile(spec.source.match) : undefined;
     const g = await runWorker<Grown>(trusted, { mode: "grow", tree: trusted.dir, spec, step, out, ...(record === undefined ? {} : { record }) });
     console.error(`${set}: played ${spec.id} to tick ${g.playedTicks} (${Math.round((Date.now() - t0) / 1000)} s)`);
     return { spec, out, g };
@@ -269,7 +274,7 @@ async function score(): Promise<void> {
       seeds: w.scenarios.map(s => `${s.map}:${s.seed}`), windows: describeWindows(w.scenarios) });
     const { tree, describe } = candidateFromDir(base.commit, dir);
     report.candidate = describe;
-    const t0 = Date.now(), exact = await exactRuns(tree, w, ["advance"], true), different = exact.find(r => !r.match);
+    const t0 = Date.now(), exact = await exactRuns(tree, w, PATHS, true), different = exact.find(r => !r.match);
     Object.assign(report, { exact, exactWallMs: Date.now() - t0 });
     if (different !== undefined) throw new Rejected(different.difference!);
     const timing = await pairedTiming(base, tree, timedPlays(w), int(o.rounds, DEFAULT_ROUNDS, "rounds"), "score"), value = scoreOf(timing.medianPairedGain, bar);
@@ -289,9 +294,12 @@ async function main(): Promise<void> {
     case "regen": {
       // Everything is played afresh; nothing already in the store is reused.
       const spec = readSpec(), trusted = materialise(ROOT, required(o.commit, "commit"), undefined, true), isolated = materialise(ROOT, trusted.commit);
-      const heldOutMatches = o["held-out-matches"]?.split(",") ?? [], sets: Record<string, unknown> = {};
-      for (const set of ["scored", "held-out"] as const) {
-        const specs = resolveSet(spec, set, heldOutMatches).filter(s => o.scenarios === undefined || o.scenarios.split(",").includes(s.id));
+      const heldOutMatches = o["held-out-matches"]?.split(",") ?? [], sets: Record<string, unknown> = {}, wanted = (s: { id: string }) => o.scenarios === undefined || o.scenarios.split(",").includes(s.id);
+      // Read first, so that no held-out scenario is played with a seed the scored set uses.
+      const matches = [...matchesOf(spec.scored), ...heldOutMatches], heldOut = [...spec.heldOut, ...heldOutMatches.map(m => matchScenario(m, 0))].some(wanted);
+      const seeds = heldOut && matches.length > 0 ? await runWorker<number[]>(trusted, { mode: "seeds", tree: trusted.dir, records: matches.map(m => ({ id: matchScenario(m, 0).id, file: recordFile(m) })) }) : [];
+      for (const set of heldOut ? ["scored", "held-out"] as const : ["scored"] as const) {
+        const specs = resolveSet(spec, set, heldOutMatches, new Map(matches.map((m, i) => [m, seeds[i]!]))).filter(wanted);
         if (specs.length > 0) sets[set] = await regenSet(trusted, isolated, set, specs, spec.step);
       }
       print({ commit: trusted.commit, sets });

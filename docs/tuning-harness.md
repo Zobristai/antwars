@@ -62,7 +62,12 @@ user, and removes it on exit. Trees are never kept in or run from the store.
 
 - **The child** (`scripts/tuning/player.ts`) runs the tree. It has an empty environment and Node's permission mode: it
   can read its own tree and nothing else, and cannot write, start a process or start a thread. It can import only the
-  tree's own `src`. It gets a saved state and inputs, and sends back bytes.
+  tree's own `src`, and `src/sim` only itself. It gets a saved state and inputs, and sends back bytes.
+- **The child checks what it is about to send.** The simulator's code shares the child's built-in objects, so it could
+  replace `JSON.stringify` and leave out a field it added. Each time that code has run, before anything is written, the
+  child checks that every built-in object of the language is as it was before the tree loaded, and that the results are
+  plain data: no proxies, getters, hidden or symbol keys, or other prototypes. A tree that fails is refused. Arrays with
+  a value per tile are looked at whole at the start and end of each window; in between, only as JSON shows them.
 - **The harness** (`scripts/tuning/isolate.ts`) holds the clock, the references, the comparison and the score. The clock
   starts as it sends the saved state, so nothing can be played ahead of time, and stops at the last byte of the reply.
   The reply holds the whole end state and every tick's events and results, and must hash to the reference, so an early
@@ -90,9 +95,10 @@ it. The other commands play short windows from those states, so a run takes minu
 A grown match uses the configuration the game server builds for a live match on that map. Colonies start at their
 default nests, not at places players picked.
 
-**Held out.** `regen` also builds a second set that `score` cannot select: runs with seeds it draws at random, never one
-the scored set uses, and the public matches named in `--held-out-matches`. Those matches are also kept whole, on both
-tick paths. Neither the seeds nor the matches are written in this repository.
+**Held out.** `regen` also builds a second set that `score` cannot select: runs with seeds it draws at random, and
+the public matches named in `--held-out-matches`. It first reads the seed in every match's record, and never draws or
+accepts one that the scored set or another held-out scenario uses. Held-out matches are also kept whole, on both tick
+paths. Neither the seeds nor the matches are written in this repository.
 
 Every report lists each window's map, seed, colonies, seats, ants, flyers, airborne flyers, marks, horizon and weight.
 
@@ -120,7 +126,8 @@ Plays every window on the candidate and compares four streams after every tick:
 - the recorded and sent spectator message bytes
 
 Each is a SHA-256 over raw bytes; **nothing is normalised**, so even another order of the fields in the state is a
-difference. It plays both tick paths: `advance` (the live server's) and
+difference. State, events and results are compared as JSON, the form the game saves and sends: a field that is `undefined`
+is not shown, and -0 reads as 0. It plays both tick paths: `advance` (the live server's) and
 `step` (replay verification's). With `--held-out` it also plays the held-out matches whole. The report gives the horizon,
 the seeds and, for each run, a match or the first tick and stream that differ. It exits 1 on any difference.
 
@@ -154,7 +161,7 @@ The hill climb's evaluator. It:
 
 1. takes the editable files below from `<dir>`, and everything else from the base commit;
 2. refuses new imports from outside `src/sim` and new uses of clocks, the process and other globals;
-3. plays every scored window and compares every stream after every tick, as `exact` does, on the live tick path;
+3. plays every scored window and compares every stream after every tick, as `exact` does, on both tick paths;
 4. times the candidate against the base, as `time` does;
 5. prints `NANOCLIMB_SCORE=<n>`: the median paired gain in percent, cut towards zero to whole steps of the noise bar.
    **Higher is better**; the base scores 0.
