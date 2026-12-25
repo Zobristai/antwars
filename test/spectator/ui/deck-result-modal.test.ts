@@ -530,13 +530,13 @@ describe("the match result as a modal over the screen", () => {
 });
 
 describe("Share on X in the deck's result modal", () => {
-  it("carries the page's share link from the HUD view into the modal, in a new tab, and none before the end or without one", () => {
-    const { dialog, link, show } = shareDialog(frameOf({ ended: false }));
+  it.each(["https://antwars.example/?lobby=public-3", "https://antwars.example/?replay=2026-10-28-12"])("carries the page's share link %s from the HUD view into the modal, in a new tab, and none before the end or without one", url => {
+    const { dialog, link, show } = shareDialog(frameOf({ ended: false }), url);
     const none = () => { expect(link.hidden).toBe(true); expect(link.getAttribute("href")).toBeNull(); };
     // Before the end a public match has a link to share, but no result to post.
     expect(dialog.open).toBe(false);
     none();
-    show(frameOf({ ended: true }));
+    show(frameOf({ ended: true }), url);
     expect(dialog.open).toBe(true);
     expect(link.hidden).toBe(false);
     expect([link.tag, link.textContent]).toEqual(["a", "Share on X"]);
@@ -544,7 +544,7 @@ describe("Share on X in the deck's result modal", () => {
     const href = link.getAttribute("href")!;
     expect(href.startsWith("https://x.com/intent/post?text=")).toBe(true);
     expect(new URL(href).searchParams.get("text"))
-      .toBe("fennec/forager beat tidewater on Antwars — Queens killed. Watch: https://antwars.example/?replay=2026-10-28-12");
+      .toBe(`fennec/forager beat tidewater on Antwars — Queens killed. Watch: ${url}`);
     // A private match's result has nothing to share.
     show(frameOf({ ended: true }), null);
     expect(dialog.open).toBe(true);
@@ -577,13 +577,14 @@ describe("Share on X in the deck's result modal", () => {
   });
 });
 
-function shareDialog(frame: Frame) {
+/** The match screen's HUD as the page mounts it, updated with a frame and the page's share link: null for a private match. */
+function shareDialog(frame: Frame, share: string | null = "https://antwars.example/?replay=2026-10-28-12") {
   const port = dom();
-  const deck = mountDeck(port.doc);
-  const teams = mountTeams(port.doc, actions, { search: () => "", economy: deck.economy });
-  port.body.append(teams.result as unknown as ElementPort);
-  const dialog = teams.result as unknown as ElementPort;
-  const show = (next: Frame, share: string | null = "https://antwars.example/?replay=2026-10-28-12") => teams.update({ ...view(next), share }, false);
-  show(frame);
+  const host = port.doc.createElement("div") as unknown as ElementPort;
+  port.body.append(host);
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+  const dialog = host.byClass("d1-result-dialog")[0]!;
+  const show = (next: Frame, link: string | null) => hud.update({ ...view(next), share: link });
+  show(frame, share);
   return { dialog, link: dialog.byClass("d1-share")[0]!, show };
 }
