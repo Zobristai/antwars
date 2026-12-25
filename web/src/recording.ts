@@ -7,6 +7,8 @@ import { measurementNow } from "./timing.ts";
 import { ReplayEventScan, type ReplayEvent } from "./replay-events.ts";
 
 export const RECORDING_AHEAD = 20;
+/** A seek can have several batches ready, but must still sample at the original 20-message boundaries. */
+const SEEK_AHEAD = 4 * RECORDING_AHEAD;
 export const MAX_RECORDING_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 /** A recording that cannot be used, however often it is read: trying again would not help. */
@@ -279,7 +281,7 @@ function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>
   });
 }
 
-/** At most two seconds decoded ahead; seeks replay every delta in bounded frame-sized batches. */
+/** At most two seconds decoded ahead in play. Long seeks may prefetch several batches before their target. */
 export function openRecording(url: string, onError: (error: Error) => void = () => {}, request: typeof fetch = fetch, options: RecordingOptions = {}): Recording {
   let abort = new AbortController();
   const lifetime = new AbortController();
@@ -313,6 +315,8 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   const resume = options.controls ? options.resumeAtMs ?? 0 : 0;
   let seekTo = resume > 0 && Number.isFinite(resume) ? resume + RENDER_DELAY_MS : null;
   let generation = seekTo === null ? 0 : 1;
+  const readAhead = () => seekTo !== null && deliveredAt > 0 && seekTo >= SEEK_AHEAD * TICK_MS &&
+    (queue.at(-1)?.at ?? deliveredAt) < seekTo ? SEEK_AHEAD : RECORDING_AHEAD;
   const notify = () => { changed?.(); changed = null; };
   const duration = () => firstTick === null || endTick === null ? null : (endTick - firstTick) * TICK_MS;
   let recordedEnd: Promise<number | null> | null = null;
@@ -427,7 +431,11 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
     try {
       const restate = await options.restate;
       for (;;) {
-        if (queue.length >= RECORDING_AHEAD) await new Promise<void>((resolve) => { changed = resolve; });
+        // Start with one batch as usual. Once playback is draining a long seek, allow extra
+        // batches, but never read further past the target than ordinary playback would.
+        while (!closed && version === generation && queue.length >= readAhead()) {
+          await new Promise<void>((resolve) => { changed = resolve; });
+        }
         if (closed || version !== generation) return;
         let next: Awaited<ReturnType<typeof messages.next>>;
         try { next = await messages.next(); }
@@ -564,8 +572,13 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
       if (closed || error !== null) return [];
       const elapsed = real === null ? 0 : Math.max(0, Math.min(250, realMs - real)) * rate;
       real = realMs;
-      const available = queue.at(-1)?.at ?? deliveredAt;
+      // A later batch must not supply lookahead to this one's body motion, even at EOF.
+      const available = queue[Math.min(queue.length, RECORDING_AHEAD) - 1]?.at ?? deliveredAt;
+      const lastBatch = done && queue.length <= RECORDING_AHEAD;
       if (seekTo !== null) {
+        // A network chunk can end in the middle of a batch. Only the landing or EOF
+        // can shorten one; otherwise body lookahead would depend on download speed.
+        if (!done && queue.length < RECORDING_AHEAD && available < seekTo) return [];
         // Sampling each batch discards unreachable history; a fresh Playback on
         // generation change removes future story, trails and effect state.
         time = Math.min(seekTo, available + RENDER_DELAY_MS);
@@ -574,13 +587,13 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
       // the render delay while the reopened download catches up.
       else if (time < available) time = Math.min(time + elapsed, available);
       const out: Arrival[] = [];
-      while (queue.length && queue[0]!.at <= time) {
+      while (out.length < RECORDING_AHEAD && queue.length && queue[0]!.at <= time) {
         const item = queue.shift()!;
         out.push({ m: item.m, at: item.at });
         deliveredAt = item.at;
         stats.bufferedBytes -= item.bytes;
       }
-      if (seekTo !== null && (available >= seekTo || (done && endTick !== null))) {
+      if (seekTo !== null && (available >= seekTo || (lastBatch && endTick !== null))) {
         time = Math.min(seekTo, available + RENDER_DELAY_MS);
         seekTo = null;
       }

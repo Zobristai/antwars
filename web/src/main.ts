@@ -232,11 +232,8 @@ async function startWithoutBoard(message: HTMLElement): Promise<void> {
   let resultShownAt: number | null = null;
   const step = () => {
     const realMs = clock.now();
-    for (const arrival of input.take(realMs)) {
-      if (input.recording && frames.restart(input.recording.generation)) playback = new Playback();
-      if (arrival.kind === "prepared") playback.pushPrepared(arrival.prepared, arrival.at);
-      else playback.push(arrival.m, arrival.at);
-    }
+    const intake = frames.take(input, realMs, playback);
+    playback = intake.playback;
     const now = input.now(realMs);
     frames.sample(playback, now, input.recording?.seeking ?? false);
     frame = frames.frame;

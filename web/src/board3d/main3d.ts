@@ -678,16 +678,8 @@ export async function start3d(client: Client3d): Promise<void> {
     if (resized) refit();
     const realMs = clock.now();
     const t0 = realNow?.() ?? 0;
-    let workerMs = 0;
-    let deliveryMs = 0;
-    for (const arrival of input.take(realMs)) {
-      if (input.recording && frames.restart(input.recording.generation)) playback = new Playback();
-      if (arrival.kind === "prepared") {
-        playback.pushPrepared(arrival.prepared, arrival.at);
-        workerMs += arrival.workerMs;
-        deliveryMs += arrival.deliveryMs;
-      } else playback.push(arrival.m, arrival.at);
-    }
+    const intake = frames.take(input, realMs, playback);
+    playback = intake.playback;
     const now = input.now(realMs);
     const t1 = realNow?.() ?? 0;
     const seeking = input.recording?.seeking ?? false;
@@ -848,8 +840,8 @@ export async function start3d(client: Client3d): Promise<void> {
     };
     if (realNow) {
       result.ingestMs = t1 - t0;
-      result.workerMs = workerMs;
-      result.deliveryMs = deliveryMs;
+      result.workerMs = intake.workerMs;
+      result.deliveryMs = intake.deliveryMs;
       result.updateMs = t2 - t1;
       result.renderMs = t3 - t2;
     }

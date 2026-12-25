@@ -330,11 +330,13 @@ it("the board and the page without one adopt prepared live arrivals and choose b
   const relief = readFileSync(new URL("../../web/src/board3d/main3d.ts", import.meta.url), "utf8");
   for (const source of [boardless, relief]) {
     expect(source.match(/live: !input.recorded/g)).toHaveLength(1);
-    expect(source.match(/input.take\(realMs\)/g)).toHaveLength(1);
-    expect(source.match(/playback.pushPrepared\(arrival.prepared, arrival.at\)/g)).toHaveLength(1);
-    expect(source.match(/else playback.push\(arrival.m, arrival.at\)/g)).toHaveLength(1);
+    expect(source.match(/const intake = frames\.take\(input, realMs, playback\);\s*playback = intake\.playback;/g)).toHaveLength(1);
     expect(source.match(/input.now\(realMs\)/g)).toHaveLength(1);
   }
+  const intake = readFileSync(new URL("../../web/src/replay-frame.ts", import.meta.url), "utf8");
+  expect(intake.match(/input\.take\(realMs\)/g)).toHaveLength(1);
+  expect(intake.match(/playback\.pushPrepared\(arrival\.prepared, arrival\.at\)/g)).toHaveLength(1);
+  expect(intake.match(/else playback\.push\(arrival\.m, arrival\.at, /g)).toHaveLength(1);
 });
 
 it.each([false, true])("explicit replay source preserves route authorization and supports seek/speed (private=%s)", async privateReplay => {
