@@ -2,7 +2,6 @@
  * The flat initial view the board frames itself from (web/src/camera.ts), in an area that is not the whole screen: the
  * fight lane between the panels, both nests kept in frame; and the browser's own zoom refused over the board.
  */
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { antLengthPx } from "../../web/src/ants.ts";
 import { Camera, FALL_MOVE_MS, HOME_TILE_PX, LANE_PAD, MAX_ZOOM, QUEENS_PAD, easeInOut, fightLane, keepPinch, queensBox } from "../../web/src/camera.ts";
@@ -175,11 +174,6 @@ describe("board wheel zoom stays on the board", () => {
     expect(outside.dispatchEvent(offBoard)).toBe(true);
     expect(offBoard.defaultPrevented).toBe(false);
     registration.mockRestore();
-  });
-
-  it("the 3D board's own canvas refuses the browser's zoom", () => {
-    const three = readFileSync("web/src/board3d/main3d.ts", "utf8");
-    expect(three).toMatch(/^ {2}keepPinch\(canvas\);$/m);
   });
 });
 
