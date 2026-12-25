@@ -12,12 +12,12 @@ describe("paired timing statistics", () => {
     expect(quantile([5, 1], 0.5)).toBe(1);
   });
 
-  it("weights each segment's tick time by its workload share", () => {
-    // A 10% faster candidate on every segment gains 10%, whatever the weights.
-    expect(roundGain([{ weight: 0.25, referenceMeanMs: 4, candidateMeanMs: 3.6 }, { weight: 0.75, referenceMeanMs: 10, candidateMeanMs: 9 }])).toBeCloseTo(0.1, 12);
-    // Heavier segments count for more: halving the 2 ms segment saves 0.5 of the weighted 11 ms.
-    expect(roundGain([{ weight: 0.5, referenceMeanMs: 2, candidateMeanMs: 1 }, { weight: 0.5, referenceMeanMs: 20, candidateMeanMs: 20 }])).toBeCloseTo(1 / 22, 12);
-    expect(roundGain([{ weight: 1, referenceMeanMs: 5, candidateMeanMs: 6 }])).toBeCloseTo(-0.2, 12);
+  it("weights each window's time ratio by its workload share", () => {
+    // A 10% faster candidate in every window gains 10%, whatever the weights or tick costs.
+    expect(roundGain([{ referenceMs: 4, candidateMs: 3.6 }, { referenceMs: 10, candidateMs: 9 }], [0.25, 0.75])).toBeCloseTo(0.1, 12);
+    // Half the time in half the workload: 1 − √½.
+    expect(roundGain([{ referenceMs: 2, candidateMs: 1 }, { referenceMs: 20, candidateMs: 20 }], [0.5, 0.5])).toBeCloseTo(1 - Math.SQRT1_2, 12);
+    expect(roundGain([{ referenceMs: 5, candidateMs: 6 }], [1])).toBeCloseTo(-0.2, 12);
   });
 
   it("alternates which side runs first, by round", () => {

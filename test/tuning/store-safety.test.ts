@@ -1,92 +1,75 @@
 // The tuning harness treats other writers to the shared store as untrusted: exact always plays the candidate and checks
-// the stored references against the digest regen printed, store files are never read or written through a link, and
-// store directories another user could change are refused.
+// every stored file against the digest regen printed, store files are never read or written through a link, and store
+// directories another user could change are refused.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ancestorProblem, directoryProblem, openStore, storeHas, storeList, storeRead, storeReadText, storeSharedDir, storeWrite } from "../../scripts/tuning/store.ts";
-import { exact, harness, HEAD, ROOT, makeStore, markerPatch, regen, SHORT, sha256, type Store } from "./fixtures.ts";
+import { exact, harness, HEAD, losesAnAntPatch, makeStore, regen, ROOT, setFile, type Store } from "./fixtures.ts";
 
-let store: Store;
-beforeEach(() => { store = makeStore(); });
-afterEach(() => store.remove());
+describe("a stored set", () => {
+  let store: Store, digest: string;
+  beforeAll(() => { store = makeStore(); digest = regen(store).scored; }, 180_000);
+  afterAll(() => store.remove());
 
-const referencePath = (key: string) => join(store.dir, "references", key, "ticks-8", "advance", "open-field-0.json");
+  it("is compared with a fresh play of the candidate, whatever else is in the store", () => {
+    const patch = losesAnAntPatch(store);
+    // A copy of the base's set where a cached result for the candidate could be looked for.
+    cpSync(join(store.dir, "sets", HEAD), join(store.dir, "sets", `${HEAD}-${patch.sha256.slice(0, 16)}`), { recursive: true });
+    const run = exact(store, digest, ["--patch", patch.path, "--patch-sha256", patch.sha256]);
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.json()).toMatchObject({ pass: false, reference: { commit: HEAD, referenceSha256: digest } });
+  }, 120_000);
 
-describe("exact", () => {
-  it("plays the candidate even when a matching result for it is planted in the store", () => {
-    const { referenceSha256 } = regen(store);
-    const patch = join(store.outside, "candidate.diff"), text = markerPatch(), digest = sha256(text);
-    writeFileSync(patch, text);
-    // A copy of the reference wherever a cached candidate result could be looked for.
-    for (const key of [`${HEAD}-${digest.slice(0, 16)}`, `${HEAD}-cand`]) {
-      mkdirSync(join(referencePath(key), ".."), { recursive: true });
-      writeFileSync(referencePath(key), readFileSync(referencePath(HEAD)));
+  it("is refused without its digest, or when any of its files has changed", () => {
+    expect(harness(store, ["exact", "--reference", HEAD, "--candidate", HEAD]).stderr).toContain("--reference-sha256 is required");
+    // The workload with its seeds, a scenario's inputs, a saved state and a reference.
+    for (const name of ["set.json", "scenarios/short.json", "states/short/4.json", "references/short/4-8-advance.json"]) {
+      const file = setFile(store, name), text = readFileSync(file, "utf8");
+      writeFileSync(file, `${text} `);
+      const run = exact(store, digest);
+      writeFileSync(file, text);
+      expect(run.status, name).not.toBe(0);
+      expect(run.stderr, name).toContain("refusing to use it");
+      expect(run.stdout, name).toBe("");
     }
-    const run = exact(store, referenceSha256, ["--patch", patch, "--patch-sha256", digest]);
-    expect(run.status, run.stderr).toBe(0);
-    expect(existsSync(store.marker)).toBe(true);
-    expect(run.json().reference).toEqual({ commit: HEAD, referenceSha256 });
-  }, 120_000);
+    expect(exact(store, digest).status).toBe(0);
+  }, 240_000);
 
-  it("refuses stored references that do not match the digest regen printed, before playing anything", () => {
-    const { referenceSha256 } = regen(store);
-    const patch = join(store.outside, "candidate.diff"), text = markerPatch();
-    writeFileSync(patch, text);
-    writeFileSync(referencePath(HEAD), `${readFileSync(referencePath(HEAD), "utf8")} `);
-    const run = exact(store, referenceSha256, ["--patch", patch, "--patch-sha256", sha256(text)]);
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain("refusing to compare");
-    expect(existsSync(store.marker)).toBe(false);
-    expect(harness(store, ["exact", "--reference", HEAD, "--candidate", HEAD, "--ticks", "8"]).status).not.toBe(0);
-  }, 120_000);
+  it("is read only through plain files", () => {
+    const file = setFile(store, "set.json"), copy = join(store.outside, "set.json");
+    cpSync(file, copy);
+    rmSync(file);
+    symlinkSync(copy, file);
+    try { expect(exact(store, digest).status).not.toBe(0); } finally { rmSync(file); cpSync(copy, file); }
+  }, 60_000);
+
+  it("is refused when a folder on the way to it is writable by others", () => {
+    chmodSync(join(store.dir, "sets"), 0o775);
+    try { expect(exact(store, digest).stderr).toContain("writable by group or others"); } finally { chmodSync(join(store.dir, "sets"), 0o755); }
+  }, 60_000);
 });
 
 describe("regen", () => {
-  it("writes the saved states after an exact run", () => {
-    const first = regen(store);
-    expect(exact(store, first.referenceSha256).status).toBe(0);
-    const second = regen(store, 4);
-    expect(second.checkpoints).toEqual({ "open-field-0": [0, 2, 4, 6] });
-    for (const tick of [2, 4, 6]) expect(existsSync(join(store.dir, "checkpoints", HEAD, "open-field-0", `${tick}.json`))).toBe(true);
-    expect(exact(store, second.referenceSha256).status).toBe(0);
-    // A short timing run starts from those saved states.
-    expect(harness(store, ["time", "--reference", HEAD, "--candidate", HEAD, "--rounds", "1", "--window", "2", "--scenarios", "open-field-0"]).status).toBe(0);
-  }, 180_000);
-
-  it("replaces a link planted at the workload file instead of writing through it", () => {
-    const victim = join(store.outside, "victim.txt");
-    writeFileSync(victim, "unchanged");
-    mkdirSync(join(store.dir, "workloads"), { recursive: true });
-    symlinkSync(victim, join(store.dir, "workloads", `${HEAD}.json`));
-    regen(store);
-    expect(readFileSync(victim, "utf8")).toBe("unchanged");
-    expect(lstatSync(join(store.dir, "workloads", `${HEAD}.json`)).isFile()).toBe(true);
-  }, 120_000);
-
-  it("refuses a linked store directory", () => {
-    const elsewhere = join(store.outside, "elsewhere");
-    mkdirSync(elsewhere);
-    mkdirSync(store.dir, { recursive: true });
-    symlinkSync(elsewhere, join(store.dir, "references"));
-    const run = harness(store, ["regen", "--commit", HEAD, ...SHORT, "--checkpoints", "0"]);
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain("not a plain directory");
-    expect(existsSync(join(elsewhere, HEAD))).toBe(false);
-  }, 120_000);
-
-  it("is read by exact only through plain files", () => {
-    const { referenceSha256 } = regen(store);
-    const workload = join(store.dir, "workloads", `${HEAD}.json`), copy = join(store.outside, "workload.json");
-    cpSync(workload, copy);
-    rmSync(workload);
-    symlinkSync(copy, workload);
-    const run = exact(store, referenceSha256);
-    expect(run.status).not.toBe(0);
-    expect(existsSync(store.marker)).toBe(false);
-  }, 120_000);
+  it("replaces a link planted at a file it writes instead of writing through it, and refuses a linked folder", () => {
+    const store = makeStore();
+    try {
+      const victim = join(store.outside, "victim.txt"), elsewhere = join(store.outside, "elsewhere");
+      writeFileSync(victim, "unchanged");
+      mkdirSync(join(store.dir, "sets", HEAD, "scored"), { recursive: true });
+      symlinkSync(victim, setFile(store, "set.json"));
+      regen(store);
+      expect(readFileSync(victim, "utf8")).toBe("unchanged");
+      expect(lstatSync(setFile(store, "set.json")).isFile()).toBe(true);
+      mkdirSync(elsewhere);
+      rmSync(join(store.dir, "sets"), { recursive: true });
+      symlinkSync(elsewhere, join(store.dir, "sets"));
+      expect(() => regen(store)).toThrow("not a plain directory");
+      expect(readdirSync(elsewhere)).toEqual([]);
+    } finally { store.remove(); }
+  }, 240_000);
 });
 
 describe("store files", () => {
@@ -274,15 +257,6 @@ describe("store directories", () => {
     storeWrite(root, join(root, "noise", "s", "x.json"), "{}", { shared: true });
     expect(storeReadText(root, join(root, "noise", "s", "x.json"), { shared: true })).toBe("{}");
   });
-
-  it("let the harness refuse a group-writable directory in a real store before playing anything", () => {
-    const { referenceSha256 } = regen(store);
-    chmodSync(join(store.dir, "references"), 0o775);
-    const run = exact(store, referenceSha256);
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain("writable by group or others");
-    expect(existsSync(store.marker)).toBe(false);
-  }, 120_000);
 
   it("refuse a link planted in the shared noise directory", () => {
     const dir = storeSharedDir(root, join(root, "noise", "s"));

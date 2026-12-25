@@ -20,19 +20,41 @@ export function tickSummary(ms: readonly number[]): { readonly n: number; readon
   return { n: ms.length, median: r(median(ms)), p99: r(quantile(ms, 0.99)), max: r(Math.max(...ms)), mean: r(ms.reduce((a, b) => a + b, 0) / ms.length) };
 }
 
-/** One timed segment of a paired round: its workload weight and each side's mean tick time. */
-export interface PairedSegment { readonly weight: number; readonly referenceMeanMs: number; readonly candidateMeanMs: number }
+/** One window of a paired round: how long each side took over the same ticks. */
+export interface SegmentTimes { readonly referenceMs: number; readonly candidateMs: number }
 
 /**
- * A round's paired gain: 1 − (weighted candidate tick time / weighted reference tick time) over the round's
- * segments, each weighted by its share of the workload. Positive means the candidate is faster.
+ * A round's paired gain: 1 − the weighted geometric mean of candidate time / reference time over the round's windows.
+ * Positive means the candidate is faster. Each window counts by its weight, not by how slow its ticks are, so a few
+ * very slow windows cannot decide the score.
  */
-export function roundGain(segments: readonly PairedSegment[]): number {
-  if (segments.length === 0) throw new RangeError("a round needs at least one segment");
-  let ref = 0, cand = 0;
-  for (const s of segments) { ref += s.weight * s.referenceMeanMs; cand += s.weight * s.candidateMeanMs; }
-  if (!(ref > 0)) throw new RangeError("reference time must be positive");
-  return 1 - cand / ref;
+export function roundGain(times: readonly SegmentTimes[], weights: readonly number[]): number {
+  if (times.length === 0 || times.length !== weights.length) throw new RangeError("a round needs one time per weighted window");
+  const total = weights.reduce((a, b) => a + b, 0);
+  return 1 - Math.exp(times.reduce((sum, t, i) => sum + weights[i]! * Math.log(t.candidateMs / t.referenceMs), 0) / total);
+}
+
+/** The evaluator's own bounds on a believable timing; nothing here can be set by a candidate. */
+export const TIMING_LIMITS = { mostFaster: 10, mostSlower: 10, unsteadyBase: 3 } as const;
+
+/** Why these rounds cannot be scored, or null: an unusable time, a window's median ratio beyond belief, or an unsteady base. */
+export function timingProblem(rounds: readonly (readonly SegmentTimes[])[]): string | null {
+  if (rounds.length === 0 || rounds[0]!.length === 0 || rounds.some(r => r.length !== rounds[0]!.length)) return "a round is missing windows";
+  if (rounds.some(r => r.some(t => !(Number.isFinite(t.referenceMs) && Number.isFinite(t.candidateMs) && t.referenceMs > 0 && t.candidateMs > 0)))) return "a time is not a positive finite number";
+  for (let i = 0; i < rounds[0]!.length; i++) {
+    const ratio = median(rounds.map(r => r[i]!.referenceMs / r[i]!.candidateMs));
+    if (ratio > TIMING_LIMITS.mostFaster) return `window ${i + 1} ran over ${TIMING_LIMITS.mostFaster} times faster than the base: a person must look at it`;
+    if (ratio < 1 / TIMING_LIMITS.mostSlower) return `window ${i + 1} ran over ${TIMING_LIMITS.mostSlower} times slower than the base`;
+  }
+  const base = rounds.map(r => r.reduce((sum, t) => sum + t.referenceMs, 0));
+  return Math.max(...base) > TIMING_LIMITS.unsteadyBase * median(base) ? "the base's own rounds are too uneven: the machine was too busy" : null;
+}
+
+/** The score: the median paired gain in percent, cut towards zero to whole steps of the noise bar. Higher is better. */
+export function scoreOf(gain: number, bar: number): number {
+  if (!(Number.isFinite(gain) && gain < 1)) throw new RangeError("the gain is not usable");
+  if (!(bar > 0 && bar < 0.5)) throw new RangeError("the noise bar must be a fraction above 0 and below 0.5, as noise reports it");
+  return Number((Math.trunc(gain / bar) * bar * 100).toFixed(4)) + 0;
 }
 
 /**

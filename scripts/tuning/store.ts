@@ -12,7 +12,7 @@
 //   writes through a link and no reader sees a partial file;
 // - every final component is opened without following links, and a file read must be a plain file owned by the
 //   harness's user.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 
@@ -183,4 +183,46 @@ export function storeWrite(root: string, file: string, data: string | Uint8Array
 export function storeWriteOnce(root: string, file: string, data: string | Uint8Array, options: StoreOptions = {}): boolean {
   const tmp = stage(root, file, data, options);
   try { linkSync(tmp, file); return true; } catch (e: any) { if (e.code === "EEXIST") return false; throw e; } finally { unlinkSync(tmp); }
+}
+
+// ---- workload sets ------------------------------------------------------------------------------------------------
+// A set is one folder regen wrote: scenarios, saved states and references, and set.json, which lists the SHA-256 of
+// every other file. The SHA-256 of set.json therefore names the whole set, seeds and inputs included. Every command is
+// given that digest, and every file is checked as it is read, so nothing in a set can change unnoticed.
+const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+export interface SetFiles<T> { readonly contents: T; readonly sha256: string; read(name: string): Buffer }
+
+/** Collects a set's files as they are written; finish writes set.json last and returns the digest naming the set. */
+export function writeSet(root: string, dir: string): { write(name: string, data: string | Uint8Array): void; finish(contents: object): string } {
+  const files: Record<string, string> = {};
+  return {
+    write: (name, data) => {
+      const bytes = typeof data === "string" ? Buffer.from(data) : data;
+      storeWrite(root, join(dir, name), bytes);
+      files[name] = sha256Hex(bytes);
+    },
+    finish: contents => {
+      const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : 1));
+      const bytes = Buffer.from(JSON.stringify({ ...contents, files: sorted }, null, 1));
+      storeWrite(root, join(dir, "set.json"), bytes);
+      return sha256Hex(bytes);
+    },
+  };
+}
+
+/** Open a set only when its set.json has the digest expected, and read only files it lists, with the bytes it lists. */
+export function openSet<T>(root: string, dir: string, expected: string): SetFiles<T> {
+  if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error("the set's expected SHA-256 must be 64 lower-case hex characters");
+  const file = join(dir, "set.json");
+  if (!storeHas(root, file)) throw new Error(`no workload set at ${dir}: run regen at that commit first`);
+  const bytes = storeRead(root, file), actual = sha256Hex(bytes);
+  if (actual !== expected) throw new Error(`the stored set has digest ${actual}, not the expected ${expected}; refusing to use it`);
+  const { files, ...contents } = JSON.parse(bytes.toString("utf8")) as { files: Record<string, string> };
+  return { contents: contents as T, sha256: actual, read: name => {
+    if (!Object.hasOwn(files, name)) throw new Error(`the stored set has no file ${name}`);
+    const data = storeRead(root, join(dir, name));
+    if (sha256Hex(data) !== files[name]) throw new Error(`stored file ${name} is not the one regen wrote; refusing to use it`);
+    return data;
+  } };
 }

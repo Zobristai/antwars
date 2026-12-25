@@ -26,10 +26,10 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 describe("local noise participants", () => {
   for (const form of [["--local=3"], ["--local", "3"]]) {
     it(`are started as participants, not coordinators, with ${form.join(" ")}`, () => {
-      const { values } = parse(["noise", "--base=410ad39", ...form, "--rounds", "2", "--whole", "--session=old", "--store=/elsewhere"]);
+      const { values } = parse(["noise", "--base=410ad39", ...form, "--rounds", "2", "--held-out", "--session=old", "--store=/elsewhere"]);
       const child = parse(participantArgs(values, "noise", { session: "s", participant: "local-2", expect: 3, store: "/store" }));
       expect(child.positionals).toEqual(["noise"]);
-      expect(child.values).toEqual({ base: "410ad39", rounds: "2", whole: true, session: "s", participant: "local-2", expect: "3", store: "/store" });
+      expect(child.values).toEqual({ base: "410ad39", rounds: "2", "held-out": true, session: "s", participant: "local-2", expect: "3", store: "/store" });
       expect(child.values.local).toBeUndefined();
     });
   }

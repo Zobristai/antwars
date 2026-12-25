@@ -1,38 +1,39 @@
-// Simulator tuning harness. Run from the repository root (see docs/tuning-harness.md):
-//   npm run tune -- <command> [options]        (or: node --import ./src/ts-resolve.mjs scripts/tuning/harness.ts …)
-// Commands: regen, exact, time, noise, profile, test. Every command reads and writes the shared store given by
+// Simulator tuning harness. Run from anywhere (see docs/tuning-harness.md):
+//   node --disable-sigusr1 <checkout>/scripts/tuning/harness.ts <command> [options]     (npm run tune -- <command> …)
+// Commands: regen, exact, time, noise, score, profile, test. Every command reads and writes the shared store given by
 // --store <dir> or the ANTWARS_TUNING_STORE environment variable; nothing is written inside the checkout.
-// Commits are any commit-ish of this checkout; --patch / --reference-patch apply a patch file on top, only when its
-// SHA-256 equals --patch-sha256 / --reference-patch-sha256. Each tree runs from a private copy that is removed on exit,
-// and workers read and write only private files: the harness moves data in and out of the store (see store.ts).
+// score is the evaluator of a hill climb: it prints one line, NANOCLIMB_SCORE=<number>, or fails and prints nothing.
+// A tree whose speed or exactness is judged runs only in a separate, locked-down process (isolate.ts); this process
+// holds the clock, the references and the verdict and never imports it.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { cpus, hostname, loadavg } from "node:os";
+import { cpus, loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { overlay, readCandidate, refuseOverlap } from "./candidate.ts";
+import { endWithHarness, pairedRound, playExact, productionFlags, Rejected, STREAMS, timedDigest, type Digests, type Play, type Scenario, type TimedPlay } from "./isolate.ts";
 import { participantArgs, participate } from "./noise.ts";
 import { HARNESS_OPTIONS } from "./options.ts";
 import { functionTimes, type CpuProfile } from "./profile.ts";
-import { median, noiseBar, repetitionsFor, roundGain, sideOrder, type PairedSegment } from "./stats.ts";
-import { openStore, storeHas, storeRead, storeReadText, storeWrite } from "./store.ts";
+import { median, noiseBar, repetitionsFor, roundGain, scoreOf, timingProblem, type SegmentTimes } from "./stats.ts";
+import { openSet, openStore, storeWrite, writeSet, type SetFiles } from "./store.ts";
 import { materialise, privateDir, resolveCommit, type PatchInput, type Tree } from "./trees.ts";
-import type { WorkerJob } from "./worker.ts";
+import type { Grown, GrowJob, GrownWindow, ProfileJob } from "./worker.ts";
+import { resolveSet, WORKLOAD, type ScenarioSpec, type SetName, type WorkloadSpec } from "./workload.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
-const WORKER = join(ROOT, "scripts", "tuning", "worker.ts");
-/** The scoped simulator tests: simulation goldens, advance/step agreement, grid, combat, and every replay/recording test. */
+/** The scoped simulator tests: simulation goldens, advance/step agreement, grid, combat, four colonies, flyers, and every replay/recording test. */
 export const SCOPED_TESTS = ["test/sim/golden.test.ts", "test/sim/advance.test.ts", "test/sim/grid-tracker.test.ts", "test/sim/combat.test.ts",
+  "test/sim/four-colony.test.ts", "test/sim/flyer-replay.test.ts",
   "test/replays/recording-goldens.test.ts", "test/replays/recording.test.ts", "test/replays/pre-compression-replays.test.ts",
   "test/replays/corrected-recordings.test.ts", "test/replays/recordings-across-change.test.ts"];
-export const DEFAULT_ROUNDS = 8;
-/** Saved states per scenario that regen writes by default: at 0, ¼, ½ and ¾ of each full match. */
-export const DEFAULT_CHECKPOINTS = 4;
-/** Ticks timed from each saved state by default. */
-export const DEFAULT_WINDOW = 200;
+export const DEFAULT_ROUNDS = 6;
 
 const { positionals, values: o } = parseArgs({ allowPositionals: true, options: HARNESS_OPTIONS });
 const command = positionals[0];
+// SIGUSR1 opens Node's debugger, which would let a process of the same user run code in this one.
+if (!process.execArgv.includes("--disable-sigusr1")) throw new Error("start the harness with node --disable-sigusr1 (npm run tune does)");
 const storeArg = o.store ?? process.env.ANTWARS_TUNING_STORE;
 if (storeArg === undefined) throw new Error("give the shared store with --store <dir> or ANTWARS_TUNING_STORE");
 // Refused before any read or write unless this user owns it and nobody else can write to it (see store.ts).
@@ -45,72 +46,67 @@ const int = (v: string | undefined, fallback: number, name: string): number => {
 const required = (v: string | undefined, name: string): string => { if (v === undefined) throw new Error(`--${name} is required`); return v; };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
-const host = () => ({ hostname: hostname(), cpus: cpus().length, cpuModel: cpus()[0]?.model ?? null, loadavg: loadavg() });
-const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+const host = () => ({ cpus: cpus().length, cpuModel: cpus()[0]?.model ?? null, loadavg: loadavg() });
 /** A path in this process's private working directory. */
 let work: string | undefined;
 const privatePath = (name: string) => join(work ??= privateDir(), name);
+function writeRun(kind: string, report: unknown): string {
+  const file = join(STORE, "runs", `${kind}-${stamp()}-${randomUUID().slice(0, 8)}.json`);
+  storeWrite(STORE, file, JSON.stringify(report, null, 2));
+  return file;
+}
 
-// ---- workload ----------------------------------------------------------------------------------------------------
-interface Scenario { readonly id: string; readonly map: string; readonly seed: number; readonly weight: number; readonly loaded: Record<string, unknown> }
-interface Workload {
-  readonly commit: string; readonly source: string; readonly seedsPerMap: number; readonly horizon: string; readonly paths: readonly ("advance" | "step")[];
-  readonly scenarios: readonly Scenario[]; readonly checkpoints: Record<string, readonly number[]>;
+// ---- trees --------------------------------------------------------------------------------------------------------
+function candidatePatch(): PatchInput | undefined {
+  if (o.patch === undefined) { if (o["patch-sha256"] !== undefined) throw new Error("--patch-sha256 needs --patch"); return undefined; }
+  return { path: o.patch, sha256: required(o["patch-sha256"], "patch-sha256") };
 }
-const workloadFile = (commit: string) => join(STORE, "workloads", `${commit}.json`);
-function loadWorkload(commit: string): Workload {
-  const file = workloadFile(commit);
-  if (!storeHas(STORE, file)) throw new Error(`no workload for ${commit}: run regen --commit ${commit} first`);
-  return JSON.parse(storeReadText(STORE, file)) as Workload;
+const describeTree = (t: Tree) => ({ commit: t.commit, patchDigest: t.patchDigest });
+interface Candidate { readonly tree: Tree; readonly describe: object }
+/** A climb's candidate: the editable files of a working copy over the base commit (candidate.ts). */
+function candidateFromDir(base: string, dir: string): Candidate {
+  refuseOverlap(dir, [ROOT, STORE]);
+  const files = readCandidate(dir), tree = materialise(ROOT, base);
+  // Checked against the base's own files, so nothing in the candidate can widen the check.
+  const { changed, digest } = overlay(tree, files);
+  return { tree, describe: { base: tree.commit, editableFilesSha256: digest, changed } };
 }
-const checkpointFile = (commit: string, scenario: string, tick: number) => join(STORE, "checkpoints", commit, scenario, `${tick}.json`);
-/** A private copy of a saved state, made once per process, so workers never read the store. */
-const privateStates = new Map<string, string>();
-function privateCheckpoint(storeFile: string): string {
-  let copy = privateStates.get(storeFile);
-  if (copy === undefined) {
-    copy = privatePath(`state-${randomUUID()}.json`);
-    writeFileSync(copy, storeRead(STORE, storeFile), { flag: "wx" });
-    privateStates.set(storeFile, copy);
+/** The tree to judge: --candidate-dir, or --candidate with an optional patch. */
+function candidate(base: string): Candidate {
+  if (o["candidate-dir"] !== undefined) {
+    if (o.candidate !== undefined || o.patch !== undefined) throw new Error("give --candidate-dir or --candidate, not both");
+    return candidateFromDir(base, o["candidate-dir"]);
   }
-  return copy;
-}
-function selectScenarios(w: Workload): readonly Scenario[] {
-  if (o.scenarios === undefined) return w.scenarios;
-  const ids = o.scenarios.split(","), chosen = w.scenarios.filter(s => ids.includes(s.id));
-  if (chosen.length !== ids.length) throw new Error(`unknown scenario in --scenarios; known: ${w.scenarios.map(s => s.id).join(", ")}`);
-  return chosen;
+  const tree = materialise(ROOT, required(o.candidate, "candidate"), candidatePatch());
+  return { tree, describe: describeTree(tree) };
 }
 
-// ---- worker processes -------------------------------------------------------------------------------------------
-/** The node flags production starts the game server with (the tree's npm start), so timing sees the same heap settings. */
-function productionFlags(tree: Tree): string[] {
-  const pkg = JSON.parse(readFileSync(join(tree.dir, "package.json"), "utf8")) as { scripts?: { start?: string } };
-  return (pkg.scripts?.start ?? "").split(" ").filter(a => a.startsWith("--max-"));
+// ---- workload sets ------------------------------------------------------------------------------------------------
+type Path = "advance" | "step";
+const PATHS: readonly Path[] = ["advance", "step"];
+interface Window extends GrownWindow { readonly timedSha256: string | null }
+interface SetScenario extends Omit<Grown, "windows"> { readonly id: string; readonly source: ScenarioSpec["source"]; readonly windows: readonly Window[]; readonly whole: boolean }
+interface SetContents { readonly commit: string; readonly set: SetName; readonly createdAt: string; readonly scenarios: readonly SetScenario[] }
+interface OpenSet { readonly files: SetFiles<SetContents>; readonly scenarios: readonly SetScenario[] }
+const setDir = (commit: string, set: SetName) => join(STORE, "sets", commit, set);
+const stateName = (id: string, tick: number) => `states/${id}/${tick}.json`;
+const referenceName = (id: string, w: { startTick: number; ticks: number } | null, path: Path) => `references/${id}/${w === null ? "whole" : `${w.startTick}-${w.ticks}`}-${path}.json`;
+
+function openWorkload(commit: string, set: SetName): OpenSet {
+  const files = openSet<SetContents>(STORE, setDir(commit, set), required(o["reference-sha256"], "reference-sha256").toLowerCase());
+  if (files.contents.commit !== commit || files.contents.set !== set) throw new Error("the stored set is for another commit or purpose");
+  const ids = o.scenarios?.split(","), scenarios = files.contents.scenarios.filter(s => ids === undefined || ids.includes(s.id));
+  if (ids !== undefined && scenarios.length !== ids.length) throw new Error(`unknown scenario in --scenarios; known: ${files.contents.scenarios.map(s => s.id).join(", ")}`);
+  return { files, scenarios };
 }
-function workerArgs(tree: Tree, job: Omit<WorkerJob, "tree">): string[] {
-  return [...productionFlags(tree), "--import", join(tree.dir, "src", "ts-resolve.mjs"), WORKER, JSON.stringify({ ...job, tree: tree.dir })];
+function playOf(files: SetFiles<SetContents>, id: string, w: { startTick: number; ticks: number } | null): Play {
+  const scenario = JSON.parse(files.read(`scenarios/${id}.json`).toString("utf8")) as Scenario;
+  return { scenario, startTick: w?.startTick ?? 0, ticks: w?.ticks ?? null, state: w === null || w.startTick === 0 ? null : files.read(stateName(id, w.startTick)) };
 }
-function parseLast(stdout: string, what: string): any {
-  const line = stdout.trim().split("\n").at(-1);
-  if (line === undefined || line === "") throw new Error(`${what} printed nothing`);
-  return JSON.parse(line);
-}
-function runWorker(tree: Tree, job: Omit<WorkerJob, "tree">): any {
-  const r = spawnSync(process.execPath, workerArgs(tree, job), { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, NODE_OPTIONS: "" } });
-  if (r.status !== 0) throw new Error(`worker failed (${tree.key}, ${JSON.stringify(job)}): ${r.stderr.slice(-2000)}`);
-  return parseLast(r.stdout, "worker");
-}
-function runWorkerAsync(tree: Tree, job: Omit<WorkerJob, "tree">, signal?: AbortSignal): Promise<any> {
-  return new Promise((done, fail) => {
-    const child = spawn(process.execPath, workerArgs(tree, job), { cwd: ROOT, env: { ...process.env, NODE_OPTIONS: "" }, signal });
-    child.on("error", fail);
-    let out = "", err = "";
-    child.stdout.on("data", d => { out += d; });
-    child.stderr.on("data", d => { err += d; });
-    child.on("close", code => { if (code === 0) { try { done(parseLast(out, "worker")); } catch (e) { fail(e); } } else fail(new Error(`worker failed (${tree.key}): ${err.slice(-2000)}`)); });
-  });
-}
+/** What every report says about each window it used. */
+const describeWindows = (scenarios: readonly SetScenario[]) => scenarios.flatMap(s => s.windows.map(w => ({ scenario: s.id, map: s.map, seed: s.seed, colonies: s.colonies, seats: s.seats,
+  fromTick: w.startTick, exactTicks: w.ticks, timedTicks: w.timed, weight: w.weight, ...(w.warmup ? { warmup: true } : {}), ...w.population })));
+
 async function pool<T>(jobs: readonly (() => Promise<T>)[], width: number): Promise<T[]> {
   const results: T[] = Array.from({ length: jobs.length });
   let next = 0;
@@ -120,215 +116,204 @@ async function pool<T>(jobs: readonly (() => Promise<T>)[], width: number): Prom
   return results;
 }
 const defaultJobs = () => int(o.jobs, Math.max(1, cpus().length - 1), "jobs");
-function patchInput(path: string | undefined, digest: string | undefined, flag: string): PatchInput | undefined {
-  if (path === undefined) { if (digest !== undefined) throw new Error(`--${flag}-sha256 needs --${flag}`); return undefined; }
-  return { path, sha256: required(digest, `${flag}-sha256`) };
-}
-const tree = (ref: string, patch?: PatchInput) => materialise(ROOT, ref, patch);
-const candidatePatch = () => patchInput(o.patch, o["patch-sha256"], "patch");
-const referencePatch = () => patchInput(o["reference-patch"], o["reference-patch-sha256"], "reference-patch");
 
-// ---- exactness --------------------------------------------------------------------------------------------------
-const STREAMS = ["state", "events", "results", "recorded"] as const;
-const horizonDir = (ticks?: number) => (ticks === undefined ? "full" : `ticks-${ticks}`);
-function referenceFile(commit: string, path: string, scenario: string, ticks?: number) {
-  return join(STORE, "references", commit, horizonDir(ticks), path, `${scenario}.json`);
-}
-/**
- * The SHA-256 naming one reference set: the workload file's bytes and every reference digest file of its scenarios and
- * paths at one horizon. regen prints it; exact requires it and refuses a store whose references do not match.
- */
-function referenceSetDigest(workloadBytes: Uint8Array, entries: readonly { path: string; scenario: string; bytes: Uint8Array }[]): string {
-  const lines = entries.map(e => `${e.path} ${e.scenario} ${sha256(e.bytes)}\n`).sort();
-  return sha256(`workload ${sha256(workloadBytes)}\n${lines.join("")}`);
-}
-/** Play one scenario on one path in a worker, writing only private files; returns its digests and any saved states. */
-async function playDigests(t: Tree, s: Scenario, path: string, ticks: number | undefined, states: readonly number[]) {
-  const out = privatePath(`digests-${randomUUID()}.json`), checkpointDir = privatePath(`states-${randomUUID()}`);
-  await runWorkerAsync(t, { mode: "exact", map: s.map, seed: s.seed, path: path as "advance" | "step", ticks, out, checkpointsAt: states, checkpointDir });
-  const saved = states.filter(tick => existsSync(join(checkpointDir, `${tick}.json`))).map(tick => ({ tick, bytes: readFileSync(join(checkpointDir, `${tick}.json`)) }));
-  return { bytes: readFileSync(out), saved };
-}
-const longestFirst = (scenarios: readonly Scenario[]) => [...scenarios].sort((a, b) => (b.loaded.matchTicks as number) - (a.loaded.matchTicks as number));
-function compareDigests(ref: any, cand: any): { readonly match: boolean; readonly firstDifference: { readonly tick: number; readonly streams: string[] } | null } {
-  const same = STREAMS.every(s => ref.final[s] === cand.final[s]) && ref.ticks === cand.ticks && ref.endTick === cand.endTick && ref.result === cand.result;
-  if (same) return { match: true, firstDifference: null };
-  const n = Math.max(ref.ticks, cand.ticks);
-  for (let i = 0; i < n; i++) {
-    const streams = STREAMS.filter(s => ref.perTick[s][i] !== cand.perTick[s][i]);
-    if (streams.length > 0) return { match: false, firstDifference: { tick: (ref.loaded.tick as number) + i + 1, streams } };
-  }
-  return { match: false, firstDifference: { tick: Math.min(ref.endTick, cand.endTick), streams: ["result"] } };
-}
-
-// ---- paired timing ------------------------------------------------------------------------------------------------
-interface Segment { readonly scenario: Scenario; readonly weight: number; readonly checkpoint?: string; readonly startTick: number; readonly ticks?: number }
-function segments(w: Workload, scenarios: readonly Scenario[], window: number | undefined, cap: number | undefined): Segment[] {
-  if (window === undefined) return scenarios.map(s => ({ scenario: s, weight: s.weight, startTick: 0, ticks: cap }));
-  return scenarios.flatMap(s => {
-    const at = w.checkpoints[s.id];
-    if (at === undefined || at.length === 0) throw new Error(`--window needs checkpoints: run regen --commit ${w.commit} --checkpoints <k>`);
-    return at.map(tick => ({ scenario: s, weight: s.weight / at.length, startTick: tick, ticks: window,
-      ...(tick === 0 ? {} : { checkpoint: checkpointFile(w.commit, s.id, tick) }) }));
+/** Run a trusted worker.ts job on a tree and return the JSON it prints. */
+function runWorker<T>(tree: Tree, job: GrowJob | ProfileJob): Promise<T> {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, [...productionFlags(tree), "--max-old-space-size=8192", "--import", join(tree.dir, "src", "ts-resolve.mjs"), join(ROOT, "scripts", "tuning", "worker.ts"), JSON.stringify(job)],
+      { cwd: ROOT, env: { ...process.env, NODE_OPTIONS: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    endWithHarness(child);
+    let out = "", err = "";
+    child.on("error", fail);
+    child.stdout.on("data", d => { out += d; });
+    child.stderr.on("data", d => { err += d; });
+    child.on("close", code => { if (code === 0) done(JSON.parse(out) as T); else fail(new Error(`worker failed (${tree.key}): ${err.slice(-2000)}`)); });
   });
 }
-interface PairedTiming {
-  readonly rounds: number; readonly segments: number; readonly window: number | null; readonly roundGains: readonly number[]; readonly medianPairedGain: number;
-  readonly perSegment: Record<string, { reference: unknown; candidate: unknown }>; readonly slowSegments: readonly unknown[]; readonly loaded: Record<string, unknown>; readonly wallMs: number;
-}
-/** The worker's segment list, with every saved state read from a private copy. */
-const segmentJobs = (segs: readonly Segment[]) => segs.map(seg => ({ map: seg.scenario.map, seed: seg.scenario.seed, ticks: seg.ticks,
-  checkpoint: seg.checkpoint === undefined ? undefined : privateCheckpoint(seg.checkpoint) }));
-function pairedTiming(reference: Tree, candidate: Tree, w: Workload, rounds: number, window: number | undefined, label: string): PairedTiming {
-  const segs = segments(w, selectScenarios(w), window, tickCap()), jobs = segmentJobs(segs), t0 = Date.now();
-  const gains: number[] = [], loaded: Record<string, unknown> = {};
-  const runs: Record<string, { reference: any[]; candidate: any[] }> = {};
-  for (let r = 0; r < rounds; r++) {
-    const paired: PairedSegment[] = [];
-    // Each side's whole round runs in one fresh process; the side that goes first alternates by round.
-    const means = { reference: [] as number[], candidate: [] as number[] };
-    for (const side of sideOrder(r)) {
-      const t = side === "reference" ? reference : candidate;
-      const out = runWorker(t, { mode: "time", segments: jobs });
-      (out.runs as any[]).forEach((run, i) => {
-        const seg = segs[i]!;
-        means[side][i] = run.meanMs;
-        loaded[`${seg.scenario.id}@${seg.startTick}`] = run.loaded;
-        (runs[`${seg.scenario.id}@${seg.startTick}`] ??= { reference: [], candidate: [] })[side].push(run);
-      });
+
+// ---- exactness and timing -----------------------------------------------------------------------------------------
+interface ExactJob { readonly id: string; readonly window: Window | null; readonly path: Path }
+/** Play every window (and whole match the set has) on the candidate, and compare each stream after each tick. */
+async function exactRuns(tree: Tree, w: OpenSet, paths: readonly Path[], stopAtFirst: boolean) {
+  const jobs: ExactJob[] = w.scenarios.flatMap(s => paths.flatMap(path => [...s.windows.map(window => ({ id: s.id, window, path })), ...(s.whole ? [{ id: s.id, window: null, path }] : [])]));
+  // The longest first, so the last ones to finish are short.
+  const length = (j: ExactJob) => j.window?.ticks ?? Infinity;
+  jobs.sort((a, b) => length(b) - length(a) || 0);
+  let stopped = false;
+  const results = await pool(jobs.map(j => async () => {
+    if (stopped) return null;
+    const reference = JSON.parse(w.files.read(referenceName(j.id, j.window, j.path)).toString("utf8")) as Digests;
+    const run = { scenario: j.id, path: j.path, fromTick: j.window?.startTick ?? 0, ticks: reference.ticks };
+    try {
+      await playExact(tree, "candidate", playOf(w.files, j.id, j.window), j.path, reference, j.window === null ? 6 * 3_600_000 : undefined);
+      return { ...run, match: true };
+    } catch (error) {
+      if (!(error instanceof Rejected)) throw error;
+      stopped = stopAtFirst;
+      return { ...run, match: false, difference: error.message };
     }
-    segs.forEach((seg, i) => paired.push({ weight: seg.weight, referenceMeanMs: means.reference[i]!, candidateMeanMs: means.candidate[i]! }));
-    gains.push(roundGain(paired));
-    console.error(`${label} round ${r + 1}/${rounds}: paired gain ${(gains.at(-1)! * 100).toFixed(2)}%`);
-  }
-  const side = (list: any[]) => ({ meanMs: median(list.map(x => x.meanMs)), tickMedianMs: median(list.map(x => x.tick.median)),
-    tickP99Ms: median(list.map(x => x.tick.p99)), tickMaxMs: median(list.map(x => x.tick.max)), gcTotalMs: median(list.map(x => x.gc.totalMs)),
-    slowTicks: median(list.map(x => x.slowTicks)), ticks: list[0].ticks, result: list[0].result, peakAnts: list[0].peakAnts });
-  const perSegment = Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, { reference: side(v.reference), candidate: side(v.candidate) }]));
-  // Segments whose reference runs had ticks over the slow-tick limit: the redesign point-rest stretches.
-  const slowSegments = Object.entries(perSegment).filter(([, v]) => v.reference.slowTicks > 0).map(([k, v]) => ({ segment: k, slowTicks: v.reference.slowTicks, meanMs: v.reference.meanMs }));
-  return { rounds, segments: segs.length, window: window ?? null, roundGains: gains, medianPairedGain: median(gains), perSegment, slowSegments, loaded, wallMs: Date.now() - t0 };
-}
-function writeRun(kind: string, report: unknown): string {
-  const file = join(STORE, "runs", `${kind}-${stamp()}-${randomUUID().slice(0, 8)}.json`);
-  storeWrite(STORE, file, JSON.stringify(report, null, 2));
-  return file;
-}
-const describeTree = (t: Tree) => ({ commit: t.commit, patchDigest: t.patchDigest });
-/** --ticks: stop each run after this many ticks instead of the full match (smoke runs; stated in every report). */
-/** Ticks timed from each saved state: --window, else DEFAULT_WINDOW when the workload has saved states; --whole times whole matches. */
-function windowFor(w: Workload): number | undefined {
-  if (o.whole === true) return undefined;
-  if (o.window !== undefined) return int(o.window, 0, "window");
-  return Object.values(w.checkpoints).some(c => c.length > 0) ? DEFAULT_WINDOW : undefined;
-}
-const tickCap = () => (o.ticks === undefined ? undefined : int(o.ticks, 0, "ticks"));
-function horizonText(w: Workload, window: number | undefined): string {
-  if (window !== undefined) return `${window} ticks from each of the workload's checkpoints`;
-  return tickCap() === undefined ? w.horizon : `the first ${tickCap()} ticks of each match`;
+  }), defaultJobs());
+  return results.filter(r => r !== null);
 }
 
-// ---- noise check ----------------------------------------------------------------------------------------------
+interface Timing { readonly rounds: number; readonly roundGains: readonly number[]; readonly medianPairedGain: number; readonly windows: readonly { readonly window: string; readonly medianGain: number }[]; readonly wallMs: number }
+/** The timed windows of a set, with what each reply must hash to, and the untimed warm-up. */
+function timedPlays(w: OpenSet): { warmup: TimedPlay; windows: readonly (TimedPlay & { weight: number })[] } {
+  const all = w.scenarios.flatMap(s => s.windows.filter(x => x.timed > 0).map(x => ({ name: `${s.id}@${x.startTick}`, weight: x.weight, warm: x.warmup === true,
+    sha256: x.timedSha256!, play: playOf(w.files, s.id, { startTick: x.startTick, ticks: x.timed }) })));
+  const windows = all.filter(x => !x.warm);
+  if (windows.length === 0) throw new Error("nothing to time in these scenarios");
+  // A set without a warm-up window of its own warms up on its first one, which it then times again.
+  return { warmup: all.find(x => x.warm) ?? windows[0]!, windows };
+}
+async function pairedTiming(reference: Tree, cand: Tree, plays: ReturnType<typeof timedPlays>, rounds: number, label: string): Promise<Timing> {
+  const { warmup, windows } = plays, weights = windows.map(x => x.weight), done: SegmentTimes[][] = [], t0 = Date.now();
+  if (rounds < 1) throw new Error("--rounds must be at least 1");
+  for (let r = 0; r < rounds; r++) {
+    done.push(await pairedRound(reference, cand, warmup, windows, r));
+    console.error(`${label} round ${r + 1}/${rounds}: paired gain ${(roundGain(done.at(-1)!, weights) * 100).toFixed(2)}%`);
+  }
+  const problem = timingProblem(done);
+  if (problem !== null) throw new Rejected(`these timings cannot be scored: ${problem}`);
+  const gains = done.map(times => roundGain(times, weights)), per = (i: number, side: "referenceMs" | "candidateMs") => median(done.map(r => r[i]![side])) / windows[i]!.play.ticks!;
+  return { rounds, roundGains: gains, medianPairedGain: median(gains), wallMs: Date.now() - t0,
+    windows: windows.map((x, i) => ({ window: x.name, weight: x.weight, ticks: x.play.ticks, referenceMsPerTick: per(i, "referenceMs"), candidateMsPerTick: per(i, "candidateMs"),
+      medianGain: 1 - median(done.map(r => r[i]!.candidateMs / r[i]!.referenceMs)) })) };
+}
+
+// ---- noise check --------------------------------------------------------------------------------------------------
 async function noise(): Promise<void> {
-  const baseRef = required(o.base, "base"), w = loadWorkload(resolveCommit(ROOT, baseRef));
-  const session = required(o.session, "session"), me = required(o.participant, "participant"), expect = int(o.expect, 3, "expect");
-  const waitMs = int(o.wait, 600, "wait") * 1000, finishMs = int(o["finish-wait"], 172_800, "finish-wait") * 1000;
-  const rounds = int(o.rounds, DEFAULT_ROUNDS, "rounds"), window = windowFor(w), dir = join(STORE, "noise", session);
-  let base: Tree | undefined, admittedCount = 0;
-  const timings: PairedTiming[] = [];
-  const outcome = await participate({ root: STORE, dir, me, expect, waitMs, finishMs,
-    prepare: list => { admittedCount = list.length; base = tree(baseRef); },
+  const base = materialise(ROOT, required(o.base, "base")), plays = timedPlays(openWorkload(base.commit, "scored"));
+  const session = required(o.session, "session"), me = required(o.participant, "participant"), expect = int(o.expect, 1, "expect");
+  const waitMs = int(o.wait, 600, "wait") * 1000, finishMs = int(o["finish-wait"], 172_800, "finish-wait") * 1000, rounds = int(o.rounds, DEFAULT_ROUNDS, "rounds");
+  let admittedCount = 0;
+  const timings: Timing[] = [], before = host();
+  const outcome = await participate({ root: STORE, dir: join(STORE, "noise", session), me, expect, waitMs, finishMs,
+    prepare: list => { admittedCount = list.length; },
     measure: async () => {
       const repetitions = repetitionsFor(admittedCount);
-      for (let i = 0; i < repetitions; i++) timings.push(pairedTiming(base!, base!, w, rounds, window, `noise ${me} repetition ${i + 1}/${repetitions}`));
-      return { participant: me, medians: timings.map(t => t.medianPairedGain), loaded: timings[0]!.loaded, roundGains: timings.map(t => t.roundGains) };
+      for (let i = 0; i < repetitions; i++) timings.push(await pairedTiming(base, base, plays, rounds, `noise ${me} repetition ${i + 1}/${repetitions}`));
+      return { participant: me, medians: timings.map(t => t.medianPairedGain) };
     },
-    // The same work as one side of a measured round, repeated until every participant has finished.
-    load: signal => runWorkerAsync(base!, { mode: "time", segments: segmentJobs(segments(w, selectScenarios(w), window, tickCap())) }, signal),
+    // The same work as a measured round, repeated until every participant has finished.
+    load: async signal => { await pairedRound(base, base, plays.warmup, plays.windows, 0, signal); },
   });
   if ("refused" in outcome) { print({ session, participant: me, ...outcome }); process.exitCode = 1; return; }
-  const all = outcome.results as { participant: string; medians: number[] }[];
-  const verdict = noiseBar(all.flatMap(r => r.medians));
-  const report = { session, participant: me, base: describeTree(base!), host: host(), admitted: outcome.admitted, expected: expect, waitLimitS: waitMs / 1000,
-    waitedS: outcome.waitedMs / 1000, repetitionsPerParticipant: timings.length, rounds, window: window ?? null, horizon: horizonText(w, window),
-    participantMedians: Object.fromEntries(all.map(r => [r.participant, r.medians])), ...verdict, loaded: timings[0]!.loaded,
-    myRunWallMs: timings.map(t => t.wallMs), heldLoadAfterFinishS: outcome.heldLoadMs / 1000 };
+  const all = outcome.results as { participant: string; medians: number[] }[], verdict = noiseBar(all.flatMap(r => r.medians));
+  const report = { session, participant: me, base: describeTree(base), host: { before, after: host() }, admitted: outcome.admitted, expected: expect, waitedS: outcome.waitedMs / 1000,
+    repetitionsPerParticipant: timings.length, rounds, participantMedians: Object.fromEntries(all.map(r => [r.participant, r.medians])), ...verdict,
+    roundGains: timings.map(t => t.roundGains), wallMs: timings.map(t => t.wallMs), windows: timings[0]!.windows, heldLoadAfterFinishS: outcome.heldLoadMs / 1000 };
   writeRun(`noise-${session}-${me}`, report);
   print(report);
 }
 
-// ---- commands ---------------------------------------------------------------------------------------------------
+// ---- regen --------------------------------------------------------------------------------------------------------
+function readSpec(): WorkloadSpec { return o.spec === undefined ? WORKLOAD : JSON.parse(readFileSync(o.spec, "utf8")) as WorkloadSpec; }
+/** Play each scenario once at the base commit, save its windows, and record what every later play must reproduce. */
+async function regenSet(trusted: Tree, isolated: Tree, set: SetName, specs: readonly ScenarioSpec[], step: number): Promise<object> {
+  const files = writeSet(STORE, setDir(trusted.commit, set)), t0 = Date.now(), width = defaultJobs();
+  const grown = await pool(specs.map(spec => async () => {
+    const out = privatePath(`grown-${randomUUID()}`), record = spec.source.kind === "match" ? join(required(o.matches, "matches"), `${spec.source.match}.json`) : undefined;
+    if (record !== undefined && !existsSync(record)) throw new Error(`no record file for ${spec.id}: download https://antwars.ai/matches/<match id> to <match id>.json in --matches`);
+    const g = await runWorker<Grown>(trusted, { mode: "grow", tree: trusted.dir, spec, step, out, ...(record === undefined ? {} : { record }) });
+    console.error(`${set}: played ${spec.id} to tick ${g.playedTicks} (${Math.round((Date.now() - t0) / 1000)} s)`);
+    return { spec, out, g };
+  }), width);
+  const jobs: (() => Promise<void>)[] = [], timed = new Map<string, string>();
+  for (const { spec, out, g } of grown) {
+    const scenarioBytes = readFileSync(join(out, "scenario.json")), scenario = JSON.parse(scenarioBytes.toString("utf8")) as Scenario;
+    files.write(`scenarios/${spec.id}.json`, scenarioBytes);
+    for (const w of g.windows) {
+      const state = w.startTick === 0 ? null : readFileSync(join(out, `${w.startTick}.json`));
+      if (state !== null) files.write(stateName(spec.id, w.startTick), state);
+      for (const path of PATHS) jobs.push(async () => {
+        const played = await playExact(isolated, "base", { scenario, startTick: w.startTick, state, ticks: w.ticks }, path);
+        // The isolated play must end exactly where the trusted one, checked against the uninterrupted match, did.
+        if (played.ticks !== w.ticks || played.streams.state.at(-1) !== w.endStateSha256.slice(0, 32)) throw new Error(`${spec.id} plays differently in the isolated process from tick ${w.startTick}`);
+        files.write(referenceName(spec.id, w, path), JSON.stringify(played));
+      });
+      if (w.timed > 0) jobs.push(async () => { timed.set(`${spec.id}@${w.startTick}`, await timedDigest(isolated, { scenario, startTick: w.startTick, state, ticks: w.timed })); });
+    }
+    // Whole matches on both tick paths are for the final check of a climb's winner only.
+    if (set === "held-out" && spec.source.kind === "match") for (const path of PATHS) jobs.push(async () => {
+      files.write(referenceName(spec.id, null, path), JSON.stringify(await playExact(isolated, "base", { scenario, startTick: 0, state: null, ticks: null }, path, undefined, 6 * 3_600_000)));
+    });
+  }
+  await pool(jobs, width);
+  const scenarios = grown.map(({ spec, g }): SetScenario => ({ id: spec.id, source: spec.source, ...g, whole: set === "held-out" && spec.source.kind === "match",
+    windows: g.windows.map(w => ({ ...w, timedSha256: timed.get(`${spec.id}@${w.startTick}`) ?? null })) }));
+  const sha256 = files.finish({ commit: trusted.commit, set, createdAt: new Date().toISOString(), scenarios } satisfies SetContents);
+  return { referenceSha256: sha256, folder: setDir(trusted.commit, set), windows: describeWindows(scenarios), wallMs: Date.now() - t0 };
+}
+
+// ---- score --------------------------------------------------------------------------------------------------------
+/**
+ * What is scored, one short line per window, with what this candidate did there. It goes to standard error just before
+ * the score, so a climb's agent reads it beside the number. NanoClimb shows an agent only the last 1,200 characters.
+ */
+function scoredSummary(w: OpenSet, timing: Timing): string {
+  const gains = new Map(timing.windows.map(x => [x.window, x.medianGain])), percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+  const lines = w.scenarios.flatMap(s => s.windows.filter(x => x.weight > 0).map(x =>
+    `${percent(x.weight)} ${s.id}@${x.startTick}: ${s.map}, ${s.colonies} colonies, ${x.population.ants} ants${x.population.airborne > 0 ? `, ${x.population.airborne} flying` : ""}, ${x.timed} ticks; gain ${percent(gains.get(`${s.id}@${x.startTick}`)!)}`));
+  return `scored windows (weight, window, gain on the base):\n${lines.join("\n")}`;
+}
+/** The hill climb's evaluator. Only its last line writes to standard output. */
+async function score(): Promise<void> {
+  const report: Record<string, unknown> = { startedAt: new Date().toISOString(), reference: null, candidate: null, host: host() };
+  try {
+    for (const name of ["held-out", "scenarios", "paths", "patch", "candidate"] as const) if (o[name] !== undefined) throw new Error(`score takes no --${name}`);
+    const bar = Number(required(o["noise-bar"], "noise-bar")), dir = required(o["candidate-dir"], "candidate-dir");
+    scoreOf(0, bar);
+    const base = materialise(ROOT, required(o.reference, "reference")), w = openWorkload(base.commit, "scored");
+    Object.assign(report, { reference: { commit: base.commit, referenceSha256: w.files.sha256 }, noiseBar: bar, horizon: "windows from saved states and from tick 0, not whole matches",
+      seeds: w.scenarios.map(s => `${s.map}:${s.seed}`), windows: describeWindows(w.scenarios) });
+    const { tree, describe } = candidateFromDir(base.commit, dir);
+    report.candidate = describe;
+    const t0 = Date.now(), exact = await exactRuns(tree, w, ["advance"], true), different = exact.find(r => !r.match);
+    Object.assign(report, { exact, exactWallMs: Date.now() - t0 });
+    if (different !== undefined) throw new Rejected(different.difference!);
+    const timing = await pairedTiming(base, tree, timedPlays(w), int(o.rounds, DEFAULT_ROUNDS, "rounds"), "score"), value = scoreOf(timing.medianPairedGain, bar);
+    Object.assign(report, { timing, score: value, hostAfter: host() });
+    console.error(`report: ${writeRun("score", report)}\n${scoredSummary(w, timing)}`);
+    console.log(`NANOCLIMB_SCORE=${value}`);
+  } catch (error) {
+    report.failed = (error as Error).message;
+    console.error(`no score: ${report.failed as string}\nreport: ${writeRun("score", report)}`);
+    process.exitCode = 1;
+  }
+}
+
+// ---- commands -----------------------------------------------------------------------------------------------------
 async function main(): Promise<void> {
   switch (command) {
     case "regen": {
-      // Workload and exactness references at a commit: the live config's maps, seedsPerMap seeds each, full matches.
       // Everything is played afresh; nothing already in the store is reused.
-      const t = tree(required(o.commit, "commit")), per = int(o["seeds-per-map"], 2, "seeds-per-map");
-      const paths = (o.paths ?? "advance,step").split(",") as ("advance" | "step")[], k = int(o.checkpoints, DEFAULT_CHECKPOINTS, "checkpoints"), t0 = Date.now();
-      const found = runWorker(t, { mode: "workload", seedsPerMap: per }), cap = tickCap();
-      const ids = o.scenarios?.split(","), scenarios = (found.scenarios as Scenario[]).filter(s => ids === undefined || ids.includes(s.id));
-      if (ids !== undefined && scenarios.length !== ids.length) throw new Error(`unknown scenario in --scenarios; known: ${found.scenarios.map((s: Scenario) => s.id).join(", ")}`);
-      // Saved states at k evenly spaced ticks of each match (of the first --ticks ticks, for a short run).
-      const wanted = Object.fromEntries(scenarios.map(s => {
-        const span = Math.min(cap ?? Infinity, s.loaded.matchTicks as number);
-        return [s.id, k === 0 ? [] : [...new Set(Array.from({ length: k }, (_, i) => Math.floor((i * span) / k)))]];
-      }));
-      const entries: { path: string; scenario: string; bytes: Uint8Array }[] = [], saved: Record<string, number[]> = {};
-      await pool(longestFirst(scenarios).flatMap(s => paths.map(path => async () => {
-        const states = path === paths[0] ? wanted[s.id]!.filter(x => x > 0) : [];
-        const played = await playDigests(t, s, path, cap, states);
-        storeWrite(STORE, referenceFile(t.commit, path, s.id, cap), played.bytes);
-        entries.push({ path, scenario: s.id, bytes: played.bytes });
-        for (const st of played.saved) storeWrite(STORE, checkpointFile(t.commit, s.id, st.tick), st.bytes);
-        if (path === paths[0]) saved[s.id] = wanted[s.id]!.filter(x => x === 0 || played.saved.some(st => st.tick === x));
-      })), defaultJobs());
-      // The workload is written last, listing only the saved states that exist (a match can end before a late one).
-      const w: Workload = { commit: t.commit, source: found.source, seedsPerMap: per, paths, scenarios, checkpoints: saved,
-        horizon: cap === undefined ? "each match plays until it ends by its own match-end rule (its map's match length, or an earlier result)" : `the first ${cap} ticks of each match` };
-      const workloadBytes = Buffer.from(JSON.stringify(w, null, 2));
-      storeWrite(STORE, workloadFile(t.commit), workloadBytes);
-      print({ commit: t.commit, referenceSha256: referenceSetDigest(workloadBytes, entries), horizon: horizonDir(cap), wallMs: Date.now() - t0,
-        workload: workloadFile(t.commit), scenarios: scenarios.map(s => ({ id: s.id, weight: s.weight, loaded: s.loaded })), paths, checkpoints: saved });
+      const spec = readSpec(), trusted = materialise(ROOT, required(o.commit, "commit"), undefined, true), isolated = materialise(ROOT, trusted.commit);
+      const heldOutMatches = o["held-out-matches"]?.split(",") ?? [], sets: Record<string, unknown> = {};
+      for (const set of ["scored", "held-out"] as const) {
+        const specs = resolveSet(spec, set, heldOutMatches).filter(s => o.scenarios === undefined || o.scenarios.split(",").includes(s.id));
+        if (specs.length > 0) sets[set] = await regenSet(trusted, isolated, set, specs, spec.step);
+      }
+      print({ commit: trusted.commit, sets });
       return;
     }
     case "exact": {
-      // The reference is regen's stored digests, checked against the digest regen printed; the candidate always plays.
-      if (o["reference-patch"] !== undefined) throw new Error("exact compares against regen's references at a commit; --reference-patch does not apply");
-      const expected = required(o["reference-sha256"], "reference-sha256").toLowerCase();
-      const refCommit = resolveCommit(ROOT, required(o.reference, "reference")), ticks = tickCap();
-      const workloadBytes = storeRead(STORE, workloadFile(refCommit)), w = JSON.parse(workloadBytes.toString("utf8")) as Workload;
-      const refs = new Map<string, Buffer>();
-      for (const s of w.scenarios) for (const path of w.paths) {
-        const file = referenceFile(refCommit, path, s.id, ticks);
-        if (!storeHas(STORE, file)) throw new Error(`no reference for ${s.id} ${path} at ${horizonDir(ticks)}: run regen --commit ${refCommit}${ticks === undefined ? "" : ` --ticks ${ticks}`}`);
-        refs.set(`${path} ${s.id}`, storeRead(STORE, file));
-      }
-      const actual = referenceSetDigest(workloadBytes, [...refs].map(([key, bytes]) => ({ path: key.split(" ")[0]!, scenario: key.split(" ")[1]!, bytes })));
-      if (actual !== expected) throw new Error(`the stored references have digest ${actual}, not the expected ${expected}; refusing to compare`);
-      const cand = tree(required(o.candidate, "candidate"), candidatePatch()), scenarios = selectScenarios(w);
-      const paths = o.paths === undefined ? w.paths : o.paths.split(",");
-      if (paths.some(p => !w.paths.includes(p as "advance" | "step"))) throw new Error(`--paths must be among the workload's: ${w.paths.join(", ")}`);
-      const t0 = Date.now(), played = new Map<string, any>();
-      await pool(longestFirst(scenarios).flatMap(s => paths.map(path => async () => {
-        played.set(`${path} ${s.id}`, JSON.parse((await playDigests(cand, s, path, ticks, [])).bytes.toString("utf8")));
-      })), defaultJobs());
-      const results = scenarios.flatMap(s => paths.map(path => {
-        const r = JSON.parse(refs.get(`${path} ${s.id}`)!.toString("utf8")), c = played.get(`${path} ${s.id}`);
-        return { scenario: s.id, map: s.map, seed: s.seed, path, ticks: r.ticks, endTick: r.endTick, result: r.result, ...compareDigests(r, c) };
-      }));
-      const report = { reference: { commit: refCommit, referenceSha256: actual }, candidate: describeTree(cand), compares: [...STREAMS],
-        normalisation: "none: raw bytes of each stream, chained SHA-256 per tick", horizon: ticks === undefined ? w.horizon : `${ticks} ticks`,
-        seeds: scenarios.map(s => `${s.map}:${s.seed}`), paths, pass: results.every(r => r.match), wallMs: Date.now() - t0, results };
+      const refCommit = resolveCommit(ROOT, required(o.reference, "reference")), set = o["held-out"] === true ? "held-out" : "scored", w = openWorkload(refCommit, set);
+      const paths = (o.paths?.split(",") ?? PATHS) as Path[], cand = candidate(refCommit), t0 = Date.now();
+      if (paths.some(p => !PATHS.includes(p))) throw new Error(`--paths must be among ${PATHS.join(", ")}`);
+      const results = await exactRuns(cand.tree, w, paths, false);
+      const report = { reference: { commit: refCommit, set, referenceSha256: w.files.sha256 }, candidate: cand.describe, compares: [...STREAMS],
+        normalisation: "none: SHA-256 of each stream's raw bytes after every tick", horizon: w.scenarios.some(s => s.whole) ? "windows, and whole matches where a run starts at tick 0 with the match's full length" : "windows from saved states and from tick 0",
+        seeds: w.scenarios.map(s => `${s.map}:${s.seed}`), paths, pass: results.every(r => r.match), wallMs: Date.now() - t0, results };
       if (!report.pass) process.exitCode = 1;
       print({ ...report, file: writeRun("exact", report) });
       return;
     }
     case "time": {
-      const ref = tree(required(o.reference, "reference"), referencePatch()), cand = tree(required(o.candidate, "candidate"), candidatePatch());
-      const w = loadWorkload(ref.commit), rounds = int(o.rounds, DEFAULT_ROUNDS, "rounds"), window = windowFor(w);
-      const before = host(), t = pairedTiming(ref, cand, w, rounds, window, "time");
-      const report = { reference: describeTree(ref), candidate: describeTree(cand), host: { before, after: host() },
-        horizon: horizonText(w, window), gain: "1 − candidate / reference weighted mean tick time per round", ...t };
+      const ref = materialise(ROOT, required(o.reference, "reference")), set = o["held-out"] === true ? "held-out" : "scored", w = openWorkload(ref.commit, set), cand = candidate(ref.commit);
+      const before = host(), timing = await pairedTiming(ref, cand.tree, timedPlays(w), int(o.rounds, DEFAULT_ROUNDS, "rounds"), "time");
+      const report = { reference: { ...describeTree(ref), set, referenceSha256: w.files.sha256 }, candidate: cand.describe, host: { before, after: host() },
+        gain: "1 − weighted geometric mean of candidate time / reference time, per round", ...timing, workload: describeWindows(w.scenarios) };
       print({ ...report, file: writeRun("time", report) });
       return;
     }
@@ -339,7 +324,7 @@ async function main(): Promise<void> {
       const session = o.session ?? `local-${stamp()}`;
       const children = Array.from({ length: local }, (_, i) => new Promise<string>((done, fail) => {
         const args = participantArgs(o, "noise", { session, participant: `local-${i + 1}`, expect: local, store: STORE });
-        const child = spawn(process.execPath, ["--import", join(ROOT, "src", "ts-resolve.mjs"), import.meta.filename, ...args], { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"] });
+        const child = spawn(process.execPath, ["--disable-sigusr1", import.meta.filename, ...args], { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"] });
         let out = "";
         child.stdout.on("data", d => { out += d; });
         child.on("close", code => code === 0 ? done(out) : fail(new Error(`participant local-${i + 1} exited ${code}`)));
@@ -347,34 +332,35 @@ async function main(): Promise<void> {
       console.log((await Promise.all(children))[0]);
       return;
     }
+    case "score": return score();
     case "profile": {
-      const t = tree(required(o.commit, "commit"), candidatePatch()), w = loadWorkload(resolveCommit(ROOT, o.commit!));
-      const s = o.scenario === undefined ? w.scenarios.find(x => x.map === "wide-plain") ?? w.scenarios[0]! : w.scenarios.find(x => x.id === o.scenario);
+      const t = materialise(ROOT, required(o.commit, "commit"), candidatePatch()), w = openWorkload(t.commit, "scored");
+      const s = w.scenarios.find(x => o.scenario === undefined || x.id === o.scenario);
       if (s === undefined) throw new Error(`unknown --scenario; known: ${w.scenarios.map(x => x.id).join(", ")}`);
-      const at = int(o.at, 0, "at"), ticks = o.ticks === undefined ? undefined : int(o.ticks, 0, "ticks");
-      if (at > 0 && !(w.checkpoints[s.id] ?? []).includes(at)) throw new Error(`--at must be a checkpoint tick of ${s.id}: ${(w.checkpoints[s.id] ?? []).join(", ") || "none (regen --checkpoints)"}`);
-      const file = join(STORE, "profiles", `${t.key}-${s.id}-${stamp()}.cpuprofile`), profileOut = privatePath(`profile-${randomUUID()}.cpuprofile`);
-      const run = runWorker(t, { mode: "time", map: s.map, seed: s.seed, ticks, profileOut,
-        ...(at > 0 ? { checkpoint: privateCheckpoint(checkpointFile(w.commit, s.id, at)) } : {}) });
-      const profileBytes = readFileSync(profileOut);
+      const at = o.at === undefined ? s.windows.find(x => x.weight > 0)?.startTick ?? 0 : int(o.at, 0, "at"), window = s.windows.find(x => x.startTick === at);
+      if (window === undefined) throw new Error(`--at must be a window's first tick: ${s.windows.map(x => x.startTick).join(", ")}`);
+      const file = join(STORE, "profiles", `${t.key}-${s.id}-${stamp()}.cpuprofile`), out = privatePath(`profile-${randomUUID()}.cpuprofile`);
+      const scenario = privatePath(`scenario-${randomUUID()}.json`), state = privatePath(`state-${randomUUID()}.json`);
+      writeFileSync(scenario, w.files.read(`scenarios/${s.id}.json`));
+      if (at > 0) writeFileSync(state, w.files.read(stateName(s.id, at)));
+      const run = await runWorker<object>(t, { mode: "profile", tree: t.dir, scenario, startTick: at, ticks: int(o.ticks, window.ticks, "ticks"), out, ...(at > 0 ? { state } : {}) });
+      const profileBytes = readFileSync(out);
       storeWrite(STORE, file, profileBytes);
       const times = functionTimes(JSON.parse(profileBytes.toString("utf8")) as CpuProfile, `${t.dir}/`), top = int(o.top, 30, "top");
-      const bySelf = [...times.functions].sort((a, b) => b.selfMs - a.selfMs).slice(0, top);
-      const byInclusive = [...times.functions].sort((a, b) => b.inclusiveMs - a.inclusiveMs).slice(0, top);
-      const report = { tree: describeTree(t), loaded: run.loaded, scenario: s.id, fromTick: at, ticks: run.ticks, endTick: run.endTick, tickSummary: run.tick,
-        profiledMs: times.totalMs, profile: file, bySelf, byInclusive };
+      const report = { tree: describeTree(t), scenario: s.id, map: s.map, seed: s.seed, fromTick: at, ...run, profiledMs: times.totalMs, profile: file,
+        bySelf: [...times.functions].sort((a, b) => b.selfMs - a.selfMs).slice(0, top), byInclusive: [...times.functions].sort((a, b) => b.inclusiveMs - a.inclusiveMs).slice(0, top) };
       print({ ...report, file: writeRun("profile", report) });
       return;
     }
     case "test": {
-      const t = tree(required(o.commit, "commit"), candidatePatch());
+      const t = materialise(ROOT, required(o.commit, "commit"), candidatePatch(), true);
       console.error(`scoped simulator tests in ${t.key}: ${SCOPED_TESTS.join(" ")}`);
       const r = spawnSync(join(t.dir, "node_modules", ".bin", "vitest"), ["run", "--maxWorkers=2", ...SCOPED_TESTS], { cwd: t.dir, stdio: "inherit" });
       process.exitCode = r.status ?? 1;
       return;
     }
     default:
-      throw new Error("command must be one of: regen, exact, time, noise, profile, test (see docs/tuning-harness.md)");
+      throw new Error("command must be one of: regen, exact, time, noise, score, profile, test (see docs/tuning-harness.md)");
   }
 }
 await main();

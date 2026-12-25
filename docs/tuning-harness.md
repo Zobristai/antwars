@@ -2,13 +2,18 @@
 
 `scripts/tuning/harness.ts` measures simulator speed and proves a change computes exactly what its base computes.
 A performance-tuning run uses it to try many small changes and keep only the ones that are faster and exact.
+Its `score` command is the evaluator of an automated hill climb: it prints one number, or fails.
 It is separate from the older lane loop in `test/tuning/`, which is unchanged.
 
-Run every command from the repository root, after `npm ci`:
+After `npm ci`, run a command from the repository root, or by its full path from anywhere:
 
 ```sh
 npm run tune -- <command> [options]
+node --disable-sigusr1 <checkout>/scripts/tuning/harness.ts <command> [options]
 ```
+
+The harness refuses to start without `--disable-sigusr1`: that signal opens Node's debugger, through which another
+process of the same user could run code inside the harness.
 
 ## The shared store
 
@@ -33,138 +38,169 @@ the store as untrusted. So:
 - Every store read, and every file a write creates, refuses a symbolic link at the file or at any directory between
   the store root and it. A read takes only a regular file owned by the harness's user; a FIFO or other special file
   is refused without blocking.
-- Worker processes read and write only private files; the harness copies data into and out of the store.
-- `exact` always plays the candidate. It reads only the reference from the store, and only after checking it against
-  the digest `regen` printed.
+- Workers read and write only private files; the harness copies data into and out of the store.
+- `regen` prints one SHA-256 per workload set. It names the set's workload, seeds, inputs, saved states and references
+  together. Every command that uses a set needs that digest (`--reference-sha256`), and checks each file as it reads it.
+- `exact` and `score` always play the candidate afresh.
 
 | Store path | Contents |
 | --- | --- |
-| `workloads/<commit>.json` | The workload `regen` generated at that commit. |
-| `references/<commit>/<horizon>/<path>/<scenario>.json` | Per-tick exactness digests that `regen` wrote at that commit. |
-| `checkpoints/<commit>/<scenario>/<tick>.json` | Saved match states, written when `regen` is given `--checkpoints`. |
+| `sets/<commit>/scored/` | The workload `score`, `exact`, `time`, `noise` and `profile` use: `set.json`, `scenarios/`, `states/` and `references/`. |
+| `sets/<commit>/held-out/` | The same for the held-out workload. Only `--held-out` reads it. |
 | `noise/<session>/` | Noise-check arrivals, the admitted list, readiness and each participant's results, in one sticky directory. |
 | `runs/`, `profiles/` | Every report, and every CPU profile. |
 
 Commits are any commit-ish of this checkout. `--patch <file> --patch-sha256 <hex>` applies a patch to the candidate's
-tree, and, for `time`, `--reference-patch <file> --reference-patch-sha256 <hex>` applies one to the reference's tree.
-A patch is applied only when its SHA-256 equals the digest given; otherwise the command stops.
+tree, only when the file has that SHA-256.
 
-## Candidate trees
+## Playing a tree safely
 
-Each command extracts every commit it runs from git objects into a private temporary directory of its own, readable
-only by its user, applies any patch there, runs from there and removes it when it exits. Trees are never kept in or
-run from the store.
+Each command extracts the commits it runs from git objects into a private temporary directory, readable only by its
+user, and removes it on exit. Trees are never kept in or run from the store.
+
+`exact`, `time`, `noise` and `score` never load a tree's code into the process that decides anything:
+
+- **The child** (`scripts/tuning/player.ts`) runs the tree. It has an empty environment and Node's permission mode: it
+  can read its own tree and nothing else, and cannot write, start a process or start a thread. It can import only the
+  tree's own `src`. It gets a saved state and inputs, and sends back bytes.
+- **The harness** (`scripts/tuning/isolate.ts`) holds the clock, the references, the comparison and the score. The clock
+  starts as it sends the saved state, so nothing can be played ahead of time, and stops at the last byte of the reply.
+  The reply holds the whole end state and every tick's events and results, and must hash to the reference, so an early
+  or made-up reply fails. While one side is timed, the other is frozen.
+- What a child prints never reaches the harness's own output.
+
+Each child has its own process group. The harness ends its children when it finishes or is told to stop. Only a forced
+kill (`SIGKILL`) of the harness itself can leave one behind, perhaps frozen: look for `tuning-player.ts` processes.
+
+`regen`, `profile` and `test` run a tree without this split. They judge nothing: use them only on code you have read.
 
 ## Workload
 
-The harness plays what the game server plays for an ordinary scheduled match. Each worker process loads the timed
-tree's own code:
+`scripts/tuning/workload.ts` lists the scenarios. `regen` plays each one once at the base commit and saves states inside
+it. The other commands play short windows from those states, so a run takes minutes, not hours.
 
-- **Config:** `comparisonOptions` in `src/server.ts` with no comparison variables set. Today that is the redesign
-  rules with the no-bot-moves flag on.
-- **Match start:** `createMatch(seed, config)`.
-- **Each tick:** `advance(state, [], …, houseActive = true)`, as `Game.tick` does.
+- **Real matches, 70% of the score.** Five public matches, replayed from their records with every command their agents
+  gave, around the tick with the most ants (about 1,100 to 1,400). Two are on Crossroads, two on Strait, one on Wide
+  Plain. `regen` stops if a match no longer replays to its recorded result.
+- **No commands, near the ant cap.** Wide Plain, Strait, Four Coves and Four Lanes, each grown from its start with nobody
+  giving orders until 90% of the ant cap is alive: 1,844 of 2,048 ants, or 1,383 of 1,536 on Four Lanes.
+- **Flyers.** Four colonies on Crossroads raise flyers and are ordered to keep them flying: about 750 in the air.
+- **From tick 0.** The first 100 ticks of each match and each run without commands, checked for exactness but not timed.
 
-No agent is seated and no input is sent, so every colony's free ants play on their own rules from the starting
-population.
+A grown match uses the configuration the game server builds for a live match on that map. Colonies start at their
+default nests, not at places players picked.
 
-- **Maps:** every map in the live rotation.
-- **Seeds:** the first `--seeds-per-map` seeds (default 2) that draw each map.
-- **Weights:** each scenario counts for its map's share of the rotation, divided among that map's seeds.
-- **Horizon:** each match plays until it ends by its own match-end rule: its map's match length, or an earlier
-  result.
+**Held out.** `regen` also builds a second set that `score` cannot select: runs with seeds it draws at random, never one
+the scored set uses, and the public matches named in `--held-out-matches`. Those matches are also kept whole, on both
+tick paths. Neither the seeds nor the matches are written in this repository.
 
-`--ticks <n>` stops every run after `n` ticks instead. This is for smoke runs, and every report states it.
-
-Every timing and profile report includes `loaded`: the configuration the process actually loaded. That is the rules,
-the no-bot-moves flag, the map, the seed, the colonies, any seated agents, the starting population and cap, the match
-length and the Node version.
+Every report lists each window's map, seed, colonies, seats, ants, flyers, airborne flyers, marks, horizon and weight.
 
 ## Commands
 
-### `regen --commit <c> [--seeds-per-map 2] [--paths advance,step] [--checkpoints 4] [--jobs <n>] [--scenarios …] [--ticks <n>]`
+### `regen --commit <c> --matches <dir> [--held-out-matches <id,…>] [--jobs <n>] [--scenarios …] [--spec <file>]`
 
-Writes the workload and the exactness references at commit `c`, playing everything afresh; nothing already in the
-store is reused. Runs that do not depend on each other go in parallel, `--jobs` at a time. Run `regen` at the base
-commit before `exact`, `time`, `noise` or `profile` use that base.
+Builds both sets at commit `c`, playing everything afresh. Run it at the base commit before anything else.
+`--matches` holds the public records the workload names, each saved as `<match id>.json`:
 
-It also saves each scenario's state at `--checkpoints` evenly spaced ticks of its full match: by default 4, at 0, ¼,
-½ and ¾. `time`, `noise` and `profile --at` start from these saved states. `--checkpoints 0` saves none. The
-workload lists only saved states that exist, since a match can end before a late one.
+```sh
+curl --compressed -o <dir>/<match id>.json https://antwars.ai/matches/<match id>
+```
 
-It prints `referenceSha256`: the SHA-256 of the workload file and every reference written. Keep it; `exact` needs
-it. `--scenarios` and `--ticks` make a short workload, for smoke runs.
+It checks that every window, played from its saved state, ends with the same values as the uninterrupted match, and prints
+each set's `referenceSha256`. Keep both. `--spec` replaces the workload with one from a JSON file, for smoke runs.
 
-### `exact --reference <c> --reference-sha256 <hex> --candidate <c> [--patch <file> --patch-sha256 <hex>] [--paths …] [--scenarios …] [--ticks <n>]`
+### `exact --reference <c> --reference-sha256 <hex> (--candidate <c> [--patch …] | --candidate-dir <dir>) [--held-out] [--paths advance,step] [--scenarios …]`
 
-Checks the references `regen` wrote at `c` against `--reference-sha256` and stops if they differ. It then plays every
-scenario on the candidate, always afresh, and compares four streams on every tick, on each tick path:
+Plays every window on the candidate and compares four streams after every tick:
 
 - the full state
 - the events
 - the input results
 - the recorded and sent spectator message bytes
 
-The tick paths are `advance` (the live server's) and `step` (replay verification's). Each stream is a chained
-SHA-256 over its raw bytes, and **no normalisation is applied**.
+Each is a SHA-256 over raw bytes; **nothing is normalised**, so even another order of the fields in the state is a
+difference. It plays both tick paths: `advance` (the live server's) and
+`step` (replay verification's). With `--held-out` it also plays the held-out matches whole. The report gives the horizon,
+the seeds and, for each run, a match or the first tick and stream that differ. It exits 1 on any difference.
 
-The report gives the reference digest it checked against, the horizon, the seeds and the paths. For each scenario it gives a match, or the first tick and
-streams that differ. The command exits 1 on any difference.
+### `time --reference <c> --reference-sha256 <hex> (--candidate … | --candidate-dir <dir>) [--held-out] [--rounds 6]`
 
-### `time --reference <c> --candidate <c> [--patch <file> --patch-sha256 <hex>] [--rounds 8] [--window 200 | --whole] [--scenarios …]`
+Paired timing on one host, with the Node heap flags of `npm start`:
 
-Interleaved, paired side-by-side timing on one host:
+- **Rounds:** each round starts one fresh process per side, warms both up on a window that is not scored, then times
+  each window on one side and straight after on the other. The side that goes first alternates.
+- **Round gain:** 1 − the weighted geometric mean, over the windows, of candidate time / base time. Positive means
+  faster. A window counts by its weight, not by how slow its ticks are.
+- **Result:** the median of the rounds' gains, with each window's time per tick on both sides.
 
-- **Rounds:** each round runs every workload segment once per side. Each side's round is one fresh process with the
-  Node heap flags of `npm start`, timing the segments in the same order. The side that runs first alternates by round.
-- **Round gain:** `1 − (weighted candidate mean tick time) / (weighted reference mean tick time)`. Positive means
-  the candidate is faster.
-- **Report:**
-  - the round count
-  - every round's gain
-  - the **median paired gain**
-  - each side's mean, median, p99 and max tick time and GC time, per scenario
-  - the host's load before and after
+The time covers reading the saved state and writing out the end state, equally on both sides, so it slightly
+understates a gain. The command fails if a time is not a positive finite number, if a window runs over 10 times faster
+or slower than the base, or if one of the base's rounds takes over 3 times its median.
 
-By default each segment is 200 ticks from one saved state, weighted by its map's share of the rotation divided among
-its seeds and saved states, so a try covers the start, middle and late game of every map. `--window n` sets the ticks;
-`--whole` times whole matches instead. Segments from saved states inside a point-rest stretch stay in, because live
-matches reach them. The report lists every segment whose reference had ticks over 500 ms (`slowSegments`) and
-gives each segment's figures (`perSegment`, keyed `<scenario>@<tick>`).
+### `noise --base <c> --reference-sha256 <hex> --session <name> --participant <id> [--expect 1] [--wait 600] [--rounds 6]`
 
-### `noise --base <c> --session <name> --participant <id> --expect <n> [--wait 600] [--rounds 8] [--window 200 | --whole]`
+Times the base against itself exactly as `time` and `score` do, at least three times. It reports each median, their
+range and the **noise bar**: the largest absolute median. A gain within the bar is not a gain. Run it the way the climb
+will run `score`, on the same machine.
 
-Every participant times the unchanged base against itself in the same paired rounds as `time`, while the others run
-at the same time:
+To measure noise under a known concurrent load, start several participants with the same `--session` and `--expect <n>`.
+Admission closes when all have arrived or after `--wait` seconds. They start together, and each keeps the load up until
+all have finished. `--local <n>` starts `n` of them on this host.
 
-- **Admission:** participants meet in the store. Admission closes when `--expect` participants have arrived or
-  `--wait` seconds have passed. Anyone arriving later is refused.
-- **Repeats:** when fewer than three participants are admitted, each one repeats the check until at least three
-  medians exist.
-- **Ready:** once admitted, each participant prepares its tree and waits until every admitted participant is ready,
-  so all measurements start together.
-- **Finish:** a participant that finishes keeps running the same load until every admitted participant has finished,
-  so every measurement runs under the whole concurrent load. The waits are capped by `--finish-wait`, in seconds.
-- **Files:** arrivals, the admitted list, readiness and results are each written whole under a temporary name and then
-  moved into place, so no participant reads a partial file.
-- **Report:**
-  - the admitted participants and how long admission took
-  - each participant's median paired gain
-  - their range
-  - the **noise bar**, the largest absolute median
-  - the configuration loaded
-  - how long it held the load after finishing
+### `score --candidate-dir <dir> --reference <c> --reference-sha256 <hex> --noise-bar <fraction> [--rounds 6]`
 
-A candidate's median paired gain must exceed the noise bar to count. `--local <n>` starts `n` participants on this
-host and prints the first one's report.
+The hill climb's evaluator. It:
 
-### `profile --commit <c> [--patch <file> --patch-sha256 <hex>] [--scenario <id>] [--ticks <n>] [--at <tick>] [--top 30]`
+1. takes the editable files below from `<dir>`, and everything else from the base commit;
+2. refuses new imports from outside `src/sim` and new uses of clocks, the process and other globals;
+3. plays every scored window and compares every stream after every tick, as `exact` does, on the live tick path;
+4. times the candidate against the base, as `time` does;
+5. prints `NANOCLIMB_SCORE=<n>`: the median paired gain in percent, cut towards zero to whole steps of the noise bar.
+   **Higher is better**; the base scores 0.
 
-CPU-profiles the ticks only, not start-up, and reports each function's self and inclusive time. Inclusive time
-counts each function once per sample, even under recursion. The default scenario is the first Wide Plain one. The
-report includes the configuration loaded and the saved `.cpuprofile`.
+Just before the number, standard error lists every scored window with its weight, map, colonies, ants, timed ticks and
+gain, so whoever reads the score can see what it is made of.
 
-### `test --commit <c> [--patch <file> --patch-sha256 <hex>]`
+On any difference, refusal or unusable timing it exits 1 and prints nothing on standard output. The reason goes to
+standard error, and a full report to the store.
 
-Runs the scoped simulator tests in that tree. These are the simulation goldens, the advance/step agreement, the
-grid, combat and every replay and recording test, listed in `SCOPED_TESTS` in `scripts/tuning/harness.ts`.
+### `profile --commit <c> --reference-sha256 <hex> [--patch …] [--scenario <id>] [--at <tick>] [--ticks <n>] [--top 30]`
+
+CPU-profiles one window's ticks, not start-up, and reports each function's self and inclusive time. Inclusive time
+counts each function once per sample, even under recursion. `--commit` must be the base the set was built at.
+
+### `test --commit <c> [--patch …]`
+
+Runs the scoped simulator tests in that tree, listed in `SCOPED_TESTS` in `scripts/tuning/harness.ts`: the simulation
+goldens, the advance/step agreement, the grid, combat, four colonies, flyers, and replay and recording tests.
+
+## Running a hill climb
+
+**Files a climb may edit**, all under `src/sim`: `combat.ts`, `flyers.ts`, `forage.ts`, `houseBot.ts`, `lineMarks.ts`,
+`localArrival.ts`, `map.ts`, `marks.ts`, `navigation.ts`, `patrol.ts`, `pointSlots.ts`, `softSeparation.ts`, `step.ts`
+and `territory.ts`. Edits to anything else, such as config, types, maps, tests or the harness, are never read.
+
+Give [NanoClimb](https://github.com/paradigmxyz/nanoclimb) this evaluator command, with higher as better. It runs in a
+clean copy of the candidate, so use full paths to a separate evaluator checkout, never the copy's own scripts:
+
+```sh
+flock <lock file> node --disable-sigusr1 <evaluator checkout>/scripts/tuning/harness.ts score --store <store> \
+  --reference <base commit> --reference-sha256 <scored digest> --noise-bar <bar> --candidate-dir "$PWD"
+```
+
+- `flock` makes parallel workers take turns, so no two time at once. Set `--eval-timeout` to cover the queue as well as
+  the run: NanoClimb's default of 300 seconds is too short.
+- Keep the evaluator checkout, the store and the lock file where the climb's workers cannot write. The digest exposes a
+  changed set; it cannot protect the harness's own code.
+- Keep `sets/<commit>/held-out/`, its digest and the held-out match ids where the workers cannot read them.
+
+**What a score proves.** The candidate was exact and faster on short windows of the scored workload. It says nothing about
+the rest of those matches, other maps or other seeds. Before a winner is merged, run on it:
+
+1. `exact --held-out`: held-out windows and whole matches, on both tick paths.
+2. `time --held-out`: the gain on matches the climb never saw.
+3. `test`.
+
+A child has no network permission to lose under Node 24, so it could open a connection if it got past both the import
+block and the source check. Run a climb where that would not matter.

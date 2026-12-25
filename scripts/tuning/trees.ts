@@ -31,7 +31,7 @@ function hookCleanup(): void {
   if (hooked) return;
   hooked = true;
   process.on("exit", removeAll);
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { removeAll(); process.exit(128 + (signal === "SIGINT" ? 2 : 15)); });
+  for (const [signal, number] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]] as const) process.once(signal, () => { removeAll(); process.exit(128 + number); });
 }
 
 /** A new private owner-only working directory for this process, removed on exit. */
@@ -53,8 +53,9 @@ export function removeTree(tree: Tree): void {
  * Extract commit (+ patch) into a new private temporary directory owned by this process.
  * The patch is read once; it is applied only when its SHA-256 equals the expected digest, from the bytes that were checked.
  * The key (full SHA, plus the first 16 hex of the patch's SHA-256) names the tree's results in the store.
+ * modules links the checkout's node_modules in, for trusted trees only: a tree that plays isolated has no packages.
  */
-export function materialise(checkout: string, ref: string, patch?: PatchInput): Tree {
+export function materialise(checkout: string, ref: string, patch?: PatchInput, modules = false): Tree {
   const commit = resolveCommit(checkout, ref);
   let patchPath: string | null = null, patchDigest: string | null = null, patchBytes: Buffer | null = null;
   if (patch !== undefined) {
@@ -75,7 +76,7 @@ export function materialise(checkout: string, ref: string, patch?: PatchInput): 
     execFileSync("tar", ["-x", "-C", dir], { input: archive });
     // GIT_CEILING_DIRECTORIES keeps git apply from finding any repository around the temporary directory.
     if (patchBytes !== null) execFileSync("git", ["apply", "--whitespace=nowarn", "-"], { cwd: dir, input: patchBytes, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(dir) } });
-    symlinkSync(resolve(checkout, "node_modules"), join(dir, "node_modules"), "dir");
+    if (modules) symlinkSync(resolve(checkout, "node_modules"), join(dir, "node_modules"), "dir");
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     made.delete(dir);
