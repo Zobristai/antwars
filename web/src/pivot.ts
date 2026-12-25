@@ -134,6 +134,24 @@ function visible(ax: number, ay: number, bx: number, by: number, index: RectInde
   return true;
 }
 
+/** Until the first blocked chord, the body can only start at (x, y), snap to the
+ * recorded segment for a bite, or step at most CATCHUP_PER_MS each millisecond.
+ * Enclose every such chord for a whole tick, including visible's bucket margin
+ * and a second margin for rounding. Empty buckets rule out that first blockage,
+ * so neither the waypoint search nor the corner route can take us outside. */
+function intervalIsClear(index: RectIndex, x: number, y: number, ax: number, ay: number, bx: number, by: number): boolean {
+  if (!index.rects.length) return true;
+  if (!index.cells) return false;
+  const pad = TICK_MS * CATCHUP_PER_MS + 2 * INDEX_MARGIN;
+  const left = bucket(Math.min(x, ax, bx) - pad), right = bucket(Math.max(x, ax, bx) + pad);
+  const top = bucket(Math.min(y, ay, by) - pad), bottom = bucket(Math.max(y, ay, by) + pad);
+  if (!(left >= 0 && top >= 0 && right < index.cols && bottom < index.rows)) return false;
+  for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) {
+    if (index.cells[r * index.cols + c]!.length) return false;
+  }
+  return true;
+}
+
 type Point = readonly [number, number];
 interface GroundRoute { points: readonly Point[]; length: number }
 interface GroundPaths {
@@ -455,11 +473,13 @@ export class Pivots {
         result.trails.set(id, { values, moving, end: s });
         continue;
       }
+      const clear = intervalIsClear(obstacles, s.x, s.y, ax, ay, bx, by);
+      const headingChange = delta(ah, bh);
       for (let ms = 1; ms <= span; ms++) {
         const time = A.tick * TICK_MS + ms, u = ms / span;
         const sx = ax + (bx - ax) * u, sy = ay + (by - ay) * u;
         const oldX = s.x, oldY = s.y;
-        const groundBlocked = !visible(oldX, oldY, sx, sy, obstacles);
+        const groundBlocked = !clear && !visible(oldX, oldY, sx, sy, obstacles);
         const targetX = targetA === undefined ? 0 : A.ants.x[targetA]! + ((targetB === undefined ? A.ants.x[targetA]! : B!.ants.x[targetB]!) - A.ants.x[targetA]!) * u;
         const targetY = targetA === undefined ? 0 : A.ants.y[targetA]! + ((targetB === undefined ? A.ants.y[targetA]! : B!.ants.y[targetB]!) - A.ants.y[targetA]!) * u;
         // Bites checks interpolated adjacency too. A tick-confirmed pair that
@@ -471,7 +491,7 @@ export class Pivots {
           s.rotation = turn(s.rotation, facing.target); s.recovering = true;
           s.x = sx; s.y = sy; s.since = null;
         } else if (s.recovering) {
-          const h = ah + delta(ah, bh) * u;
+          const h = ah + headingChange * u;
           s.rotation = turn(s.rotation, h);
           s.recovering = Math.abs(delta(s.rotation, h)) > 1e-9;
           // Once the bite has ended, recovery may not drag a backwards-facing
@@ -480,12 +500,12 @@ export class Pivots {
           const dx = sx - s.x, dy = sy - s.y, distance = distanceOf(dx, dy);
           if (distance > 1e-8 && Math.abs(delta(s.rotation, Math.atan2(dy, dx))) <= MOVE_CONE) {
             const step = Math.min(CATCHUP_PER_MS, distance), x = s.x + dx / distance * step, y = s.y + dy / distance * step;
-            if (visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
+            if (clear || visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
           }
           s.since = null;
         } else {
           let tx = sx, ty = sy;
-          if (!visible(s.x, s.y, tx, ty, obstacles)) {
+          if (groundBlocked) {
             tx = s.x; ty = s.y;
             // Follow a visible recorded waypoint instead of cutting across water.
             // A skipped interval only needs this history if it actually consults it. Keep the
@@ -501,25 +521,26 @@ export class Pivots {
             }
           }
           const ex = tx - s.x, ey = ty - s.y, distance = distanceOf(ex, ey);
-          if (distanceOf(sx - s.x, sy - s.y) > EPS) s.since ??= time;
+          if ((groundBlocked ? distanceOf(sx - s.x, sy - s.y) : distance) > EPS) s.since ??= time;
           else s.since = null;
           const age = s.since === null ? 0 : time - s.since;
-          let gx = ex, gy = ey;
-          if (age < 100 || distance <= 1e-8) {
-            const anticipation = 0.2 * Math.exp(-age / 50), gain = 1 + age / 50;
-            gx = ex * gain + (length > 1e-8 ? vx / length * anticipation : 0);
-            gy = ey * gain + (length > 1e-8 ? vy / length * anticipation : 0);
-          }
+          const direction = distance > 1e-8 ? Math.atan2(ey, ex) : 0;
           // A retarget can bring the sim back across the drawn point within
           // this tick. Chasing the old positional error then turns the wrong
           // way for another half-circle. Anticipate that crossing instead;
           // the translation gate still forbids moving backwards.
-          if (length > 1e-8 && distance <= length && ex * vx + ey * vy < 0) { gx = vx; gy = vy; }
-          if (distanceOf(gx, gy) > 1e-8) s.rotation = turn(s.rotation, Math.atan2(gy, gx));
-          if (distance > 1e-8 && Math.abs(delta(s.rotation, Math.atan2(ey, ex))) <= MOVE_CONE) {
+          if (length > 1e-8 && distance <= length && ex * vx + ey * vy < 0) {
+            s.rotation = turn(s.rotation, Math.atan2(vy, vx));
+          } else if (age < 100 || distance <= 1e-8) {
+            const anticipation = 0.2 * Math.exp(-age / 50), gain = 1 + age / 50;
+            const gx = ex * gain + (length > 1e-8 ? vx / length * anticipation : 0);
+            const gy = ey * gain + (length > 1e-8 ? vy / length * anticipation : 0);
+            if (distanceOf(gx, gy) > 1e-8) s.rotation = turn(s.rotation, Math.atan2(gy, gx));
+          } else s.rotation = turn(s.rotation, direction); // No anticipation: the guide is the displacement.
+          if (distance > 1e-8 && Math.abs(delta(s.rotation, direction)) <= MOVE_CONE) {
             const step = Math.min(CATCHUP_PER_MS, distance);
             const x = s.x + ex / distance * step, y = s.y + ey / distance * step;
-            if (visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
+            if (clear || visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
           }
           if (distanceOf(sx - s.x, sy - s.y) <= EPS) s.since = null;
         }

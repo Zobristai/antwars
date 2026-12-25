@@ -367,11 +367,14 @@ it("lands deep prefetched seeks with the same pose, walk and trails as straight 
   await r.first;
   await vi.waitFor(() => expect(r.duration).toBe(140 * TICK_MS));
 
-  // The render delay straddles the batch boundary. Then land one tick before EOF and jump back.
-  const targets = [117, 118, 119, 139, 117];
+  // Straight playback sees one tick further than the seek at each batch's penultimate
+  // tick. It's a valid reference here only because no ant turns there (the turn is at 70).
+  // Straddle the boundary, including a fractional position needing tick 119's trails
+  // even with tick 120 queued. Then land one tick before EOF and jump back.
+  const targets = [117, 118, 119, 119.5, 139, 117];
   const reference = new Playback(), expected = new Map<number, Frame>();
   let next = 0;
-  for (let tick = 0; tick <= 139; tick++) {
+  for (let tick = 0; tick <= 139; tick += 0.5) {
     const now = tick * TICK_MS + RENDER_DELAY_MS;
     while (next < rows.length && next * TICK_MS <= now) {
       reference.push(rows[next]!, next * TICK_MS);
@@ -394,7 +397,7 @@ it("lands deep prefetched seeks with the same pose, walk and trails as straight 
       frames.sample(playback, r.time, r.seeking);
     }
     expect(frames.landed).toBe(true);
-    expect(frames.frame.tick).toBe(tick);
+    expect(frames.frame.tick).toBe(Math.floor(tick));
     const drawn = expected.get(tick)!;
     expect(pose(frames.frame)).toEqual(pose(drawn));
     expect(Buffer.from(frames.frame.trails.buffer).equals(Buffer.from(drawn.trails.buffer)), `trails at tick ${tick}`).toBe(true);
@@ -422,10 +425,21 @@ it("spends only the remaining frame budget on whole batches and lands once, even
   await turn();
   step();
   expect(playback.newestTick).toBe(first.tick + 19);
+  // Probe the hidden buffer, not the held picture. Without a queued successor
+  // the last tick still needs trails in case the download ends here.
+  const probe = new Frame();
+  playback.sample(r.time, probe);
+  expect(probe.tick).toBe(first.tick + 19);
+  expect(probe.trails.length).toBeGreaterThan(0);
   await turn();
   expect(r.complete).toBe(true);
   let clock = 0;
+  // Tick 40 is already queued on the way to 86. No tick of this hidden batch
+  // can supply the landing trails, even though the clock stops us at 39.
   step(() => clock += 20);
+  playback.sample(r.time, probe);
+  expect(probe.tick).toBe(first.tick + 39);
+  expect(probe.trails.length).toBe(0);
   expect(playback.newestTick).toBe(first.tick + 39);
   expect(r.seeking).toBe(true);
   expect(frames.frame).toBe(held);
