@@ -35,15 +35,28 @@ function withMarks(replay: Buffer) {
 }
 
 /**
- * The whole board from straight above, worked out here from the board's size and the window it shows in, not read from
- * the page: the nearest view (a field of view of 0.6 radians down the screen) with every tile's nest, two tiles round
- * it, a pixel inside the window, and the board's middle at the window's middle.
+ * Presses the button for the whole board from above, then draws three frames. Each time: the camera, and how far inside
+ * the board's window, in pixels on each side, the ground stands where any queen's nest could: every tile and two tiles
+ * round the board's edge, at the ground's own height, put on the screen through the camera the board is drawn with.
  */
-function fromAbove(mapW: number, mapH: number, area: { x0: number; y0: number; x1: number; y1: number }, w: number, h: number) {
-  const tilePx = Math.min((area.x1 - area.x0 - 2) / (mapW + 4), (area.y1 - area.y0 - 2) / (mapH + 4));
-  const right = ((area.x0 + area.x1) / 2 - w / 2) / tilePx, down = ((area.y0 + area.y1) / 2 - h / 2) / tilePx;
-  return { tilePx, radius: h / 2 / Math.tan(0.3) / tilePx, target: [mapW / 2 - right, 0, mapH / 2 + down] };
-}
+const wholeBoard = async (page: Page, mapW: number, mapH: number) => {
+  await page.getByRole("button", { name: "Whole board, from above", exact: true }).click();
+  return page.evaluate(([mapW, mapH]) => {
+    const api = window.__antwar as Antwar3dApi;
+    const now = () => {
+      const area = api.boardArea(), box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (let y = -2; y <= mapH + 2; y++) for (let x = -2; x <= mapW + 2; x++) {
+        const [sx, sy] = api.tileToScreen(x, y);
+        box.x0 = Math.min(box.x0, sx); box.x1 = Math.max(box.x1, sx);
+        box.y0 = Math.min(box.y0, sy); box.y1 = Math.max(box.y1, sy);
+      }
+      return { ...api.camera(), left: box.x0 - area.x0, right: area.x1 - box.x1, top: box.y0 - area.y0, bottom: area.y1 - box.y1 };
+    };
+    const pressed = now();
+    for (let i = 0; i < 3; i++) api.frame();
+    return { pressed, drawn: now() };
+  }, [mapW, mapH] as const);
+};
 
 const camera = (page: Page) => page.evaluate(() => (window.__antwar as Antwar3dApi).camera());
 /** Moves the camera off its default: turned both ways by a drag on the board, as a viewer turns it, then to another place and distance. */
@@ -100,33 +113,28 @@ it.each([1280, 390])("turns to a mark's tile and returns to the top-down default
     }
 
     await wander(page);
-    const { area, w, h } = await page.evaluate(() => ({ area: window.__antwar.boardArea(), w: innerWidth, h: innerHeight }));
-    const above = fromAbove(mapW, mapH, area, w, h);
     const moved = await camera(page);
-    expect(moved.view).toBe("tilted");
-    expect(Math.abs(moved.alpha + Math.PI / 2)).toBeGreaterThan(0.1);
-    expect(moved.beta).toBeGreaterThan(0.1);
-    expect(moved.radius).toBeLessThan(above.radius * 0.8);
-    expect(Math.hypot(moved.target[0]! - above.target[0]!, moved.target[2]! - above.target[2]!)).toBeGreaterThan(5);
-    await page.getByRole("button", { name: "Whole board, from above", exact: true }).click();
-    const { pressed, drawn, view } = await page.evaluate(() => {
-      const api = window.__antwar as Antwar3dApi, pressed = api.camera();
-      for (let i = 0; i < 3; i++) api.frame();
-      return { pressed, drawn: api.camera(), view: api.view() };
-    });
+    const { pressed, drawn } = await wholeBoard(page, mapW, mapH);
     // As the button leaves it, before a frame that fits the board again could mend it, and as the next frames draw it.
     for (const [when, now] of [["pressed", pressed], ["drawn", drawn]] as const) {
       expect(now.view, when).toBe("top");
       expect(now.alpha, when).toBeCloseTo(-Math.PI / 2, 3);
-      expect(now.beta, when).toBeLessThan(0.02);
-      // The ground's relief stands nearer the camera than the flat board, so it backs off a little further.
-      expect(now.radius / above.radius, when).toBeGreaterThan(0.999);
-      expect(now.radius / above.radius, when).toBeLessThan(1.015);
-      expect(Math.hypot(now.target[0]! - above.target[0]!, now.target[2]! - above.target[2]!), when).toBeLessThan(0.75);
+      // Straight down but for the hundredth of a radian the camera keeps so that north stays up.
+      expect(now.beta, when).toBeCloseTo(0.01, 3);
+      expect(now.target[1], when).toBe(0);
+      // All of it shows, at least a pixel inside every side; no further off than that asks, and in the middle.
+      const { left, right, top, bottom } = now, nearest = Math.min(left, right, top, bottom);
+      expect(nearest, when).toBeGreaterThan(0.99);
+      expect(nearest, when).toBeLessThan(1.1);
+      expect(Math.abs(left - right), when).toBeLessThan(0.1);
+      expect(Math.abs(top - bottom), when).toBeLessThan(0.1);
     }
-    // And on the screen: the board's north-west corner is where that view puts it, to a pixel and a half.
-    const corner = [(area.x0 + area.x1) / 2 - (mapW / 2) * above.tilePx, (area.y0 + area.y1) / 2 - (mapH / 2) * above.tilePx];
-    expect(Math.hypot(view.ox - corner[0]!, view.oy - corner[1]!)).toBeLessThan(1.5);
+    // And the view it came back from was another one.
+    expect(moved.view).toBe("tilted");
+    expect(Math.abs(moved.alpha + Math.PI / 2)).toBeGreaterThan(0.1);
+    expect(moved.beta).toBeGreaterThan(0.1);
+    expect(moved.radius).toBeLessThan(pressed.radius * 0.8);
+    expect(Math.hypot(moved.target[0]! - pressed.target[0]!, moved.target[2]! - pressed.target[2]!)).toBeGreaterThan(5);
   } finally { await context.close(); }
 }, TIMEOUT);
 
