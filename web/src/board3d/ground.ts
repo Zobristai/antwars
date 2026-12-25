@@ -171,7 +171,7 @@ const EMISSIVE = /* glsl */ `
 #ifdef AW_GROUND
 vec2 awEdgeUV = vec2(vPositionW.x, uMap.y - vPositionW.z) / uMap;
 vec2 awEdge = max(max(-awEdgeUV, awEdgeUV - 1.0), 0.0) * uMap;
-// A colony's point of view: its unseen playable tiles under the page background, as on the 2D board.
+// A colony's point of view: its unseen playable tiles under the page background.
 if (uFogOn > 0.5 && awEdgeUV.x >= 0.0 && awEdgeUV.y >= 0.0 && awEdgeUV.x < 1.0 && awEdgeUV.y < 1.0) {
   vec2 awFogCell = clamp(floor(awEdgeUV * uMap), vec2(0.0), uMap - 1.0);
   float awUnseen = 1.0 - texture2D(uFog, (awFogCell + 0.5) / uMap).r;
