@@ -10,6 +10,7 @@ import { tileCentre, withinTiles, type Vec } from '../../src/sim/geometry.js';
 import { advanceSoftAnts, step } from '../../src/sim/step.js';
 import { isPassable, isBlockedTile, segmentOnLand } from '../../src/sim/terrain.js';
 import type { Ant, SimState } from '../../src/sim/types.js';
+import { quadrantMapConfig } from '../../src/sim/quadrantMaps.js';
 import { sevenMapRotation } from './seven-map-rotation.js';
 
 function scene(count: number, mapId = 'open-field') {
@@ -306,6 +307,98 @@ describe('point-rest setup preparation', () => {
     expect(preparePointRests(stored, input)).toBeUndefined();
     expect([...assignPointRests(stored, input, prepared)]).toEqual([]);
     expect(stored).toEqual(before);
+  });
+});
+
+/** Ants spread over the board's land, as workers exploring with no known food are, on a two- or four-colony map. */
+function explorers(count: number, mapId: string): SimState {
+  const state = mapId === 'strait' ? createMatch(7004, { ...quadrantMapConfig(mapId), startAnts: 0 }) : scene(0, mapId);
+  const { mapWidth: w, mapHeight: h } = state.config;
+  state.ants = [];
+  for (let i = 0; state.ants.length < count; i++) {
+    const x = (i * 37 + 5) % w, y = (i * 53 + 11) % h;
+    if (!isPassable(state, x, y)) continue;
+    const colony = (i % state.colonies.length) as Ant['colony'];
+    state.ants.push(newAnt(state.config, state.nextAntId++, colony, x * SUB + (i * 131) % SUB, y * SUB + (i * 257) % SUB, 'worker'));
+  }
+  return state;
+}
+/** An exploring worker's goal: a point on the outermost tile centres. Close steps crowd neighbouring goals together. */
+function edgeGoal(state: SimState, step: number): Vec {
+  const right = (state.config.mapWidth - 1) * SUB, bottom = (state.config.mapHeight - 1) * SUB;
+  let p = step % (2 * (right + bottom));
+  if (p < right) return { x: 500 + p, y: 500 };
+  if ((p -= right) < bottom) return { x: 500 + right, y: 500 + p };
+  if ((p -= bottom) < right) return { x: 500 + right - p, y: 500 + bottom };
+  return { x: 500, y: 500 + bottom - (p - right) };
+}
+function pointGoal({ x, y }: Vec): LocalGoal { return { key: `point/${x},${y}`, kind: 'point', x, y, nativeReached: false }; }
+/** Allocate with both allocators on copies of one state; every place, the result order and every ant must agree. */
+function expectReferenceRests(state: SimState, input: ReadonlyMap<number, LocalGoal>): ReadonlyMap<number, Vec> {
+  const actual = cloneState(state), original = cloneState(state);
+  const got = assignPointRests(actual, input), expected = referenceAssignPointRests(original, input);
+  expect([...got]).toEqual([...expected]);
+  expect(actual.ants).toEqual(original.ants);
+  return got;
+}
+
+describe('resting places for ants with goals of their own', () => {
+  it.each(['wide-plain', 'central-lake', 'strait'])('gives the frozen allocator\'s places as explorers\' goals move along the edge of %s', mapId => {
+    const state = explorers(240, mapId);
+    for (let tick = 0; tick < 4; tick++) {
+      // Crowded goals a few hundred sub-units apart, moving every tick, so most nearby places are taken.
+      const input = new Map(state.ants.map((ant, i) => [ant.id, pointGoal(edgeGoal(state, 90_000 + i * 173 + tick * 211))]));
+      const rests = expectReferenceRests(state, input);
+      expect(rests.size).toBe(state.ants.length);
+      assignPointRests(state, input);
+    }
+  });
+  it.each(['wide-plain', 'strait'])('agrees for shared goals, newcomers and places held through combat on %s', mapId => {
+    const state = explorers(200, mapId);
+    const shared = (offset: number) => new Map(state.ants.map((ant, i) => [ant.id, pointGoal(edgeGoal(state, Math.floor(i / 9) * 2_300 + offset))]));
+    const settled = shared(0);
+    expectReferenceRests(state, settled); assignPointRests(state, settled);
+    // Some keep their place through combat, some move to a neighbouring shared goal, the rest stay.
+    const input = new Map(settled), moved = shared(2_300);
+    state.ants.forEach((ant, i) => {
+      if (i % 5 === 0) input.set(ant.id, { key: 'combat', kind: 'combat', nativeReached: true });
+      else if (i % 3 === 0) input.set(ant.id, moved.get(ant.id)!);
+    });
+    expectReferenceRests(state, input);
+  });
+  it('agrees in open ground, where a crowd shares one goal and later goals sit inside it', () => {
+    const state = explorers(400, 'open-field');
+    const input = new Map(state.ants.map((ant, i) => [ant.id, pointGoal(i < 300 ? { x: 60_500, y: 48_500 } : { x: 52_500 + i * 41, y: 47_000 + i * 7 })]));
+    expectReferenceRests(state, input);
+  });
+  it('agrees when the search must cross water to the ant\'s own land', () => {
+    // A strip of water cuts off the left edge; goals lie in the water and beyond it.
+    const base = explorers(60, 'open-field');
+    const state: SimState = { ...base, terrain: { mapId: 'cut', mapName: 'Cut', water: [{ x: 12, y: 0, width: 30, height: base.config.mapHeight }] } };
+    state.ants = state.ants.map((ant, i) => ({ ...ant, x: (i % 12) * SUB + 500, y: (i + 3) * SUB + 500 }));
+    const input = new Map(state.ants.map((ant, i) => [ant.id, pointGoal(i % 2 ? { x: 25_500 + i * 90, y: 30_500 } : { x: 90_500 + i * 70, y: 40_500 })]));
+    for (const rest of expectReferenceRests(state, input).values()) expect(rest.x).toBeLessThan(12 * SUB);
+  });
+  it.each([1, 40])('fails alike when an enclosed pocket has too few places for groups of %i', size => {
+    const base = explorers(80, 'open-field'), pocket = 6;
+    const state: SimState = { ...base, terrain: { mapId: 'pocket', mapName: 'Pocket', water: [
+      { x: 0, y: pocket, width: pocket + 1, height: 1 }, { x: pocket, y: 0, width: 1, height: pocket }] } };
+    state.ants = state.ants.map((ant, i) => ({ ...ant, colony: 0 as const, x: (i % pocket) * SUB + 500, y: (Math.floor(i / pocket) % pocket) * SUB + 500 }));
+    const input = new Map(state.ants.map((ant, i) => [ant.id, pointGoal({ x: 3_500 + Math.floor(i / size) * 10, y: 2_500 })]));
+    const attempt = (allocate: typeof assignPointRests) => {
+      const copy = cloneState(state);
+      try { allocate(copy, input); } catch (error) { return { message: (error as Error).message, ants: copy.ants }; }
+      throw new Error('expected too few places');
+    };
+    const got = attempt(assignPointRests);
+    expect(got.ants.some(ant => ant.pointRest !== undefined)).toBe(true);
+    expect(got).toEqual(attempt(referenceAssignPointRests));
+  });
+  it('agrees when jitter can bring two places of one layout too close together', () => {
+    const base = explorers(150, 'wide-plain');
+    const state: SimState = { ...base, config: { ...base.config, pointArrival: { ...base.config.pointArrival!, jitter: 500 } } };
+    const input = new Map(state.ants.map((ant, i) => [ant.id, pointGoal(edgeGoal(state, Math.floor(i / 3) * 700))]));
+    expectReferenceRests(state, input);
   });
 });
 
