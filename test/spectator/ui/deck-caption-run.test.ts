@@ -59,7 +59,7 @@ function mounted(...frames: Frame[]): { host: ElementPort; caption: ElementPort 
   Object.assign(port.win.location, { href: "https://antwars.example/?replay=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
   for (const frame of frames) hud.update(view(frame));
   return { host, caption: host.byClass("d1-caption")[0]! };
 }

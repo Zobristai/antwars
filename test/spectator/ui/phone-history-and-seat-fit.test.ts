@@ -27,7 +27,7 @@ function duel() {
   let selectedAgent = -1;
   const actions = { select() {}, selectAgent(i: number) { selectedAgent = i; }, hover() {}, pointOrder() {}, focusMark() {} };
   const pane = mountTeams(doc, actions, { search: () => "", economy: [doc.createElement("div"), doc.createElement("div")] });
-  const update = () => pane.update({ frame, selected: null, selectedAgent, connection: "", board: "2d", mode: null, stalled: false }, false);
+  const update = () => pane.update({ frame, selected: null, selectedAgent, connection: "", board: "3d", mode: null, stalled: false }, false);
   pane.setWide(false); update();
   const team = pane.teams[0]!;
   team.querySelector<HTMLButtonElement>(".sb-history")!.click();
