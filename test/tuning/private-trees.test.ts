@@ -1,6 +1,6 @@
 // The tuning harness runs candidate trees from a private copy extracted from git objects. Store contents are data:
 // a tree placed in the store is never run, and a patch is applied only when its SHA-256 matches the digest given.
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { materialise, removeTree } from "../../scripts/tuning/trees.ts";
@@ -45,4 +45,19 @@ describe("candidate trees", () => {
     // A patch without a digest is refused too.
     expect(exact(store, digest, ["--patch", patch.path]).stderr).toContain("--patch-sha256 is required");
   }, 180_000);
+
+  it("are refused when a patch adds a link, before anything is written through it or run", () => {
+    // The harness puts its own player in a tree under the first name: through this link it would overwrite the file outside.
+    const outside = join(store.outside, "outside.txt"), text = "not the harness's to change\n";
+    writeFileSync(outside, text);
+    for (const name of ["tuning-player.ts", "src/sim/extra.ts"]) {
+      const patch = join(store.outside, "link.diff");
+      writeFileSync(patch, `diff --git a/${name} b/${name}\nnew file mode 120000\n--- /dev/null\n+++ b/${name}\n@@ -0,0 +1 @@\n+${outside}\n\\ No newline at end of file\n`);
+      const run = exact(store, digest, ["--patch", patch, "--patch-sha256", sha256(readFileSync(patch))]);
+      expect(readFileSync(outside, "utf8")).toBe(text);
+      expect(run.status).not.toBe(0);
+      expect(run.stderr).toContain(`the tree's "${name}" is a link`);
+      expect(run.stdout).toBe("");
+    }
+  }, 120_000);
 });

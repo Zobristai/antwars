@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } fro
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EDITABLE, readCandidate, refuseOverlap, sourceProblems } from "../../scripts/tuning/candidate.ts";
+import { networkBlocked, networkNote } from "../../scripts/tuning/isolate.ts";
 import { roundGain, scoreOf, timingProblem, type SegmentTimes } from "../../scripts/tuning/stats.ts";
 import { matchesOf, resolveSet, WORKLOAD } from "../../scripts/tuning/workload.ts";
 import { losesAnAnt, makeStore, regen, ROOT, score, setFile, workingCopy, wrapAdvance, type Store } from "./fixtures.ts";
@@ -106,7 +107,9 @@ describe("score", () => {
     expect(run.stdout).toMatch(/^NANOCLIMB_SCORE=-?\d+(\.\d+)?\n$/);
     // Beside the number, every scored window with its weight, map and ants.
     for (const line of ["50.0% short@0: four-coves, 4 colonies, 120 ants, 8 ticks; gain ", "50.0% short@4: four-coves, 4 colonies, 120 ants, 4 ticks; gain "]) expect(run.stderr).toContain(line);
+    expect(run.stderr).toContain(networkNote(networkBlocked()));
     const report = lastReport();
+    expect(report.network).toBe(networkNote(networkBlocked()));
     expect(report).toMatchObject({ candidate: { changed: ["src/sim/step.ts"] }, seeds: ["four-coves:101"], noiseBar: 0.02 });
     expect(report.windows).toEqual(expect.arrayContaining([expect.objectContaining({ map: "four-coves", seed: 101, colonies: 4, seats: 4, ants: 120, fromTick: 0, exactTicks: 8, timedTicks: 8 })]));
     expect(report.horizon).toContain("not whole matches");

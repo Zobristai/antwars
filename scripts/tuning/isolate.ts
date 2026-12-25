@@ -2,9 +2,9 @@
 // as hostile: it is given a saved state and inputs and sends back bytes. Everything that decides a result happens here,
 // in the evaluator's own process, which never imports the tree: the clock, the hashes, the comparison with the
 // references and the choice of what to time next.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { getPriority } from "node:os";
 import { join } from "node:path";
 import { FRAME, type PlayHeader, type TapeEntry } from "./player.ts";
@@ -15,7 +15,8 @@ import type { Tree } from "./trees.ts";
 export const REQUEST_LIMIT_MS = 120_000;
 /** No honest reply frame is near this size. */
 const MAX_FRAME_BYTES = 256 * 1024 * 1024;
-const PLAYER = "tuning-player.ts";
+/** The evaluator's own files in a tree it plays: the player, and the resolver Node loads before it. */
+const PLAYER = "tuning-player.ts", RESOLVER = "tuning-ts-resolve.mjs";
 
 /** Everything a scenario needs to play from tick 0: written by regen, read by the evaluator, never by a candidate. */
 export interface Scenario {
@@ -32,6 +33,45 @@ export class Rejected extends Error {}
 export function productionFlags(tree: Tree): string[] {
   const pkg = JSON.parse(readFileSync(join(tree.dir, "package.json"), "utf8")) as { scripts?: { start?: string } };
   return (pkg.scripts?.start ?? "").split(" ").filter(a => a.startsWith("--max-"));
+}
+
+const installed = new Set<string>();
+/**
+ * Put the evaluator's own files in a tree, once. Whatever the tree has under those names is deleted and each file is
+ * created new, so nothing in the tree is run in their place and no link can send the write elsewhere.
+ */
+function install(tree: Tree): void {
+  if (installed.has(tree.dir)) return;
+  for (const [name, own] of [[PLAYER, join(import.meta.dirname, "player.ts")], [RESOLVER, join(import.meta.dirname, "..", "..", "src", "ts-resolve.mjs")]] as const) {
+    const path = join(tree.dir, name), bytes = readFileSync(own);
+    rmSync(path, { recursive: true, force: true });
+    writeFileSync(path, bytes, { flag: "wx" });
+  }
+  installed.add(tree.dir);
+}
+
+/** Runs a command as the same user in a new network namespace, which has no way out. */
+const withoutNetwork = (unshare: string): string[] => [unshare, "--user", `--map-user=${process.getuid?.() ?? 0}`, `--map-group=${process.getgid?.() ?? 0}`, "--net", "--"];
+const UNSHARE = "/usr/bin/unshare";
+/** Whether this machine lets the harness cut a process off from the network, found by doing it. */
+export function canBlockNetwork(unshare = UNSHARE): boolean {
+  const [file, ...args] = withoutNetwork(unshare);
+  const r = spawnSync(file!, [...args, process.execPath, "-p", "Object.keys(require('node:os').networkInterfaces()).every(name => name === 'lo')"], { env: {}, encoding: "utf8", timeout: 30_000 });
+  return r.status === 0 && r.stdout === "true\n";
+}
+let blocked: boolean | undefined;
+/** Whether the children of this run are cut off from the network. Decided once: where they are, one that cannot be does not start. */
+export const networkBlocked = (): boolean => blocked ??= canBlockNetwork();
+/** What a score says about it. The second sentence holds either way: a namespace does not cover sockets that are files. */
+export const networkNote = (isBlocked: boolean): string => (isBlocked
+  ? "network: blocked for the candidate's processes."
+  : "network: NOT BLOCKED. This machine cannot cut the candidate's processes off, so run a climb only where there is no network.")
+  + " Run a climb only where its user can reach no daemon or other privileged socket: Unix socket files are not blocked.";
+
+/** The command that starts a child on a tree. None of the tree's own code runs until the player loads it. */
+export function childCommand(tree: Tree, cutOff = networkBlocked()): readonly [file: string, ...args: string[]] {
+  const node = [process.execPath, ...productionFlags(tree), "--permission", `--allow-fs-read=${tree.dir}/`, "--disable-sigusr1", "--import", join(tree.dir, RESOLVER), join(tree.dir, PLAYER)];
+  return (cutOff ? [...withoutNetwork(UNSHARE), ...node] : node) as [string, ...string[]];
 }
 
 const frame = (body: Uint8Array): Buffer => {
@@ -72,11 +112,11 @@ export class Player {
 
   constructor(tree: Tree, what: string, limitMs = REQUEST_LIMIT_MS) {
     this.what = what; this.limitMs = limitMs;
-    copyFileSync(join(import.meta.dirname, "player.ts"), join(tree.dir, PLAYER));
+    install(tree);
+    const [file, ...args] = childCommand(tree);
     // Its own process group: some systems hang up a whole group, this process and its shell included, when a process in
     // it ends while another is frozen (see pause).
-    this.child = spawn(process.execPath, [...productionFlags(tree), "--permission", `--allow-fs-read=${tree.dir}/`, "--disable-sigusr1",
-      "--import", join(tree.dir, "src", "ts-resolve.mjs"), join(tree.dir, PLAYER)], { cwd: tree.dir, env: {}, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    this.child = spawn(file, args, { cwd: tree.dir, env: {}, stdio: ["pipe", "pipe", "pipe"], detached: true });
     endWithHarness(this.child);
     this.priority = this.child.pid === undefined ? 0 : getPriority(this.child.pid);
     this.child.on("error", () => this.fail("could not be started"));

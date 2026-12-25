@@ -63,6 +63,13 @@ user, and removes it on exit. Trees are never kept in or run from the store.
 - **The child** (`scripts/tuning/player.ts`) runs the tree. It has an empty environment and Node's permission mode: it
   can read its own tree and nothing else, and cannot write, start a process or start a thread. It can import only the
   tree's own `src`, and `src/sim` only itself. It gets a saved state and inputs, and sends back bytes.
+- **No code of the tree runs before those limits are in place.** The child's own files, the player and the module
+  resolver loaded before it, come from the evaluator's checkout and are created new in each tree. A tree with a link,
+  or anything else but plain files and folders, is refused before it is used.
+- **The child has no network where the machine allows that.** Node 24's permission mode does not cover the network, so
+  the harness starts each child with `unshare` (Linux, `/usr/bin/unshare`) in a network namespace of its own, which has
+  no way out. It tries this once at the start of a run. If it works, a child that cannot be cut off does not start. If
+  it does not, as in many containers, children run with the network open, and `score` says so.
 - **The child checks what it is about to send.** The simulator's code shares the child's built-in objects, so it could
   replace `JSON.stringify` and leave out a field it added. Each time that code has run, before anything is written, the
   child checks that every built-in object of the language is as it was before the tree loaded, and that the results are
@@ -228,5 +235,12 @@ the rest of those matches, other maps or other seeds. After the fresh timing, an
 
 Then read its diff. No evaluator can rule out code that recognises the evaluator and behaves only there.
 
-A child has no network permission to lose under Node 24, so it could open a connection if it got past both the import
-block and the source check. Run a climb where that would not matter.
+**Where to run a climb.** A candidate that got past the import block and the source check could still reach whatever its
+process can. `score` says on standard error, and in its report, which case applies:
+
+- `network: blocked`: the candidate's processes cannot open a network connection.
+- `network: NOT BLOCKED`: they can. Run the climb only where there is no network.
+
+Either way, **run a climb only where its user can reach no daemon or other privileged socket**, such as a container
+daemon's. A Unix socket that is a file is not part of the network, so neither the namespace nor the permission mode
+blocks it. A disposable machine or container of its own, with nothing mounted in, does.

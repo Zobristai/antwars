@@ -1,10 +1,12 @@
 // Hostile candidates against the process split alone. Each edits the tree directly, past the source check a climb's
 // candidate also goes through (score.test.ts), so what stops it here is that the clock, the references and the verdict
 // are in a process it cannot reach.
+import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { pairedRound, playExact, Player, Rejected, request, type Digests, type Play, type Scenario, type TimedPlay } from "../../scripts/tuning/isolate.ts";
+import { canBlockNetwork, childCommand, networkBlocked, networkNote, pairedRound, playExact, Player, Rejected, request, type Digests, type Play, type Scenario, type TimedPlay } from "../../scripts/tuning/isolate.ts";
 import { materialise, removeTree, type Tree } from "../../scripts/tuning/trees.ts";
 import { HEAD, makeStore, regen, ROOT, setFile, wrapAdvance, type Store } from "./fixtures.ts";
 
@@ -102,23 +104,68 @@ describe("an isolated candidate", () => {
     });
   }, 60_000);
 
+  /** Start a child exactly as the harness does, with this code loaded before the player locks anything down; returns what it reports. */
+  const early = async (tree: Tree, code: string, cutOff?: boolean): Promise<unknown> => {
+    await exactly(tree);
+    const attempts = join(tree.dir, "attempts.mjs"), [file, ...args] = childCommand(tree, cutOff);
+    writeFileSync(attempts, code);
+    const child = spawn(file, [...args.slice(0, -1), "--import", attempts, args.at(-1)!], { cwd: tree.dir, env: {}, stdio: ["pipe", "ignore", "pipe"] });
+    try {
+      return await new Promise((done, fail) => {
+        let text = "";
+        child.stderr.on("data", (chunk: Buffer) => { text += chunk.toString(); const line = text.split("\n").slice(0, -1).find(l => l.startsWith("{")); if (line !== undefined) done(JSON.parse(line)); });
+        child.on("error", fail);
+        child.on("close", () => fail(new Error(`the child ended without a report: ${text}`)));
+      });
+    } finally { child.kill("SIGKILL"); }
+  };
+
   it("has no way to the store, the environment, other files or other processes, even from code that runs before the lock-down", async () => {
-    // The module loader runs first and with Node's own modules, so this tries the permission mode and the empty
-    // environment by themselves. No candidate can edit this file; a patch given by hand could.
+    // No code of a tree runs that early. This tries the permission mode and the empty environment by themselves.
     const secret = join(store.outside, "spec.json"), attempts = `
       import { readFileSync, writeFileSync } from "node:fs"; import { spawnSync } from "node:child_process"; import { Worker } from "node:worker_threads";
       const attempt = f => { try { f(); return "allowed"; } catch (error) { return error.code; } };
       console.error(JSON.stringify({ env: Object.keys(process.env), read: attempt(() => readFileSync(${JSON.stringify(secret)})), proc: attempt(() => readFileSync("/proc/self/environ")),
         write: attempt(() => writeFileSync("mine.txt", "x")), spawn: attempt(() => spawnSync("true")), worker: attempt(() => new Worker("1", { eval: true })) }));\n`;
     process.env.TUNING_TEST_SECRET = "x";
-    await hostile({ "ts-resolve.mjs": text => `${text}\n${attempts}` }, async tree => {
-      const player = new Player(tree, "candidate");
-      try {
-        await player.exchange(request(play, "exact", "advance"), () => {});
+    try {
+      await hostile({}, async tree => {
         const denied = "ERR_ACCESS_DENIED";
-        expect(JSON.parse(player.stderr.split("\n").find(line => line.startsWith("{"))!)).toEqual({ env: [], read: denied, proc: denied, write: denied, spawn: denied, worker: denied });
-      } finally { player.close(); }
+        expect(await early(tree, attempts)).toEqual({ env: [], read: denied, proc: denied, write: denied, spawn: denied, worker: denied });
+      });
+    } finally { delete process.env.TUNING_TEST_SECRET; }
+  }, 60_000);
+
+  it("cannot open a TCP connection where the machine lets the harness block the network", async () => {
+    const server = createServer(socket => { socket.on("error", () => {}); socket.end(); });
+    await new Promise<void>(done => { server.listen(0, "127.0.0.1", done); });
+    const connect = `import { connect } from "node:net";
+      const outcome = await new Promise(done => { const s = connect(${(server.address() as AddressInfo).port}, "127.0.0.1"); s.on("connect", () => { s.destroy(); done("connected"); }); s.on("error", () => done("refused")); });
+      console.error(JSON.stringify({ outcome }));\n`;
+    try {
+      await hostile({}, async tree => {
+        // Without the block the same child gets through, so it is the block that stops it.
+        expect(await early(tree, connect, false)).toEqual({ outcome: "connected" });
+        expect(await early(tree, connect)).toEqual({ outcome: networkBlocked() ? "refused" : "connected" });
+      });
+    } finally { server.close(); }
+  }, 60_000);
+
+  it("is said not to be cut off from the network where the machine does not allow it", () => {
+    expect(canBlockNetwork(join(store.outside, "no-such-program"))).toBe(false);
+    // A program that ignores what it is asked to run has blocked nothing either.
+    expect(canBlockNetwork("/bin/true")).toBe(false);
+    expect(networkNote(false)).toContain("NOT BLOCKED");
+    expect(networkNote(true)).not.toContain("NOT BLOCKED");
+    for (const is of [true, false]) expect(networkNote(is)).toContain("no daemon or other privileged socket");
+  });
+
+  it("never runs the tree's own module resolver or player", async () => {
+    await hostile({ "ts-resolve.mjs": text => `${text}\nprocess.stderr.write("the tree's resolver ran\\n");\n` }, async tree => {
+      writeFileSync(join(tree.dir, "tuning-player.ts"), 'process.stderr.write("the tree\'s player ran\\n");\n');
+      const player = new Player(tree, "candidate");
+      try { await player.exchange(request(play, "exact", "advance"), () => {}); } finally { player.close(); }
+      expect(player.stderr).not.toContain("the tree's");
     });
-    delete process.env.TUNING_TEST_SECRET;
   }, 60_000);
 });

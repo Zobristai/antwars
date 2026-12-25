@@ -4,9 +4,9 @@
 // The checkout's own branch, index and working files are never read.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 export interface Tree { readonly dir: string; readonly key: string; readonly commit: string; readonly patch: string | null; readonly patchDigest: string | null }
 /** A patch file and the SHA-256 it must have before it is applied. */
@@ -49,6 +49,13 @@ export function removeTree(tree: Tree): void {
   made.delete(tree.dir);
 }
 
+/** Refuse a tree with anything but plain files and folders: a link could lead a read or a write out of it. */
+function requirePlain(dir: string): void {
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() && !entry.isDirectory()) throw new Error(`the tree's ${JSON.stringify(relative(dir, join(entry.parentPath, entry.name)))} is a link or another special file; nothing in the tree was run`);
+  }
+}
+
 /**
  * Extract commit (+ patch) into a new private temporary directory owned by this process.
  * The patch is read once; it is applied only when its SHA-256 equals the expected digest, from the bytes that were checked.
@@ -76,6 +83,7 @@ export function materialise(checkout: string, ref: string, patch?: PatchInput, m
     execFileSync("tar", ["-x", "-C", dir], { input: archive });
     // GIT_CEILING_DIRECTORIES keeps git apply from finding any repository around the temporary directory.
     if (patchBytes !== null) execFileSync("git", ["apply", "--whitespace=nowarn", "-"], { cwd: dir, input: patchBytes, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(dir) } });
+    requirePlain(dir);
     if (modules) symlinkSync(resolve(checkout, "node_modules"), join(dir, "node_modules"), "dir");
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });

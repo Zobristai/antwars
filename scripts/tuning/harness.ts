@@ -12,7 +12,7 @@ import { cpus, loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { overlay, readCandidate, refuseOverlap } from "./candidate.ts";
-import { endWithHarness, pairedRound, playExact, productionFlags, Rejected, STREAMS, timedDigest, type Digests, type Play, type Scenario, type TimedPlay } from "./isolate.ts";
+import { endWithHarness, networkBlocked, networkNote, pairedRound, playExact, productionFlags, Rejected, STREAMS, timedDigest, type Digests, type Play, type Scenario, type TimedPlay } from "./isolate.ts";
 import { participantArgs, participate } from "./noise.ts";
 import { HARNESS_OPTIONS } from "./options.ts";
 import { functionTimes, type CpuProfile } from "./profile.ts";
@@ -265,7 +265,8 @@ function scoredSummary(w: OpenSet, timing: Timing): string {
 }
 /** The hill climb's evaluator. Only its last line writes to standard output. */
 async function score(): Promise<void> {
-  const report: Record<string, unknown> = { startedAt: new Date().toISOString(), reference: null, candidate: null, host: host() };
+  const report: Record<string, unknown> = { startedAt: new Date().toISOString(), reference: null, candidate: null, host: host() }, network = networkNote(networkBlocked());
+  report.network = network;
   try {
     for (const name of ["held-out", "scenarios", "paths", "patch", "candidate"] as const) if (o[name] !== undefined) throw new Error(`score takes no --${name}`);
     const bar = Number(required(o["noise-bar"], "noise-bar")), dir = required(o["candidate-dir"], "candidate-dir");
@@ -280,11 +281,11 @@ async function score(): Promise<void> {
     if (different !== undefined) throw new Rejected(different.difference!);
     const timing = await pairedTiming(base, tree, timedPlays(w), int(o.rounds, DEFAULT_ROUNDS, "rounds"), "score"), value = scoreOf(timing.medianPairedGain, bar);
     Object.assign(report, { timing, score: value, hostAfter: host() });
-    console.error(`report: ${writeRun("score", report)}\n${scoredSummary(w, timing)}`);
+    console.error(`${network}\nreport: ${writeRun("score", report)}\n${scoredSummary(w, timing)}`);
     console.log(`NANOCLIMB_SCORE=${value}`);
   } catch (error) {
     report.failed = (error as Error).message;
-    console.error(`no score: ${report.failed as string}\nreport: ${writeRun("score", report)}`);
+    console.error(`${network}\nno score: ${report.failed as string}\nreport: ${writeRun("score", report)}`);
     process.exitCode = 1;
   }
 }
