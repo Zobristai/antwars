@@ -4,7 +4,9 @@ import { RECORDING_AHEAD } from "./recording.ts";
 import type { SpectatorSource } from "./source.ts";
 import { measurementNow } from "./timing.ts";
 
-/** Check between whole batches. A single expensive batch already consumes the frame. */
+/** Check between whole batches. A single expensive batch already consumes the frame.
+ * Capture freezes performance.now() during a frame, so the 8 ms budget never expires
+ * there; the bounded recording queue still limits how many batches can run. */
 const SEEK_SLICE_MS = 8;
 
 /** A seek replays every delta from the beginning. Sample those batches to trim the playback buffer,
@@ -31,16 +33,20 @@ export class ReplayFrames {
     let workerMs = 0, deliveryMs = 0;
     for (;;) {
       const arrivals = input.take(realMs);
-      // Position follows the rebuild, not the slider. Keep its earlier bracket even if
-      // playback ends short of a recovery target or stalls just before landing.
+      // Trails come from the tick at or immediately before the displayed position.
+      // Keep that bracket even if a recovery stalls or ends short of its target.
+      // With another continuous tick already queued, the earliest possible landing
+      // advances by one tick at most, never past the requested position.
       const position = recording?.seeking ? recording.position : -Infinity;
+      const earliest = recording?.seekTarget != null && recording.stats.bufferedMessages > 0
+        ? Math.min(recording.seekTarget, position + TICK_MS) : position;
       for (const arrival of arrivals) {
         if (recording && this.restart(recording.generation)) playback = new Playback();
         if (arrival.kind === "prepared") {
           playback.pushPrepared(arrival.prepared, arrival.at);
           workerMs += arrival.workerMs;
           deliveryMs += arrival.deliveryMs;
-        } else playback.push(arrival.m, arrival.at, arrival.at + TICK_MS > position);
+        } else playback.push(arrival.m, arrival.at, arrival.at + TICK_MS > earliest);
       }
       if (!recording?.seeking || !arrivals.length || recording.stats.bufferedMessages < RECORDING_AHEAD) break;
       this.sample(playback, recording.time, true);

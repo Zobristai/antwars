@@ -3,6 +3,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { decodeMessage, SUB_TILE, type StreamMessage } from "../../src/live/format.ts";
+import { MAX_BOARD_SIDE_TILES } from "../../src/sim/mapBoard.ts";
 import { Frame, Playback, RENDER_DELAY_MS } from "../../web/src/buffer.ts";
 import { BODY_TURN_SPEED_DEGREES_PER_SECOND, Pivots, type TravelFrame } from "../../web/src/pivot.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
@@ -141,6 +142,34 @@ it("redraws a blocked travel chord with the same visible waypoints after trimmin
   expect(direct.walk[0]).toBe(1);
   expect(pose(backward)).toEqual(pose(direct));
   expect(backward.walk[0]).toBe(direct.walk[0]);
+});
+
+it("matches per-chord rectangle scans through empty buckets, a reversal and a blocked corner", () => {
+  // The body lags the recording through the turn at the x=8 bucket boundary.
+  // The final diagonal clips the corner of the water at (12, 8).
+  const points = [[7.5, 7], [8.25, 7], [7.75, 7], [9, 7], [11.8, 8.2], [12.2, 7.9], [12.5, 7.9]] as const;
+  const route = (width: number) => {
+    const setup = structuredClone(full.setup);
+    setup.mapW = width;
+    setup.terrain = { mapId: "water", mapName: "Water", water: [[12, 8, 2, 2]] };
+    return points.map(([x, y], tick) => {
+      const row = message(tick, { x });
+      row.ants.y[0] = Math.round(y * SUB_TILE);
+      row.ants.count = 1;
+      return { tick, ants: row.ants, board: { setup }, index: new Map([[1, 0]]), facing: new Map(), engagements: [] };
+    });
+  };
+  const sampleRoute = (width: number) => {
+    const ticks = route(width), pivots = new Pivots(), f = new Frame();
+    f.ensure(1); f.count = 1; f.id[0] = 1; f.drawRotation = new Float64Array(1);
+    pivots.advance(ticks, ticks.length - 1);
+    return [450.5, 150, 299.5, 399, 401, 499, 575].map(ms => {
+      pivots.sample(ticks, Math.floor(ms / 100), ms, f);
+      return [f.drawX![0], f.drawY![0], f.drawRotation![0], f.walk[0]];
+    });
+  };
+  // An oversized map disables the spatial index without changing nearby geometry.
+  expect(sampleRoute(32)).toEqual(sampleRoute(MAX_BOARD_SIDE_TILES + 1));
 });
 
 it("retains main's body-turn cap beyond the legacy bounds on the 128×96 board", () => {
