@@ -18,8 +18,8 @@ const LABEL_MS = 2000;
 const LIST_GAP = 6;
 const LIST_PADDING = 8;
 const LIST_MARGIN = 8;
-/** The board's area the row stands in: the 2D board's stage (ui.css) or the 3D deck's board frame (deck.css). */
-const BOARD_AREA = ".d2-stage, .d1-frame";
+/** The board's area the row stands in: the deck's board frame (deck.css). */
+const BOARD_AREA = ".d1-frame";
 // Static markup (no recording data): a diamond, a downward triangle and a dot, outlined dark so each reads on the
 // track's filled and empty parts alike (replay-marks.css colours them).
 const GLYPHS = {

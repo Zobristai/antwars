@@ -100,7 +100,7 @@ export interface Legend {
   readonly words: readonly string[];
   /** The board frame's rule says the state again: solid live, double recording, dashed stalled or reconnecting, hairline connecting or no match. */
   readonly rule: Rule;
-  /** A recording's Back to live, as today's HUD offers it; the live page's own recording offer stays in the footer. */
+  /** A recording's Back to live; the live page's own recording offer stays in the footer. */
   readonly back: { readonly text: string; readonly href: string } | null;
 }
 /** The page's mode line, as the board computes it (web/src/replay.ts modeCopy). */
@@ -141,7 +141,7 @@ export function legend(hasFrame: boolean, agents: number | null, connection: str
     words.push(connection === CONNECTING_LINE ? WAITING_COPY.connecting : connection);
     rule = "dashed";
   }
-  // As today's HUD: the live page's "?replay" offer is not a way back.
+  // The live page's "?replay" offer is not a way back.
   const link = mode?.link ?? null;
   const back = link && link.text !== "" && link.href !== "?replay" ? { text: link.text, href: link.href } : null;
   return { dot, words, rule, back };
