@@ -166,9 +166,10 @@ import { nextHatchCaste } from "../../web/src/overlays.ts";
 import { dials, winConditions } from "../../web/src/ui/deck/model.ts";
 import { addAnt, emptyMatch } from "../sim/fixtures.ts";
 
-function soldierPending(config: SimConfig) {
+/** A match at the first tick a colony with the food waits more than `over` ticks, and at most `most`, for a soldier. */
+function soldierPending(config: SimConfig, over = 3, most = Infinity) {
   const state = createMatch(7, newMatchConfig(config));
-  while (!storesOf(state).some(s => s.nextCost === 6 && s.nextHatchTick > state.tick + 3 && s.food >= 6)) advance(state);
+  while (!storesOf(state).some(s => s.nextCost === 6 && s.nextHatchTick > state.tick + over && s.nextHatchTick <= state.tick + most && s.food >= 6)) advance(state);
   const rec = new SpectatorRecorder(state), init = rec.initial();
   return [encodeReplayMessage({ tick: init.tick, ants: init.ants, full: rec.initialFull(), events: [] })];
 }
@@ -216,10 +217,8 @@ it("a rules-28 recording is marked and draws rules-28 figures", () => {
   expect(frame!.lamps).toEqual([["100", 1], ["100", 1]]);
 }, 60_000);
 
-// The 2D HUD's next-hatch chip draws the same caste glyph and soldier ring as the deck, from its own copy of the interval.
-import { hatchIntervalOf } from "../../src/sim/config.ts";
-import { spawnFill } from "../../web/src/ui/format.ts";
-import { mountHud } from "../../web/src/ui/hud.ts";
+// The deck's next spawn draws the soldier's icon and fills its ring over the soldier interval of the board's own rules generation.
+import { mountDeckHud } from "../../web/src/ui/deck/hud.ts";
 import type { HudActions, HudHost, HudView } from "../../web/src/ui/types.ts";
 import { dom, type ElementPort } from "./pages/dom.ts";
 
@@ -233,48 +232,47 @@ function firstFrame(bytes: readonly Uint8Array[]): Frame {
   }
   throw new Error("no frame");
 }
-/** The HUD's next-hatch chips; the test DOM keeps icon markup as text, so the ring's circle is added where the markup has one. */
-function hudChips(f: Frame) {
+/** The deck's drawn next spawns, by colony; the test DOM keeps icon markup as text, so the ring's circle is added where the markup has one. */
+function drawnSpawns(f: Frame) {
   const port = dom({ search: "" });
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
-  // Full motion: the HUD draws the exact fill, where reduced motion would round it to quarters.
-  Object.assign(port.win, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
   const create = port.doc.createElement;
   port.doc.createElement = (tag: string) => {
     const node = create(tag);
     Object.defineProperty(node, "innerHTML", { set(markup: string) {
       (node as unknown as ElementPort).html = markup;
-      if (markup.includes('class="d2-pie"')) { const pie = create("circle"); pie.className = "d2-pie"; node.append(pie); }
+      if (markup.includes('class="d1-ring-fill"')) { const fill = create("circle"); fill.className = "d1-ring-fill"; node.append(fill); }
     } });
     return node;
   };
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions: hudActions } as unknown as HudHost);
-  hud.update({ frame: f, connection: "live", board: "2d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
-  for (const half of host.byClass("d2-half")) half.click(); // pin both drawers, where the chip is drawn
-  return host.byClass("d2-next").map(chip => ({ glyph: chip.byClass("d2-chip-icon")[0]!.html, offset: chip.byClass("d2-pie")[0]!.style.strokeDashoffset }));
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions: hudActions } as unknown as HudHost);
+  hud.update({ frame: f, connection: "", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
+  return f.board!.stores.map((_, c) => {
+    const next = host.byClass("d1-econ").find(e => e.classes().includes(`c${c}`))!.byClass("d1-next")[0]!, caste = next.byClass("d1-caste")[0]!;
+    return { icon: caste.hidden ? null : caste.html, fill: next.byClass("d1-ring-fill")[0]!.getAttribute("stroke-dasharray") };
+  });
 }
-/** Each colony waiting on a soldier it has food for: its ring as the board's rules generation fixes it: the soldier interval of `config`. */
-function soldierRings(f: Frame, config: SimConfig) {
-  const b = f.board!, interval = hatchIntervalOf(newMatchConfig(config), "soldier");
-  return b.stores.map(s => s.nextCost === 6 && s.food >= s.nextCost ? spawnFill({ kind: "waiting" }, s.nextHatchTick, interval, f.tick) : null);
-}
+/** Each colony's quarter-stepped ring while it waits on a soldier it has food for, worked out here for a soldier interval in ticks. */
+const soldierRings = (f: Frame, interval: number) => f.board!.stores.map(s =>
+  s.nextCost === 6 && s.food >= s.nextCost ? Math.floor((1 - (s.nextHatchTick - f.tick) / interval) * 4 + 1e-9) / 4 : null);
 
-const GENERATIONS = [["unmarked rules-27", rules27Redesign, false], ["marked rules-28", () => rulesConfig("redesign"), true]] as const;
+// The soldier's interval in ticks: rules 27's, and rules 28's.
+const GENERATIONS = [["unmarked rules-27", rules27Redesign, false, 20], ["marked rules-28", () => rulesConfig("redesign"), true, 30]] as const;
 it.each(GENERATIONS)(
-  "an %s board draws the soldier glyph and its generation's soldier ring on the deck and the HUD", (_name, config, marked) => {
-    const f = firstFrame(soldierPending(config()));
+  "an %s board draws the soldier glyph and its generation's soldier ring on the deck", (_name, config, marked, interval) => {
+    const f = firstFrame(soldierPending(config(), 10, 20)); // a wait that the two intervals draw as different quarters
     expect(f.board!.setup.rules28 ?? false).toBe(marked);
-    const rings = soldierRings(f, config()), deck = dials(f).map(d => d.next), hud = hudChips(f);
-    const other = soldierRings(f, GENERATIONS.find(g => g[2] !== marked)![1]());
+    const rings = soldierRings(f, interval), deck = dials(f).map(d => d.next), drawn = drawnSpawns(f);
+    const other = soldierRings(f, GENERATIONS.find(g => g[2] !== marked)![3]);
     expect(rings.some(r => r !== null && r > 0 && r < 1)).toBe(true);
     rings.forEach((ring, c) => {
       if (ring === null) return;
       expect(nextHatchCaste(f.board!, f.board!.stores[c]!.nextCost)).toBe("soldier");
-      expect(deck[c]).toEqual({ kind: "waiting", caste: "soldier", fill: Math.floor(ring * 4 + 1e-9) / 4 });
-      expect(hud[c]!.glyph).toContain(SOLDIER_PATH);
-      expect(hud[c]!.offset).toBe((100 - 100 * ring).toFixed(1));
-      expect(hud[c]!.offset).not.toBe((100 - 100 * other[c]!).toFixed(1)); // the other generation's interval would differ
+      expect(deck[c]).toEqual({ kind: "waiting", caste: "soldier", fill: ring });
+      expect(drawn[c]!.icon).toContain(SOLDIER_PATH);
+      expect(drawn[c]!.fill).toBe(`${(100 * ring).toFixed(1)} 100`);
+      expect(ring).not.toBe(other[c]); // the other generation's interval would draw another fill
     });
   }, 60_000);

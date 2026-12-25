@@ -1,4 +1,4 @@
-// The deck and the 2D HUD read a rules-28 board's unit figures from its own match's stream: a rules-28 match streams
+// The deck reads a rules-28 board's unit figures from its own match's stream: a rules-28 match streams
 // them with its setup marker, read from its config. A board without the marker keeps rules 27's frozen figures. Every
 // board here is decoded from a real match's public stream; no served config is replaced.
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { createMatch } from "../../src/sim/map.ts";
 import { dials, winConditions } from "../../web/src/ui/deck/model.ts";
 import { nextHatchCaste } from "../../web/src/overlays.ts";
 import { boardQueenHp, redesignFigures } from "../../web/src/variant.ts";
-import { mountHud } from "../../web/src/ui/hud.ts";
+import { mountDeckHud } from "../../web/src/ui/deck/hud.ts";
 import type { HudActions, HudHost, HudView } from "../../web/src/ui/types.ts";
 import { dom, type ElementPort } from "./pages/dom.ts";
 import { rules27Redesign } from "../rules27.ts";
@@ -54,15 +54,15 @@ function frameOf(marked: boolean, queenHp: number, nextCost: readonly [number, n
 
 const actions = { hover() {}, trails() {}, tilt() {}, focusMark() {}, select() {}, selectAgent() {}, openSheet() {}, pointOrder() {} } as unknown as HudActions;
 
-/** The 2D HUD's queen cells after one frame: each cell's fill width and its spoken reading. */
-function hudQueenCells(frame: Frame) {
+/** The deck's drawn queen lamps after one frame: each lamp's fill, its figure and its spoken reading. */
+function drawnLamps(frame: Frame) {
   const port = dom({ search: "" });
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
   port.body.append(host);
-  const hud = mountHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
-  hud.update({ frame, connection: "live", board: "2d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
-  return host.byClass("d2-cell").map(cell => ({ width: (cell.byClass("d2-cell-fill")[0]!.style as unknown as { width: string }).width, label: cell.getAttribute("aria-label") }));
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+  hud.update({ frame, connection: "", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
+  return host.byClass("d1-lamp").map(lamp => ({ fill: lamp.style.getPropertyValue("--d1-f"), hp: lamp.byClass("d1-lamp-hp")[0]!.textContent, label: lamp.getAttribute("aria-label") }));
 }
 
 describe("a board's unit figures follow its rules generation", () => {
@@ -99,9 +99,10 @@ describe("a board's unit figures follow its rules generation", () => {
     expect(nextHatchCaste(frameOf(false, 40_000, [3, 3]).board!, 2)).toBeNull();
   });
 
-  it("the 2D HUD's queen cells fill against the generation's full HP", () => {
-    expect(hudQueenCells(frameOf(true, 50_000, [2, 2])).map(c => c.width)).toEqual(["50.0%", "50.0%"]);
-    expect(hudQueenCells(frameOf(false, 20_000, [3, 3])).map(c => c.width)).toEqual(["50.0%", "50.0%"]);
-    expect(hudQueenCells(frameOf(true, 50_000, [2, 2]))[0]!.label).toContain("queen 1: 50 HP");
+  it("draws the deck's queen lamps filled against the generation's full HP, with her figure and words", () => {
+    const marked = drawnLamps(frameOf(true, 50_000, [2, 2])), unmarked = drawnLamps(frameOf(false, 20_000, [3, 3]));
+    expect(marked.map(l => [l.fill, l.hp])).toEqual([["50.0%", "50"], ["50.0%", "50"]]);
+    expect(unmarked.map(l => [l.fill, l.hp])).toEqual([["50.0%", "20"], ["50.0%", "20"]]);
+    for (const lamp of marked) expect(lamp.label).toContain("Queen 1: 50 HP");
   });
 });

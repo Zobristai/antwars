@@ -1,5 +1,5 @@
-// A match's drawn colony names carry their source notes as tooltips in the board's caption (the 2D board's toast and the
-// 3D deck's caption) and in the result box; hovering each name must reach it, so the note shows. The HUDs are mounted on
+// A match's drawn colony names carry their source notes as tooltips in the board's caption
+// and in the result box; hovering each name must reach it, so the note shows. The HUD is mounted on
 // the test port, written out as markup and laid out in headless Chromium with the client's own stylesheets (ui.css and
 // deck.css, which the client bundles together); the pointer is then moved over each name. Not visual evidence.
 import { readFileSync } from "node:fs";
@@ -8,7 +8,6 @@ import { chromium, type Browser } from "playwright-core";
 import { Frame, type Board } from "../../../web/src/buffer.ts";
 import { colonyNameNote } from "../../../src/sim/colonyNames.ts";
 import { SUB_TILE, type StreamAgent, type StreamQueen } from "../../../src/live/format.ts";
-import { mountHud } from "../../../web/src/ui/hud.ts";
 import { mountDeckHud } from "../../../web/src/ui/deck/hud.ts";
 import { mountResultModal } from "../../../web/src/ui/deck/result-modal.ts";
 import type { HudActions, HudHost, HudView } from "../../../web/src/ui/types.ts";
@@ -43,8 +42,8 @@ function frameOf(ended: boolean): Frame {
 
 const actions = { hover() {}, trails() {}, tilt() {}, focusMark() {}, select() {}, selectAgent() {}, openSheet() {}, pointOrder() {} } as unknown as HudActions;
 
-/** The caption's HUD (2D board or 3D deck), or the result box alone, mounted on the test port. */
-function mounted(what: "2d" | "3d" | "result"): ElementPort {
+/** The caption's HUD, or the result box alone, mounted on the test port. */
+function mounted(what: "caption" | "result"): ElementPort {
   const port = dom({ search: "" });
   Object.assign(port.win.location, { href: "https://antwars.example/?watch=1", pathname: "/" });
   const host = port.doc.createElement("div") as unknown as ElementPort;
@@ -55,8 +54,8 @@ function mounted(what: "2d" | "3d" | "result"): ElementPort {
     modal.update(frameOf(true));
     return host;
   }
-  const hud = (what === "3d" ? mountDeckHud : mountHud)({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions } as unknown as HudHost);
-  hud.update({ frame: frameOf(false), connection: "live", board: what, selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
+  const hud = mountDeckHud({ doc: port.doc, host, tips: [], replay: null, teamView: null, waiting: null, actions } as unknown as HudHost);
+  hud.update({ frame: frameOf(false), connection: "live", board: "3d", selected: null, selectedAgent: -1, mode: null, stalled: false } as HudView);
   return host;
 }
 
@@ -66,12 +65,12 @@ beforeAll(async () => { browser = await chromium.launch({ executablePath: proces
 afterAll(async () => { await browser?.close(); });
 
 /** Each drawn name's note and what hovering the name shows: the tooltip of the element under the pointer, and whether the name is hovered. */
-async function hovered(what: "2d" | "3d" | "result", width: number) {
+async function hovered(what: "caption" | "result", width: number) {
   const page = await browser.newPage({ viewport: { width, height: 800 } });
   try {
     await page.setContent(`<!doctype html><style>${STYLES}</style><div class="aw-hud">${markup(mounted(what))}</div>`);
     // Every element whose tooltip is a drawn name's note: the names in the text, and the result's headline.
-    const scope = { "2d": ".d2-toast", "3d": ".d1-caption", result: "dialog" }[what];
+    const scope = { caption: ".d1-caption", result: "dialog" }[what];
     const names = page.locator(DRAWN.map(name => `${scope} [title="${colonyNameNote(name)}"]`).join(", "));
     const shown: { name: string; note: string | null; tooltip: string | null; hovered: boolean }[] = [];
     for (let i = 0; i < await names.count(); i++) {
@@ -90,8 +89,8 @@ async function hovered(what: "2d" | "3d" | "result", width: number) {
 }
 
 describe("hovering a drawn colony name shows its source note", () => {
-  // On a phone the 3D deck's controls row covers its caption, on main as here, so no name shows there to hover.
-  const cases = [["2d", "the 2D board's caption", [1280, 390]], ["3d", "the 3D deck's caption", [1280]], ["result", "the result box", [1280, 390]]] as const;
+  // On a phone the deck's controls row covers its caption, on main as here, so no name shows there to hover.
+  const cases = [["caption", "the board's caption", [1280]], ["result", "the result box", [1280, 390]]] as const;
   for (const [what, label, widths] of cases) {
     for (const width of widths) {
       it(`in ${label} at ${width}px`, async () => {
