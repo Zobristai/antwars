@@ -234,11 +234,8 @@ export const withUnits = (s: string): string => s.replace(/(\d) (?=(?:s|ms|min|h
 export interface LiveRow {
   readonly id: string; readonly href: string; readonly title: string; readonly detail: string;
 }
-export function liveRow(m: LiveMatch, search: string): LiveRow {
-  const params = new URLSearchParams(search);
+export function liveRow(m: LiveMatch): LiveRow {
   const href = new URLSearchParams({ lobby: m.lobbyId, watch: "1" });
-  const tilt = params.get("tilt");
-  if (tilt !== null) href.set("tilt", tilt);
   return {
     id: m.lobbyId, href: `/?${href}`, title: withUnits(`${m.rated ? "Rated" : "Unrated"} match · ${m.delaySeconds} s behind`),
     detail: `Started ${utcStamp(m.startedAt) ?? "at an unknown time"} · lobby ${m.lobbyId}`,
