@@ -1,15 +1,14 @@
 // The Instrument deck: the few marks the deck draws itself, as inline SVG in the current ink.
 // The badge, mark, order and crown icons are today's (ui/icons.ts); these add the board's whole-board corners, the two
-// castes and the rings, drawn as Current's HUD draws them (ui/hud.ts ICONS, not exported there).
+// castes and the rings, drawn as the score panel draws them.
 
 const svg = (body: string, size: number, box = 24, width = 2) =>
   `<svg viewBox="0 0 ${box} ${box}" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
 
 /**
- * The castes' line icons as SVG path data in a 24-unit box, stroked with round caps and joins (worker and soldier as
- * ui/hud.ts ICONS.worker and ICONS.soldier): drawn here as markup for the next spawn's ring, and in Pixi by the board's
- * count-mark labels (words.ts), so both read the same icon. The flyer's two spread wings from its body are drawn by the
- * board's labels only, where its mask has not loaded.
+ * The castes' line icons as SVG path data in a 24-unit box, stroked with round caps and joins: drawn here as markup for
+ * the next spawn's ring, and in Pixi by the board's count-mark labels (words.ts), so both read the same
+ * icon. The flyer's two spread wings from its body are drawn by the board's labels only, where its mask has not loaded.
  */
 export const CASTE_ICON_PATH = {
   worker: "M5 21 16 8M6 5c6-4 11-1 14 5L13 7 6 5Z",
@@ -19,10 +18,10 @@ export const CASTE_ICON_PATH = {
 
 export const D1_ICON = {
   history: svg('<path d="M5 6.5h10m-10 3.5h10m-10 3.5h10" stroke-linecap="butt"/>', 20, 20, 1.5),
-  /** The whole board: a frame's four corners (ui/hud.ts ICONS.whole). */
+  /** The whole board: a frame's four corners. */
   get whole() { return domIcon("whole", svg('<path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/>', 16, 20, 1.8)); },
   get close() { return domIcon("close", svg('<path d="M6 6l12 12M18 6 6 18"/>', 16)); },
-  /** The next ant's caste (ui/hud.ts ICONS.worker and ICONS.soldier), small enough to sit inside the next spawn's ring. */
+  /** The next ant's caste, small enough to sit inside the next spawn's ring. */
   get worker() { return domIcon("worker", svg(`<path d="${CASTE_ICON_PATH.worker}"/>`, 11, 24, 2.6)); },
   get soldier() { return domIcon("soldier", svg(`<path d="${CASTE_ICON_PATH.soldier}"/>`, 11, 24, 2.6)); },
 } as const;

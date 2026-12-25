@@ -1,4 +1,4 @@
-// Score Band is the shared spectator HUD for both board renderers and every match mode.
+// Score Band is the spectator HUD, with a board or without one, in every match mode.
 // Desktop: comparison above colony rows. Phone: board first, then clock/map, colony cards and comparison.
 // Existing controls, selection, history and the result modal stay attached to the displayed playback frame.
 // Match metadata is separate from the single-line connection state; neither loses information to fit.
@@ -17,7 +17,7 @@ import { COLONY_INK, h, setAttr, setColonyText, setHidden, setText } from "../do
 import { OFFER_TEXT } from "../../replay.ts";
 import { INSPIRED_BY_URL, PAGE_COPY } from "../../story.ts";
 import { ZOOM_STEP } from "../../camera.ts";
-import { OVERVIEW_LABEL } from "../hud.ts";
+import "../ui.css";
 import { D1_ICON } from "./icons.ts";
 import { ICON } from "../icons.ts";
 import { LOG_EXPLAINER, VISUAL_KEY, keyText } from "../../overlays.ts";
@@ -29,6 +29,8 @@ import { mountTeams } from "./pane.ts";
 import { mountAgentDialog } from "./dialog.ts";
 import { caption, colonyCount, D1_COPY, legend, type Caption, type Legend } from "./model.ts";
 
+/** The board's own control: the whole board from straight above. */
+const OVERVIEW_LABEL = "Whole board, from above";
 /** Below this width Bring your agent has no room beside the wordmark and the pages, and stands at the deck's end.
  * In em, so it grows with the browser's text size: 520 px at default text. */
 const BUTTON_IN_BAR = "(min-width: 32.5em)";

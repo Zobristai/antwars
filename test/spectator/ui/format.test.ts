@@ -232,7 +232,7 @@ describe("matches rows", () => {
     expect(withUnits("Rated match · 300 s behind · 2 HP · 12 seconds")).toBe("Rated match · 300 s behind · 2 HP · 12 seconds");
   });
   it("links a live row to the existing watch address and dates only real instants", () => {
-    expect(liveRow({ lobbyId: "L1", startedAt: Date.UTC(2026, 9, 23, 3, 36), rated: true, delaySeconds: 300, colonies: [[], []] }, "?board=2d&invite=x").href).toBe("/?lobby=L1&watch=1");
+    expect(liveRow({ lobbyId: "L1", startedAt: Date.UTC(2026, 9, 23, 3, 36), rated: true, delaySeconds: 300, colonies: [[], []] }).href).toBe("/?lobby=L1&watch=1");
     expect(utcStamp("2026-10-23T03:36:00.000Z")).toBe("23 Oct 2026 · 03:36 UTC");
     expect(utcStamp("soon")).toBeNull();
   });

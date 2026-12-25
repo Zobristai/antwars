@@ -129,7 +129,7 @@ export function mountMatches(doc: Document, host: HTMLElement, actions: MatchesA
   // ---------------------------------------------------------------- Live now
   const liveCard = (view: MatchesView): HTMLElement => parts.matchCard({
     list: "live", titleId: "d1p-live-title", title: PAGE_WORDS.live, state: liveLine(view),
-    rows: view.live.rows.map(match => liveMatchRow(match, search)),
+    rows: view.live.rows.map(match => liveMatchRow(match)),
     loading: view.live.status === "loading" && view.live.rows.length === 0, actionHead: "Watch",
   });
 
@@ -185,8 +185,8 @@ export function livePlayers(seats: readonly LiveSeat[]): SeatGroup[] {
 
 /** A live match as the one row builder draws it: its start, the type the catalog gives, each colony's players with no
  * result, LIVE, and Watch. */
-export function liveMatchRow(match: LiveMatch, search: string): MatchRow {
-  const row = liveRow(match, search), when = utcStamp(match.startedAt) ?? START_UNKNOWN;
+export function liveMatchRow(match: LiveMatch): MatchRow {
+  const row = liveRow(match), when = utcStamp(match.startedAt) ?? START_UNKNOWN;
   const seated = match.colonies.some(seats => seats.length > 0);
   const colony = (seats: readonly LiveSeat[]): ColonyCell => {
     const lines = livePlayers(seats);
