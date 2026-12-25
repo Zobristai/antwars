@@ -175,9 +175,10 @@ describe("four colonies' 3D ground shader", () => {
 
   it("keeps a two-colony match's ground code byte for byte, plain and on the steppe look", () => {
     // Measured on the program branch before four colonies (f631c26d498dd0716b416193abb79ac93e2f6884), rated names.
+    // The third hash was measured again when a comment in that code was reworded; its statements are unchanged.
     const before = {
-      plain: ["aefb0a4950297f153843c6b6182218dd11e05433666ba2d109cba617374c2ca9", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "e80a81b992442165f94907f97506a65c182e880e2ff80ec157d4a777a886389a"],
-      steppe: ["044ccc760e01c9be8fd9a4c2b4749c704212d6e20954cf818f45977b764d9c57", "9bc75b0131eebb2b5c2a1bb49bf8af4955b531b7a3f9bbac3e675e51170e61f6", "e80a81b992442165f94907f97506a65c182e880e2ff80ec157d4a777a886389a"],
+      plain: ["aefb0a4950297f153843c6b6182218dd11e05433666ba2d109cba617374c2ca9", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "31d9aa85af4170a532824e1580c8dcc2e24e56050ed2a5d62ad0c3e43fa1926e"],
+      steppe: ["044ccc760e01c9be8fd9a4c2b4749c704212d6e20954cf818f45977b764d9c57", "9bc75b0131eebb2b5c2a1bb49bf8af4955b531b7a3f9bbac3e675e51170e61f6", "31d9aa85af4170a532824e1580c8dcc2e24e56050ed2a5d62ad0c3e43fa1926e"],
     };
     const hashes = () => {
       const code = ground.plugin.getCustomCode("fragment")!;
