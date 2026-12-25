@@ -170,12 +170,12 @@ describe("scrolling HUD fit evidence", () => {
       await page.addScriptTag({ type: "module", content: `
         import { mountDeckHud } from '/web/src/ui/deck/hud.ts';
         import { scoreFrame } from '/test/spectator/ui/score-band-frame.ts';
-        const hud = mountDeckHud({ doc: document, host: document.querySelector('.aw-hud'), tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions: {} });
+        const hud = mountDeckHud({ doc: document, host: document.querySelector('.aw-hud'), tips: [], replay: null, teamView: null, waiting: null, actions: {} });
         const show = kills => {
           const frame = scoreFrame(kills.length);
           if (kills.length === 2) frame.board.deaths = [kills[1], kills[0]];
           else frame.board.kills = kills;
-          hud.update({ frame, connection:'live', mode:null, board:'2d', selected:null, selectedAgent:-1, stalled:false });
+          hud.update({ frame, connection:'live', mode:null, board:'3d', selected:null, selectedAgent:-1, stalled:false });
         };
         addEventListener('test-scores', event => show(event.detail)); show([0, 0, 0, 0]);
       ` });
@@ -688,7 +688,7 @@ describe("scrolling HUD fit evidence", () => {
             const controls = mountReplayControls(document, { duration:600000, rate:1, position:0, error:null,
               events:[{kind:'nest', colony:0, ms:450000, tick:4500}],
               seek(ms) { document.body.dataset.sought = ms; requestAnimationFrame(() => paint(null)); } }, ['Lake Hodges Colony','Sample Colony']);
-            const hud = mountDeckHud({doc:document, host:document.querySelector('.aw-hud'), replay:controls.el, tips:[], teamView:null, waiting:null, boardAspect:null, actions:{}});
+            const hud = mountDeckHud({doc:document, host:document.querySelector('.aw-hud'), replay:controls.el, tips:[], teamView:null, waiting:null, actions:{}});
             const frame = scoreFrame();
             const paint = frame => hud.update({frame, board:'3d', mode:{label:'RECORDING · rated match', detail:'', link:null}, connection:'', stalled:false, selected:null, selectedAgent:-1});
             addEventListener('show-frame', () => paint(frame));
@@ -794,7 +794,7 @@ describe("scrolling HUD fit evidence", () => {
                 seek(ms) { document.body.dataset.sought = String(ms) }};
               const controls = mountReplayControls(document, recording, ['Lake Hodges Colony','Sample Colony']);
               window.setPosition = ms => { recording.position = ms; controls.update(); };
-              mountDeckHud({doc:document, host:document.querySelector('.aw-hud'), replay:controls.el, tips:[], teamView:null, waiting:null, boardAspect:null, actions:{}});
+              mountDeckHud({doc:document, host:document.querySelector('.aw-hud'), replay:controls.el, tips:[], teamView:null, waiting:null, actions:{}});
               function update() { controls.update(); requestAnimationFrame(update); } update();
             ` });
             for (const width of [320, 390, 1024, 75 * size - 1, 75 * size, 1280]) {
@@ -899,8 +899,8 @@ describe("scrolling HUD fit evidence", () => {
         await page.addScriptTag({ type: "module", content: `
           import { mountDeckHud } from '/web/src/ui/deck/hud.ts';
           import { scoreFrame } from '/test/spectator/ui/score-band-frame.ts';
-          const hud = mountDeckHud({ doc: document, host: document.querySelector('.aw-hud'), tips: [], replay: null, teamView: null, waiting: null, boardAspect: null, actions: {} });
-          const view = { frame: scoreFrame(2, 0), connection: 'Reconnecting…', mode: { label: 'LIVE', detail: '', link: null }, board: '2d', selected: null, selectedAgent: -1, stalled: true };
+          const hud = mountDeckHud({ doc: document, host: document.querySelector('.aw-hud'), tips: [], replay: null, teamView: null, waiting: null, actions: {} });
+          const view = { frame: scoreFrame(2, 0), connection: 'Reconnecting…', mode: { label: 'LIVE', detail: '', link: null }, board:'3d', selected: null, selectedAgent: -1, stalled: true };
           hud.update(view);
           window.addEventListener('online', () => hud.update({...view, connection:''}));
         ` });
@@ -983,7 +983,7 @@ describe("scrolling HUD fit evidence", () => {
         const events = [0, 100, 40500, 40600, 99900, 100000].map(ms => ({ kind:'nest', colony:0, ms, tick:ms/100 }));
         const controls = mountReplayControls(document, { events, duration:100000, position:70000, rate:1, error:null, seek() {} });
         const hud = mountDeckHud({ doc:document, host:document.querySelector('.aw-hud'), tips:[], replay:controls.el, teamView:null, actions:{ select() {}, selectAgent() {}, pointOrder() {}, hover() {} } });
-        hud.update({ frame:scoreFrame(), board:'2d', mode:null, connection:'', stalled:false, selected:null, selectedAgent:-1 });
+        hud.update({ frame:scoreFrame(), board:'3d', mode:null, connection:'', stalled:false, selected:null, selectedAgent:-1 });
         function step() { controls.update(); requestAnimationFrame(step); } step();
       ` });
       const counts = page.locator(".aw-mark-count");
