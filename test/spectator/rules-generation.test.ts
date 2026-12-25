@@ -166,13 +166,26 @@ import { nextHatchCaste } from "../../web/src/overlays.ts";
 import { dials, winConditions } from "../../web/src/ui/deck/model.ts";
 import { addAnt, emptyMatch } from "../sim/fixtures.ts";
 
-/** A match at the first tick a colony with the food waits more than `over` ticks, and at most `most`, for a soldier. */
-function soldierPending(config: SimConfig, over = 3, most = Infinity) {
+/** The matches here reach such a wait by about tick 115; one that has not by this tick never will in good time. */
+const SOLDIER_WAIT_LIMIT = 2_000;
+/**
+ * A match at the first tick a colony with the food waits more than `over` ticks, and at most `most`, for a soldier.
+ * Throws if the match ends first (it then stands still) or none comes by `limit`.
+ */
+function soldierPending(config: SimConfig, over = 3, most = Infinity, limit = SOLDIER_WAIT_LIMIT) {
   const state = createMatch(7, newMatchConfig(config));
-  while (!storesOf(state).some(s => s.nextCost === 6 && s.nextHatchTick > state.tick + over && s.nextHatchTick <= state.tick + most && s.food >= 6)) advance(state);
+  while (!storesOf(state).some(s => s.nextCost === 6 && s.nextHatchTick > state.tick + over && s.nextHatchTick <= state.tick + most && s.food >= 6)) {
+    if (state.result !== null || state.tick >= limit) throw new Error(`no soldier wait of ${over + 1} to ${most} ticks by tick ${state.tick}${state.result !== null ? ", when the match ended" : ""}`);
+    advance(state);
+  }
   const rec = new SpectatorRecorder(state), init = rec.initial();
   return [encodeReplayMessage({ tick: init.tick, ants: init.ants, full: rec.initialFull(), events: [] })];
 }
+it("gives up on a soldier wait that never comes, at the tick limit or at the match's end", () => {
+  // No wait is both over 10 ticks and at most 10.
+  expect(() => soldierPending(rules27Redesign(), 10, 10, 50)).toThrow("no soldier wait of 11 to 10 ticks by tick 50");
+  expect(() => soldierPending({ ...rules27Redesign(), matchTicks: 40 }, 10, 10)).toThrow("by tick 40, when the match ended");
+}, 60_000);
 function queenAttack(config: SimConfig) {
   const state = emptyMatch(100, { ...config, terrain: undefined, foodLayout: undefined, foodPatches: [], startAnts: 0, combatGraceTicks: 0,
     hatchCost: 1_000_000, matchTicks: 600, earlyWin: undefined, queenHp: { ...config.queenHp!, shieldTicks: 0 } });
