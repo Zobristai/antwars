@@ -208,7 +208,7 @@ export async function boardReadiness(page: Page, timeoutMs = 30_000): Promise<Bo
     new Promise<BoardReadiness>(res => setTimeout(() => res({ state: "timed out", ms }), ms))]), timeoutMs);
 }
 
-/** Why the page's board is not the 3D one, or null: a page whose 3D board gave way to the 2D one is ready and plays too. */
+/** Why the page's board is not the 3D one, or null. */
 export async function rendererProblem(page: Page, timeoutMs = 30_000): Promise<string | null> {
   const renderer = await page.evaluate(ms => Promise.race([
     window.__antwar.ready.then(info => info.rendererName),
@@ -264,7 +264,7 @@ export interface Playback {
   error: string | null;
 }
 
-/** The HUD root of either match HUD (web/src/ui/deck/hud.ts, web/src/ui/hud.ts). */
+/** The match HUD's root (web/src/ui/deck/hud.ts), and .d2-hud, which ui.css still styles. */
 export const HUD_ROOT = ".d1-hud, .d2-hud";
 
 /**
@@ -382,7 +382,7 @@ export async function playRecording(page: Page, playMs = HUD_PLAY_MS, evidence?:
     const box = root?.getBoundingClientRect();
     // A box alone is not enough: visibility:hidden or opacity:0 (on the HUD or an ancestor) keeps the box but shows
     // nothing, and a HUD moved off screen (by position or transform) keeps it too. The HUD overlays the board, so its
-    // box must lie inside the viewport, which it fills on both match HUDs.
+    // box must lie inside the viewport, which the match HUD fills.
     const visible = !!root && root.checkVisibility({ visibilityProperty: true, opacityProperty: true });
     const onScreen = !!box && box.width > 0 && box.height > 0
       && box.left >= -1 && box.top >= -1 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
