@@ -105,70 +105,134 @@ export function prepareInitialPointRests(previous: SimState): PointRestPreparati
 export function advanceSoftAnts(state: SimState, nativeDirections: ReadonlyMap<number, Vec>, foraging: ReadonlySet<number>, chains?: PatrolChains, prepared?: PointRestPreparation, detail = true) {
   const config = state.config, rules = config.softSeparation!;
   const patrol = config.patrolLinkTiles === undefined ? undefined : (chains ?? patrolChains(state));
+  const ants = state.ants, n = ants.length;
   // The tick's own call keeps each origin by the ant's place in state.ants, and reads the frame's goals in place:
   // a retarget below replaces only the retargeted ant's own goal, after that ant's goal was read.
-  const origins = new Map<number, { x: number; y: number }>(), originList: Vec[] = [];
-  if (detail) for (const ant of state.ants) origins.set(ant.id, { x: ant.x, y: ant.y });
-  else for (const ant of state.ants) originList.push({ x: ant.x, y: ant.y });
+  const origins = new Map<number, { x: number; y: number }>(), originList: Vec[] = detail ? [] : new Array(n);
   const decisionGoals = detail ? new Map(currentLocalGoals(state)) : currentLocalGoals(state);
   const pointRests = assignPointRests(state, decisionGoals, prepared);
-  const decisionArrival = clusterArrivals(state.ants.filter(ant => !pointRests.has(ant.id)), decisionGoals, rules.arrivalLinkRadius);
-  for (const ant of state.ants) {
-    const rest = pointRests.get(ant.id); if (rest === undefined) continue;
-    const arrived = ant.x === rest.x && ant.y === rest.y;
-    decisionArrival.set(ant.id, { key: decisionGoals.get(ant.id)!.key, arrived, native: arrived,
-      rootId: arrived ? ant.id : null, parentId: null, hops: arrived ? 0 : null });
+  // Assigning rests never moves an ant. Save origins while splitting off the resting ants, in state order.
+  const hasPointRests = pointRests.size > 0;
+  let rests: ReturnType<typeof pointRests.get>[] | undefined;
+  let restIndices: number[] | undefined;
+  let freeAnts: (typeof ants)[number][];
+  if (hasPointRests) {
+    rests = new Array(n);
+    restIndices = [];
+    freeAnts = [];
+    for (let i = 0; i < n; i++) {
+      const ant = ants[i]!;
+      if (detail) origins.set(ant.id, { x: ant.x, y: ant.y });
+      else originList[i] = { x: ant.x, y: ant.y };
+      const rest = pointRests.get(ant.id);
+      rests[i] = rest;
+      if (rest === undefined) freeAnts.push(ant);
+      else restIndices.push(i);
+    }
+  } else {
+    freeAnts = ants.slice();
+    for (let i = 0; i < n; i++) {
+      const ant = ants[i]!;
+      if (detail) origins.set(ant.id, { x: ant.x, y: ant.y });
+      else originList[i] = { x: ant.x, y: ant.y };
+    }
+  }
+  const decisionArrival = clusterArrivals(freeAnts, decisionGoals, rules.arrivalLinkRadius);
+  const restCount = restIndices === undefined ? 0 : restIndices.length;
+  let restGoals: ReturnType<typeof decisionGoals.get>[] | undefined;
+  let restArrived: Uint8Array | undefined;
+  if (restCount > 0) {
+    restGoals = new Array(restCount);
+    restArrived = new Uint8Array(restCount);
+    for (let j = 0; j < restCount; j++) {
+      const idx = restIndices![j]!, ant = ants[idx]!, id = ant.id, rest = rests![idx]!;
+      const arrived = ant.x === rest.x && ant.y === rest.y;
+      const goal = decisionGoals.get(id)!;
+      restGoals[j] = goal;
+      restArrived[j] = arrived ? 1 : 0;
+      decisionArrival.set(id, { key: goal.key, arrived, native: arrived,
+        rootId: arrived ? id : null, parentId: null, hops: arrived ? 0 : null });
+    }
   }
   const arrivals = detail ? new Map<number, LocalArrival>(decisionArrival) : decisionArrival;
   const directions = detail ? new Map(nativeDirections) : nativeDirections as Map<number, Vec>;
   const retargeted: number[] = [];
-  for (const ant of state.ants) {
-    const goal = decisionGoals.get(ant.id), arrival = arrivals.get(ant.id);
-    if (arrival?.arrived) directions.set(ant.id, ZERO);
-    if (state.config.patrolLinkTiles !== undefined && goal?.kind === 'mark' && arrival?.arrived
-      && goal.targetId === ant.patrolWaypoint && ant.claim !== undefined) {
-      const own = patrol!.get(ant.claim), target = patrol!.get(goal.targetId!);
-      if (own !== undefined && target?.chain === own.chain) nextPatrolWaypoint(ant, patrol!);
-    }
-    // Rules 27: a seated colony's workers, free or claimed, keep the food they chose
-    // and may crowd it; only house-bot sides keep the crowding retarget.
-    if (goal?.kind === 'food' && !ant.carrying && ant.caste !== 'soldier' && foraging.has(ant.id)
-      && arrival?.arrived && !goal.nativeReached && !(localRulesSide(state, ant.colony))) {
-      directions.set(ant.id, retargetClusterForager(state, ant));
-      retargeted.push(ant.id);
-      const replacement = currentLocalGoals(state).get(ant.id);
-      if (replacement === undefined) arrivals.delete(ant.id);
-      else arrivals.set(ant.id, { key: replacement.key, native: replacement.nativeReached, arrived: replacement.nativeReached,
-        rootId: replacement.nativeReached ? ant.id : null, parentId: null, hops: replacement.nativeReached ? 0 : null });
-    }
-  }
-  const goals = takeLocalGoals(state);
-  const speed = speedPerTick(config), maxX = config.mapWidth * SUB - 1, maxY = config.mapHeight * SUB - 1;
-  for (const ant of state.ants) {
-    if (ant.softFoodTarget !== undefined && goals.get(ant.id)?.kind !== 'food') ant.softFoodTarget = undefined;
-    const rest = pointRests.get(ant.id);
-    if (rest !== undefined) {
-      moveToPointRest(state, ant, rest, speed);
-      continue;
-    }
-    const dir = directions.get(ant.id) ?? ZERO;
-    if (state.terrain !== undefined) moveOnLand(config, state.terrain, ant, dir, speed);
-    else { const v = velocity(dir, speed); ant.x = clamp(ant.x + v.x, 0, maxX); ant.y = clamp(ant.y + v.y, 0, maxY); ant.vx = v.x; ant.vy = v.y; }
-  }
-  const nativePositions = new Map<number, { x: number; y: number }>();
   // Hold only a currently reachable, selected guard post. No historical arrival
   // survives a changed goal, lost contact chain, or combat choice on the next tick.
   const settledGuards = new Set<number>();
   // Local-rules guards settled at their queen stay soft, not held, but feel only the
   // small radius instead of the soldier personal space. Absent on stored matches.
   const settledLocalGuards = new Set<number>(), guardSettle = rules.guardSettle === true;
-  // One pass in ant order fills all three exactly as the separate map and filters would.
-  for (const ant of state.ants) {
-    if (detail) nativePositions.set(ant.id, { x: ant.x, y: ant.y });
-    const goal = goals.get(ant.id);
-    if (goal === undefined) continue;
-    if (goal.guardPost && arrivals.get(ant.id)?.arrived) settledGuards.add(ant.id);
-    if (guardSettle && goal.kind === 'guard' && arrivals.get(ant.id)?.arrived) settledLocalGuards.add(ant.id);
+  // Only cache what the arrival pass already knows. With neither goal bit set, movement still looks it up if needed.
+  const zeroDirection = 1, foodGoal = 2, notFoodGoal = 4;
+  const flags = new Uint8Array(n);
+  const hasForaging = foraging.size > 0;
+  if (arrivals.size > 0) {
+    let restCursor = 0;
+    for (let i = 0; i < n; i++) {
+      const ant = ants[i]!, id = ant.id;
+      let arrived: boolean;
+      let goal: ReturnType<typeof decisionGoals.get>;
+      if (restCursor < restCount && restIndices![restCursor] === i) {
+        arrived = restArrived![restCursor] !== 0;
+        goal = restGoals![restCursor];
+        restCursor++;
+        if (!arrived) { flags[i] = goal!.kind === 'food' ? foodGoal : notFoodGoal; continue; }
+      } else {
+        const arrival = arrivals.get(id);
+        if (arrival === undefined || !arrival.arrived) continue;
+        arrived = true;
+        goal = decisionGoals.get(id);
+      }
+      directions.set(id, ZERO);
+      let dirZero = zeroDirection;
+      if (patrol !== undefined && goal?.kind === 'mark'
+        && goal.targetId === ant.patrolWaypoint && ant.claim !== undefined) {
+        const own = patrol.get(ant.claim), target = patrol.get(goal.targetId!);
+        if (own !== undefined && target?.chain === own.chain) nextPatrolWaypoint(ant, patrol);
+      }
+      // Rules 27: a seated colony's workers, free or claimed, keep the food they chose
+      // and may crowd it; only house-bot sides keep the crowding retarget.
+      if (hasForaging && goal?.kind === 'food' && !ant.carrying && ant.caste !== 'soldier'
+        && !goal.nativeReached && foraging.has(id) && !(localRulesSide(state, ant.colony))) {
+        directions.set(id, retargetClusterForager(state, ant));
+        retargeted.push(id);
+        dirZero = 0;
+        const replacement = currentLocalGoals(state).get(id);
+        goal = replacement;
+        if (replacement === undefined) {
+          arrivals.delete(id);
+          arrived = false;
+        } else {
+          arrived = replacement.nativeReached;
+          arrivals.set(id, { key: replacement.key, native: arrived, arrived,
+            rootId: arrived ? id : null, parentId: null, hops: arrived ? 0 : null });
+        }
+      }
+      // The final goal and arrival are now known, even when retargeting replaced or removed them.
+      flags[i] = dirZero | (goal?.kind === 'food' ? foodGoal : notFoodGoal);
+      if (arrived && goal !== undefined) {
+        if (goal.guardPost) settledGuards.add(id);
+        if (guardSettle && goal.kind === 'guard') settledLocalGuards.add(id);
+      }
+    }
+  }
+  const goals = takeLocalGoals(state);
+  const speed = speedPerTick(config), maxX = config.mapWidth * SUB - 1, maxY = config.mapHeight * SUB - 1;
+  const terrain = state.terrain;
+  const nativePositions = new Map<number, { x: number; y: number }>();
+  for (let i = 0; i < n; i++) {
+    const ant = ants[i]!, id = ant.id, f = flags[i]!;
+    if (ant.softFoodTarget !== undefined && ((f & notFoodGoal) !== 0 || ((f & foodGoal) === 0 && goals.get(id)?.kind !== 'food'))) ant.softFoodTarget = undefined;
+    const rest = rests !== undefined ? rests[i] : undefined;
+    if (rest !== undefined) {
+      moveToPointRest(state, ant, rest, speed);
+    } else {
+      const dir = (f & zeroDirection) !== 0 ? ZERO : (directions.get(id) ?? ZERO);
+      if (terrain !== undefined) moveOnLand(config, terrain, ant, dir, speed);
+      else { const v = velocity(dir, speed); ant.x = clamp(ant.x + v.x, 0, maxX); ant.y = clamp(ant.y + v.y, 0, maxY); ant.vx = v.x; ant.vy = v.y; }
+    }
+    if (detail) nativePositions.set(id, { x: ant.x, y: ant.y });
   }
   const motion = applySoftSeparation(state, detail ? origins : originList, settledGuards, patrol, pointRests, settledLocalGuards, detail, true);
   return { pointRests, goals, decisionGoals, arrivals, decisionArrival, nativeDirections, directions, origins, nativePositions, retargeted, settledLocalGuards, motion };

@@ -70,8 +70,10 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
   const ants = state.ants;
   const originOf: readonly Vec[] = origins instanceof Map ? ants.map(a => origins.get(a.id)!) : origins as readonly Vec[];
   const own: Point[] = ants.map(a => ({ id: a.id, x: a.x, y: a.y, soldier: a.caste === "soldier", colony: a.colony,
-    local: settledLocal.has(a.id), rest: pointRests.has(a.id) }));
-  const points = own.slice().sort((a, b) => a.id - b.id);
+    local: settledLocal.size > 0 && settledLocal.has(a.id), rest: pointRests.size > 0 && pointRests.has(a.id) }));
+  // Id order; sorted only when the ants are not already in it.
+  const points = own.slice();
+  for (let i = 1; i < points.length; i++) if (points[i - 1]!.id > points[i]!.id) { points.sort((a, b) => a.id - b.id); break; }
   const cell = Math.max(rules.radius, rules.soldierRadius ?? rules.radius);
   // One number per cell: on-map cells and their neighbours, -1 up to one past the last row or column, are distinct.
   const stride = Math.floor((state.config.mapHeight * SUB - 1) / cell) + 3;
@@ -95,6 +97,8 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
   // A worker's neighbours in reach, as parallel columns (no object per pair); nearIdx orders them by nearOrder.
   const nearOrder: number[] = [], nearOther: Point[] = [], nearDx: number[] = [], nearDy: number[] = [], nearD: number[] = [], nearR: number[] = [], nearIdx: number[] = [];
   let nearCount = 0;
+  const nearRadius = rules.radius, wideRadius = rules.soldierRadius ?? rules.radius, restPass = rules.restPass === true;
+  const nearReach = (nearRadius + 1) * (nearRadius + 1), wideReach = (wideRadius + 1) * (wideRadius + 1);
   const marks = new Map(state.marks.map(m => [m.id, m]));
   const next: Vec[] = new Array(ants.length);
   const colonies = state.colonies.map((): SoftMetrics => ({ antTicks: 0, pushedAntTicks: 0,
@@ -115,12 +119,13 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
       nearCount = 0;
       for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
         const bucket = soldierBuckets[(x + 1) * stride + y + 1]; if (bucket === undefined) continue;
-        for (const other of bucket) {
+        for (let b = 0; b < bucket.length; b++) {
+          const other = bucket[b]!;
           const dx = p.x - other.x, dy = p.y - other.y;
-          const small = p.local || (p.colony === other.colony && (other.local || (rules.restPass === true && other.rest)));
-          const radius = !small ? rules.soldierRadius ?? rules.radius : rules.radius;
+          const small = p.local || (p.colony === other.colony && (other.local || (restPass && other.rest)));
+          const radius = small ? nearRadius : wideRadius;
           // Farther than radius + 1 (squared) is out of reach before Math.hypot is needed: hypot is then above radius.
-          if (dx * dx + dy * dy > (radius + 1) * (radius + 1)) continue;
+          if (dx * dx + dy * dy > (small ? nearReach : wideReach)) continue;
           const d = Math.hypot(dx, dy);
           if (d > radius) continue;
           nearOrder[nearCount] = ((y - cy + 1) * 3 + x - cx + 1) * 2 ** 32 + other.id; nearOther[nearCount] = other;
@@ -130,12 +135,14 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
       const gx = Math.floor(p.x / fineCell), gy = Math.floor(p.y / fineCell);
       for (let y = gy - 1; y <= gy + 1; y++) for (let x = gx - 1; x <= gx + 1; x++) {
         const bucket = workerBuckets[(x + 1) * fineStride + y + 1]; if (bucket === undefined) continue;
-        for (const other of bucket) {
-          if (other.id === p.id) continue;
+        for (let b = 0; b < bucket.length; b++) {
+          const other = bucket[b]!;
+          // own and the buckets hold the same point objects, one per ant.
+          if (other === p) continue;
           const dx = p.x - other.x, dy = p.y - other.y;
-          if (dx * dx + dy * dy > (rules.radius + 1) * (rules.radius + 1)) continue;
+          if (dx * dx + dy * dy > nearReach) continue;
           const d = Math.hypot(dx, dy);
-          if (d > rules.radius) continue;
+          if (d > nearRadius) continue;
           const at = (Math.floor(other.y / cell) - cy + 1) * 3 + Math.floor(other.x / cell) - cx + 1;
           nearOrder[nearCount] = at * 2 ** 32 + other.id; nearOther[nearCount] = other;
           nearDx[nearCount] = dx; nearDy[nearCount] = dy; nearD[nearCount] = d; nearR[nearCount] = rules.radius; nearCount++;

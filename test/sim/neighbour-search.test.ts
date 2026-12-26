@@ -4,7 +4,7 @@ import { distance, withinTiles } from "../../src/sim/geometry.js";
 import { newMatchConfig, gridScaleOf } from "../../src/sim/gridScale.js";
 import { houseDirection, nearestIntruder, rebalanceRoles, sightScan } from "../../src/sim/houseBot.js";
 import { stateHash } from "../../src/sim/log.js";
-import { buildGrid, cloneState, createMatch, forEachNear, hasAdjacentEnemy, newAnt, noEnemyNear, type Grid } from "../../src/sim/map.js";
+import { areaCount, buildGrid, cloneState, colonyAreaCounts, createMatch, forEachNear, hasAdjacentEnemy, newAnt, noEnemyNear, type Grid } from "../../src/sim/map.js";
 import { quadrantMapConfig } from "../../src/sim/quadrantMaps.js";
 import type { Ant, SimState } from "../../src/sim/types.js";
 import { emptyMatch } from "./fixtures.js";
@@ -85,6 +85,31 @@ function crowdedState(): SimState {
 const tileOf = (ant: Ant) => [Math.floor(ant.x / SUB), Math.floor(ant.y / SUB)] as const;
 
 describe("neighbour search equivalence", () => {
+  it("counts every rectangle across full and partial groups of four tiles", () => {
+    const base = emptyMatch(0, config);
+    for (const width of [3, 4, 5, 6, 7]) {
+      const state: SimState = { ...base, config: { ...config, mapWidth: width, mapHeight: 3 }, ants: [] };
+      for (let y = 0; y < 3; y++) for (let x = 0; x < width; x++) {
+        for (let i = 0; i < (x + 2 * y) % 4; i++) {
+          state.ants.push(newAnt(state.config, state.nextAntId++, (y + i) % 2, x * SUB, y * SUB));
+        }
+      }
+      const counts = colonyAreaCounts(state, buildGrid(state))!;
+      for (let y0 = 0; y0 < 3; y0++) for (let y1 = y0; y1 < 3; y1++) {
+        for (let x0 = 0; x0 < width; x0++) for (let x1 = x0; x1 < width; x1++) {
+          const inside = state.ants.filter(ant => {
+            const [x, y] = tileOf(ant);
+            return x0 <= x && x <= x1 && y0 <= y && y <= y1;
+          });
+          expect(areaCount(counts.total, width, x0, y0, x1, y1)).toBe(inside.length);
+          counts.byColony.forEach((table, colony) => {
+            expect(areaCount(table, width, x0, y0, x1, y1)).toBe(inside.filter(a => a.colony === colony).length);
+          });
+        }
+      }
+    }
+  });
+
   it("visits the same ants in the same order through the dense path as through the Map path", () => {
     const state = crowdedState();
     const grid = buildGrid(state);

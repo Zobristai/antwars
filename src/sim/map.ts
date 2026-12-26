@@ -621,14 +621,28 @@ export function gridColonyCounts(grid: Grid, state: SimState): ColonyCounts | un
 const colonyAreas = new WeakMap<Grid, ColonyCounts>();
 
 function prefixArea(tiles: Int32Array, width: number, height: number): Int32Array {
-  const stride = width + 1, table = new Int32Array((height + 1) * stride);
+  const stride = width + 1, table = new Int32Array((height + 1) * stride), wide = width - 3;
+  // Four tiles per pass; i walks the tiles and out the table, whose entry one stride back is the row above.
+  let i = 0, out = stride + 1;
   for (let y = 0; y < height; y += 1) {
-    const above = y * stride, row = above + stride, at = y * width;
-    let a = 0;
-    for (let x = 0; x < width; x += 1) {
-      a += tiles[at + x]!;
-      table[row + x + 1] = table[above + x + 1]! + a;
+    let a = 0, x = 0;
+    for (; x < wide; x += 4) {
+      a = (a + tiles[i]!) | 0;
+      table[out] = (table[out - stride]! + a) | 0;
+      a = (a + tiles[i + 1]!) | 0;
+      table[out + 1] = (table[out + 1 - stride]! + a) | 0;
+      a = (a + tiles[i + 2]!) | 0;
+      table[out + 2] = (table[out + 2 - stride]! + a) | 0;
+      a = (a + tiles[i + 3]!) | 0;
+      table[out + 3] = (table[out + 3 - stride]! + a) | 0;
+      i += 4; out += 4;
     }
+    for (; x < width; x += 1) {
+      a = (a + tiles[i]!) | 0;
+      table[out] = (table[out - stride]! + a) | 0;
+      i += 1; out += 1;
+    }
+    out += 1;
   }
   return table;
 }

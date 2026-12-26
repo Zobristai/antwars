@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import { rulesConfig } from "../../src/sim/config.js";
 import { createMatch, newAnt, buildGrid, cloneState } from "../../src/sim/map.js";
 import { withinTiles, type Vec } from "../../src/sim/geometry.js";
-import { beginLocalGoals, clusterArrivals, type LocalGoal } from "../../src/sim/localArrival.js";
+import { beginLocalGoals, clusterArrivals, noteFood, noteGuard, noteMark, type LocalGoal } from "../../src/sim/localArrival.js";
 import { advanceSoftAnts, step } from "../../src/sim/step.js";
 import { countMarkDirection } from "../../src/sim/agents.js";
 import { localDirection } from "../../src/sim/houseBot.js";
 import { forageDirection, pickupAndDeliver, foodTargetHeld } from "../../src/sim/forage.js";
 import { resolveCombat } from "../../src/sim/combat.js";
 import { segmentOnLand } from "../../src/sim/terrain.js";
-import type { Ant, Caste, ColonyId, CountVerb, Mark, SimEvent, SimState } from "../../src/sim/types.js";
+import type { Ant, Caste, ColonyId, CountMarkVerb, Mark, SimEvent, SimState } from "../../src/sim/types.js";
 import { playable } from "../playable.ts";
 // House-bot planning for a colony with no active seat now plays only when re-simulating a match recorded before the
 // no-bot-moves rule (localAnts.everyColony absent), so these house-path tests pin that recorded config.
@@ -32,7 +32,7 @@ function add(state: SimState, colony: ColonyId, x: number, y: number, caste: Cas
   state.ants.push(ant);
   return ant;
 }
-function mark(id: number, colony: ColonyId, verb: CountVerb, tileX = 40, tileY = 40): Mark {
+function mark(id: number, colony: ColonyId, verb: CountMarkVerb, tileX = 40, tileY = 40): Mark {
   return { id, agentId: "check", colony, tileX, tileY, words: [], laidTick: 0, steering: 0, verb, count: 512 };
 }
 function phase(state: SimState) {
@@ -204,6 +204,41 @@ describe("frozen autonomous soft movement", () => {
     expect(foodTargetHeld(state, a)).toBe(true); a.x = 44500;
     expect(foodTargetHeld(state, a)).toBe(false); forageDirection(state, a, [west], true);
     expect(a.foodTarget).toBe(west); expect(foodTargetHeld(state, a)).toBe(true);
+  });
+
+  it("keeps mixed arrivals, point rests and pushes aligned when the tick visits ants in reverse order", () => {
+    const state = createMatch(10, playable({ ...rulesConfig("redesign"), startAnts: 0, terrain: undefined, foodLayout: undefined, foodPatches: [] }));
+    const line = mark(1, 0, "LINE");
+    state.marks = [line];
+    const resting = add(state, 0, 40500, 40500), guard = add(state, 0, 42500, 40500);
+    const walking = add(state, 0, 45500, 40500), worker = add(state, 0, 42600, 40500, "worker");
+    const target = 40 * state.config.mapWidth + 60;
+    worker.softFoodTarget = walking.softFoodTarget = target;
+    const reversed = cloneState(state);
+    reversed.ants.reverse();
+
+    function move(s: SimState, detail: boolean) {
+      beginLocalGoals(s);
+      for (const ant of s.ants) {
+        if (ant.id === guard.id) noteGuard(s, ant, 1, ant.x, ant.y, true, true);
+        else if (ant.id === worker.id) noteFood(s, ant, target);
+        else noteMark(s, ant, line, { x: ant.id === resting.id ? 40500 : 46500, y: 40500 });
+      }
+      return advanceSoftAnts(s, new Map([[guard.id, { x: 1000, y: 0 }]]), new Set(), undefined, undefined, detail);
+    }
+    const probe = move(state, true), tick = move(reversed, false);
+    for (const frame of [probe, tick]) {
+      expect(frame.arrivals.get(resting.id)?.arrived).toBe(true);
+      expect(frame.arrivals.get(walking.id)?.arrived).toBe(false);
+      expect(frame.settledLocalGuards).toEqual(new Set([guard.id]));
+    }
+    expect(probe.nativePositions.get(guard.id)).toEqual({ x: 42500, y: 40500 });
+    expect(probe.nativePositions.get(walking.id)?.x).toBeGreaterThan(45500);
+    expect(guard.x).toBe(42500);
+    expect(worker.x).toBeGreaterThan(42600);
+    expect(worker.softFoodTarget).toBe(target);
+    expect(walking.softFoodTarget).toBeUndefined();
+    expect(reversed.ants.reverse()).toEqual(state.ants);
   });
 
   it("has order-independent integrated arrival and motion", () => {
