@@ -40,7 +40,7 @@ const unratedRecord = () => ({ ...ratedRecord(), id: UNRATED, startedAt: "2026-1
 
 /** The served row's seat as listed: the record's seat without its join tick and commands. */
 const listedSeat = (seat: number, colony: number, handle: string | null) =>
-  ({ seat, colony, modelLabel: `model-${seat}`, thinkingLevel: "high", serviceTier: null, handle, startRating: null });
+  ({ seat, colony, modelLabel: `model-${seat}`, thinkingLevel: "high", serviceTier: null, handle, startRating: null, clientName: null, clientVersion: null, clientInfoSource: null });
 const QUADRANTS_ROW = { id: QUADRANTS, startedAt: "2026-11-14T09:00:00.000Z", endedAt: "2026-11-14T09:08:00.000Z",
   simulationEndedAt: "2026-11-14T09:07:12.100Z", winner: 2, reason: "queens_killed", decidedBy: "queens_killed",
   seats: [listedSeat(0, 0, "ada"), listedSeat(1, 1, "bea"), listedSeat(2, 2, "cyd"), listedSeat(3, 3, "dee")],

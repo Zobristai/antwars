@@ -193,7 +193,9 @@ export function applyInput(
       if (queen !== undefined) queen.owner = agentId;
     }
     events.push({ type: "agent_join", tick, agentId, colony, modelLabel: agent.modelLabel, ...(agent.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
-      ...(agent.serviceTier === undefined ? {} : { serviceTier: agent.serviceTier }), parentAgentId: agent.parentAgentId });
+      ...(agent.serviceTier === undefined ? {} : { serviceTier: agent.serviceTier }),
+      ...(input.clientName === undefined ? {} : { clientName: input.clientName }), ...(input.clientVersion === undefined ? {} : { clientVersion: input.clientVersion }),
+      parentAgentId: agent.parentAgentId });
     return { agentId, error: null };
   }
 
