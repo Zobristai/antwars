@@ -69,7 +69,7 @@ function recordPath() {
 /** `rated` makes a rated match's recording: the live hub adds rating changes to the delayed final result. */
 function fixture(agents = 8, rules: "v4" | "redesign" = "redesign", recipe = rulesConfig(rules),
   rated?: (result: StreamResult) => StreamResult, levels: readonly (string | undefined)[] = [], tiers: readonly (string | undefined)[] = [],
-  identities: readonly (string | undefined)[] = []) {
+  identities: readonly (string | undefined)[] = [], clients: readonly { clientName?: string; clientVersion?: string }[] = []) {
   const config = { ...playable(recipe), matchTicks: 4, commandFloorTicks: 100, startAnts: 16 };
   let state = createMatch(6006, config);
   const recorder = new SpectatorRecorder(state, { identity: agentId => {
@@ -83,7 +83,7 @@ function fixture(agents = 8, rules: "v4" | "redesign" = "redesign", recipe = rul
   const names = ["model-V1", "model-V2", "model-V3", "model-V4", "model-L1", "model-L2", "model-L3", "model-L4"];
   while (state.result === null) {
     const inputs: SimInput[] = state.tick === 0 ? names.slice(0, agents).map((modelLabel, index) => ({ type: "join", agentId: `seat-private-${index}`, modelLabel,
-      ...(levels[index] === undefined ? {} : { thinkingLevel: levels[index] }), ...(tiers[index] === undefined ? {} : { serviceTier: tiers[index] }) }))
+      ...(levels[index] === undefined ? {} : { thinkingLevel: levels[index] }), ...(tiers[index] === undefined ? {} : { serviceTier: tiers[index] }), ...clients[index] }))
       : agents > 0 && state.tick < 3 ? [{ type: "order", agentId: "seat-private-0", order: { kind: "hold" }, intent: "defend" }] : [];
     if (inputs.length) lines.push(tickLine(state.tick, inputs));
     const out = step(state, inputs);
@@ -162,6 +162,37 @@ it("preserves each seat's self-reported service tier in binary, verified log and
   const record = JSON.parse(new TextDecoder().decode(saved!.body)) as MatchRecord;
   expect(record.status).toBe("complete");
   expect(record.seats.map(seat => seat.serviceTier)).toEqual(expected);
+});
+
+it("shows each seat's client name and version, labelled client-declared, in the verified log and record-service output", async () => {
+  const clients = [{ clientName: "harness-a", clientVersion: "1.4.0" }, { clientName: "harness-b", clientVersion: "2.0.0" }, { clientName: "harness-c" }, { clientVersion: "7" }];
+  const input = fixture(8, "redesign", undefined, undefined, [], [], [], clients);
+  const label = "client-declared, not verified";
+  const none = { clientName: null, clientVersion: null, clientInfoSource: null };
+  const expected = [{ clientName: "harness-a", clientVersion: "1.4.0", clientInfoSource: label }, { clientName: "harness-b", clientVersion: "2.0.0", clientInfoSource: label },
+    { clientName: "harness-c", clientVersion: null, clientInfoSource: label }, { clientName: null, clientVersion: "7", clientInfoSource: label }, none, none, none, none];
+  const shown = (record: MatchRecord) => record.seats.map(({ clientName, clientVersion, clientInfoSource }) => ({ clientName, clientVersion, clientInfoSource }));
+  const verified = matchRecord(input);
+  expect(verified.status).toBe("complete");
+  expect(shown(verified)).toEqual(expected);
+  // Shown beside the label only, never as an argument the agent sent to join.
+  expect(verified.seats[0]!.commands[0]!.request).toEqual({ type: "join", modelLabel: "model-V1" });
+  // The recording stream does not carry them: its bytes are those of the same match without them.
+  const plain = fixture();
+  expect(Buffer.from(input.binary).equals(Buffer.from(plain.binary))).toBe(true);
+  expect(shown(binaryRecord(input))).toEqual(expected.map(() => none));
+  // A log from before clients were recorded builds a complete record with nulls.
+  expect(matchRecord(plain).status).toBe("complete");
+  expect(shown(matchRecord(plain))).toEqual(expected.map(() => none));
+  const path = recordPath();
+  path.handoff.submit({ ...input, lobbyId: null });
+  await vi.waitFor(() => expect(path.inputs.has(`${id}.input`)).toBe(true));
+  // Marked, so a record service that cannot label these values keeps the input instead of building it.
+  expect(new TextDecoder().decode(path.inputs.get(`${id}.input`)!)).toContain('"declaredClients":true');
+  await path.service.sweep();
+  const record = JSON.parse(new TextDecoder().decode(path.saved.get(`${id}.json`)!.body)) as MatchRecord;
+  expect(record.status).toBe("complete");
+  expect(shown(record)).toEqual(expected);
 });
 
 it("copies each seat's recorded handle, without a seat suffix, into binary, verified log and record-service output", async () => {

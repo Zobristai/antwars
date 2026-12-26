@@ -64,6 +64,9 @@ export interface SavedAgentRecord {
   readonly modelLabel: string | null;
   readonly thinkingLevel: string | null;
   readonly serviceTier: string | null;
+  /** The seat's client-declared MCP client name and version (src/mcp/game.ts DeclaredClient); absent in saves that predate them. */
+  readonly clientName?: string | null;
+  readonly clientVersion?: string | null;
   /** Absent when the join named no colony. */
   readonly colony?: ColonyId;
   readonly seat: LineupSeat | null;

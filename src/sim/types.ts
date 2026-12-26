@@ -195,6 +195,9 @@ export type SimInput =
       readonly modelLabel?: string;
       readonly thinkingLevel?: string;
       readonly serviceTier?: string;
+      /** The name and version the seat's MCP client declared; carried for the match record only, never kept in the state. */
+      readonly clientName?: string;
+      readonly clientVersion?: string;
       readonly parentAgentId?: string;
       /** Rules 27, lobby seats only: the starting queen this seat picked, which its agent owns. Only the server sets it; the MCP join tool never accepts it. */
       readonly queenId?: number;
@@ -506,6 +509,8 @@ export type SimEvent =
       readonly modelLabel: string | null;
       readonly thinkingLevel?: string;
       readonly serviceTier?: string;
+      readonly clientName?: string;
+      readonly clientVersion?: string;
       readonly parentAgentId: string | null;
     }
   | {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { COLONY_NAMES, DEFAULT_CONFIG, type SimConfig } from "../../src/sim/config.js";
 import { drawColonyNames } from "../../src/sim/colonyNames.js";
-import { WORDS } from "../../src/sim/types.js";
+import { WORDS, type StepOutput } from "../../src/sim/types.js";
 import { ORDER_KINDS } from "../../src/mcp/tools.js";
 import { Game } from "../../src/mcp/game.js";
 import { addAnt, emptyMatch } from "../sim/fixtures.js";
@@ -392,6 +392,12 @@ describe("reconnect argument contract", () => {
     expect(h.inputsOf(target.data.agentId).filter(input => input.type === "join")).toHaveLength(start ? 1 : 0);
   });
 
+  it("puts the declared MCP client in a root join's logged input", async () => {
+    h = await startHarness();
+    const target = await joinAs(h);
+    expect(h.inputsOf(target.data.agentId)[0]).toMatchObject({ type: "join", clientName: "antwar-test", clientVersion: "0.0.0" });
+  });
+
   it("keeps rate-limit admission on malformed bound-session joins", async () => {
     h = await startHarness({ mcpConfig: { ...TEST_MCP_CONFIG, callsPerSecond: 1 } });
     const target = await joinAs(h);
@@ -409,7 +415,7 @@ describe("reconnect argument contract", () => {
 // A slot server seats only its lobby's identities, by key, with no reconnect token.
 describe("slot server joins", () => {
   /** assigned: each identity's lobby holding this slot in the store, which this server may not have seated yet. */
-  type Rig = { game: Game; assigned: Map<string, string>; connect(): Promise<TestAgent>; advance(n: number): void; close(): Promise<void> };
+  type Rig = { game: Game; assigned: Map<string, string>; connect(client?: { name: string; version: string }): Promise<TestAgent>; advance(n: number): void; close(): Promise<void> };
   let rig: Rig | null = null;
   afterEach(async () => {
     await rig?.close();
@@ -453,8 +459,8 @@ describe("slot server joins", () => {
     return {
       game,
       assigned,
-      async connect() {
-        const client = new Client({ name: "slot-test", version: "0" });
+      async connect(clientInfo = { name: "slot-test", version: "0" }) {
+        const client = new Client(clientInfo);
         const transport = new StreamableHTTPClientTransport(url);
         await client.connect(transport);
         clients.push(client);
@@ -505,6 +511,43 @@ describe("slot server joins", () => {
     expect(again.data.agentId).toBe(ann.data.agentId);
     expect(rig.game.match!.state.agents.map(agent => agent.serviceTier ?? null)).toEqual(["fast", null]);
     expect(rig.game.match!.state.agents[1]).not.toHaveProperty("serviceTier");
+  });
+
+  it("puts each lobby seat's declared MCP client in its join and join event, the first client kept on rejoin", async () => {
+    rig = await startSlotRig();
+    rig.game.seatLobby("lobby-1", seats);
+    const steps: StepOutput[] = [];
+    const advance = rig.game.tick.bind(rig.game);
+    rig.game.tick = () => { const out = advance(); if (out !== null) steps.push(out); return out; };
+    // Ann's seat waits for the start; Bob's joins the running match.
+    const ann = await (await rig.connect({ name: "harness-a", version: "1.4.0" })).call("join", { key: "key-ann" });
+    expect(ann.isError, ann.text).toBe(false);
+    rig.game.startMatch(1); rig.advance(1);
+    const bob = await (await rig.connect({ name: "harness-b", version: "2.0.0-beta" })).call("join", { key: "key-bob" });
+    expect(bob.isError, bob.text).toBe(false);
+    const again = await (await rig.connect({ name: "harness-c", version: "3" })).call("join", { key: "key-ann" });
+    expect(again.data.agentId).toBe(ann.data.agentId);
+    const joins = steps.flatMap(out => out.events).filter(event => event.type === "agent_join");
+    expect(joins.map(event => [event.agentId, event.clientName, event.clientVersion])).toEqual([
+      [ann.data.agentId, "harness-a", "1.4.0"], [bob.data.agentId, "harness-b", "2.0.0-beta"]]);
+    // Record metadata only: the match state does not carry it.
+    expect(JSON.stringify(rig.game.match!.state)).not.toContain("harness-");
+  });
+
+  it("never refuses a join for its client's name or version: each is cleaned and cut, and left out when nothing remains", async () => {
+    rig = await startSlotRig();
+    rig.game.seatLobby("lobby-1", seats);
+    const ann = await (await rig.connect({ name: `  \u0007har\u202eness\n${"🐜".repeat(80)}`, version: " \u0000 " })).call("join", { key: "key-ann" });
+    expect(ann.isError, ann.text).toBe(false);
+    const bob = await (await rig.connect({ name: "", version: "" })).call("join", { key: "key-bob" });
+    expect(bob.isError, bob.text).toBe(false);
+    rig.game.startMatch(1);
+    const joins = rig.game.tick()!.events.filter(event => event.type === "agent_join");
+    expect(joins).toHaveLength(2);
+    expect(joins[0]).toMatchObject({ agentId: ann.data.agentId, clientName: `harness${"🐜".repeat(57)}` });
+    expect(joins[0]).not.toHaveProperty("clientVersion");
+    expect(joins[1]).not.toHaveProperty("clientName");
+    expect(joins[1]).not.toHaveProperty("clientVersion");
   });
 
   it("validates lobby thinking levels before seating, including their type", async () => {

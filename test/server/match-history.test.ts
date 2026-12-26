@@ -114,8 +114,8 @@ it("keeps both anonymous routes correct across warm summaries, HEAD, changed gen
   expect(await individual.json()).toEqual(full);
   // The record's setup gives its rated flag, Model Index marker and so its match type; no other setup field.
   // A Model Index row also carries its harness phase by its recorded start (no lobby here).
-  // This record stored no start ratings, so each listed seat reads startRating null.
-  const expected = { matches: [{ ...summary, seats: summary.seats.map(seat => ({ ...seat, startRating: null })),
+  // This record stored no start ratings and no declared clients, so each listed seat reads them null.
+  const expected = { matches: [{ ...summary, seats: summary.seats.map(seat => ({ ...seat, startRating: null, clientName: null, clientVersion: null, clientInfoSource: null })),
     rated: true, modelIndex: true, matchType: { kind: "index", size: 4 },
     harnessPhase: { phase: "rounds 1-7", possibleEffortMismatch: true } }], nextPageToken: null };
   expect(await (await fetch(`${s.url}/matches`)).json()).toEqual(expected);

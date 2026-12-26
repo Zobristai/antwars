@@ -37,8 +37,12 @@ const FORMAT = "antwar.input";
 const VERSION = 1;
 const PUBLICATION_KEYS = ["publishAfter", "rated"] as const;
 const HEADER_KEYS = ["format", "version", "id", "codeVersion", "endedAt", "lobbyId", "logLines"] as const;
-/** Optional in either version. */
-const OPTIONAL_KEYS = ["replyLines", "startRatings"] as const;
+/**
+ * Optional in either version. declaredClients is true when the log holds a client name or version a seat declared
+ * (src/replays/history.ts SeatClient), and absent otherwise. It is written from the log and says nothing the log does
+ * not: a record service that cannot label those values does not know the field, so it keeps the input for one that can.
+ */
+const OPTIONAL_KEYS = ["replyLines", "startRatings", "declaredClients"] as const;
 /** More than any match seats. */
 const MAX_START_RATINGS = 64;
 const PREFIX_BYTES = 4;
@@ -57,7 +61,8 @@ export function encodeInput(input: RecordInput): Uint8Array {
   const header = checkedHeader({ format: FORMAT, version: input.publishAfter === undefined ? VERSION : 2, id: input.id, codeVersion: input.codeVersion,
     endedAt: input.endedAt, lobbyId: input.lobbyId, logLines: [...input.logLines],
     ...(input.publishAfter === undefined && input.rated === undefined ? {} : { publishAfter: input.publishAfter, rated: input.rated }),
-    ...(input.startRatings === undefined ? {} : { startRatings: input.startRatings }) });
+    ...(input.startRatings === undefined ? {} : { startRatings: input.startRatings }),
+    ...(input.logLines.some(declaresClient) ? { declaredClients: true } : {}) });
   const json = new TextEncoder().encode(withJsonArray(JSON.stringify(header), "replyLines", input.replyLines));
   const out = new Uint8Array(PREFIX_BYTES + json.byteLength + input.binary.byteLength);
   new DataView(out.buffer).setUint32(0, json.byteLength);
@@ -87,7 +92,12 @@ export function decodeInput(bytes: Uint8Array): RecordInput {
 interface Header {
   format: typeof FORMAT; version: 1 | 2; id: string; codeVersion: string;
   endedAt: number; lobbyId: string | null; logLines: string[]; replyLines?: Record<string, unknown>[]; publishAfter?: number; rated?: boolean;
-  startRatings?: Record<string, StartRating>;
+  startRatings?: Record<string, StartRating>; declaredClients?: true;
+}
+
+/** Whether a serialized log line has a clientName or clientVersion key; inside a string value its quotes are escaped. */
+function declaresClient(line: string): boolean {
+  return line.includes('"clientName":') || line.includes('"clientVersion":');
 }
 
 function checkedHeader(value: unknown): Header {
@@ -110,6 +120,7 @@ function checkedHeader(value: unknown): Header {
     throw new Error("record input replyLines must be JSON objects");
   }
   if (header.startRatings !== undefined && !validStartRatings(header.startRatings)) throw new Error("record input startRatings invalid");
+  if (header.declaredClients !== undefined && header.declaredClients !== true) throw new Error("record input declaredClients must be true or absent");
   if (header.version === 2) {
     if (typeof header.publishAfter !== "number" || !Number.isSafeInteger(header.publishAfter) || header.publishAfter < header.endedAt) throw new Error("record input publishAfter invalid");
     if (typeof header.rated !== "boolean") throw new Error("record input rated invalid");

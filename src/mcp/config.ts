@@ -83,6 +83,8 @@ export interface McpConfig {
   readonly thinkingLevelMaxChars: number;
   /** Optional self-reported service tier of a lobby-slot seat (for example fast), never inferred. */
   readonly serviceTierMaxChars: number;
+  /** The MCP client's declared name and version, each kept with the seat up to this many characters. */
+  readonly clientInfoMaxChars: number;
 }
 
 export const DEFAULT_MCP_CONFIG: McpConfig = {
@@ -103,6 +105,7 @@ export const DEFAULT_MCP_CONFIG: McpConfig = {
   modelLabelMaxChars: 64,
   thinkingLevelMaxChars: 32,
   serviceTierMaxChars: 32,
+  clientInfoMaxChars: 64,
 };
 
 /** Transport expiry is independent of the seat's simulation idle timer. */

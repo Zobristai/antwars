@@ -55,6 +55,8 @@ export interface FinalResultReceipt {
   readonly colonyNames?: ColonyNames;
   /** Four-colony matches: the seat's own colony's elimination, kept here once the seat's record is retired. */
   readonly eliminated?: SeatElimination;
+  /** The four-colony seat's final observe list once its record is retired. */
+  readonly opponents?: readonly Opponent[];
 }
 
 /** One seat of the lobby whose match this slot server plays. An identity may hold several seats of its colony. */
@@ -165,12 +167,20 @@ export interface JoinOutcome {
   readonly outcome: Outcome;
 }
 
+/** What a seat's MCP client called itself in initialize (clientInfo): declared by the client, never verified. */
+export interface DeclaredClient {
+  readonly clientName: string | null;
+  readonly clientVersion: string | null;
+}
+const NO_CLIENT: DeclaredClient = { clientName: null, clientVersion: null };
+
 export interface JoinRequest {
   readonly token?: string;
   readonly displayName?: string;
   readonly modelLabel?: string;
   readonly thinkingLevel?: string;
   readonly colony?: ColonyId;
+  readonly client?: DeclaredClient;
 }
 
 /** Seat-private adapter notices; never simulation events or recording inputs. */
@@ -273,7 +283,8 @@ interface Match {
   absentColonies?: readonly ColonyId[];
 }
 
-interface AgentRecord {
+/** clientName and clientVersion are the first join's: a rejoin from another client keeps them. */
+interface AgentRecord extends DeclaredClient {
   readonly agentId: string;
   readonly token: string;
   /** The one match this agent belongs to. */
@@ -290,7 +301,13 @@ interface AgentRecord {
   callTimes: number[];
   /** Sessions keep only this receipt, not a retired record's events or match state. */
   /** colonyNames: this agent's match's names, captured at admission and taken from the lobby again on resume. */
-  readonly finalResult: { result: MatchResult | null; notPlayed?: true; readonly colonyNames: ColonyNames; eliminated?: SeatElimination };
+  readonly finalResult: {
+    result: MatchResult | null;
+    notPlayed?: true;
+    readonly colonyNames: ColonyNames;
+    eliminated?: SeatElimination;
+    opponents?: readonly Opponent[];
+  };
   /** Slot servers: the lobby and seat key this seat belongs to, its rejoin key. */
   readonly seatKey: string | null;
   /** Slot servers: the identity holding this seat, whose join activity is recorded. */
@@ -603,7 +620,8 @@ export class Game {
    * identity holds (1 by default). Placement is the lobby's colony; no token is used.
    * Null when the identity does not hold that seat in that lobby.
    */
-  async joinSeated(identityId: string, modelLabel?: string, seatNumber = 1, thinkingLevel?: string, serviceTier?: string): Promise<JoinOutcome | null> {
+  async joinSeated(identityId: string, modelLabel?: string, seatNumber = 1, thinkingLevel?: string, serviceTier?: string,
+    client: DeclaredClient = NO_CLIENT): Promise<JoinOutcome | null> {
     const lobby = this.lobby;
     const key = seatKeyOf({ identityId, seat: seatNumber });
     const seat = lobby?.seats.get(key);
@@ -624,7 +642,7 @@ export class Game {
     }
     const live = matchSeq !== null;
     const rec = this.newRecord(matchSeq ?? (this.current?.seq ?? 0) + 1, {
-      displayName: seat.displayName, modelLabel: modelLabel ?? null, thinkingLevel: thinkingLevel ?? null, serviceTier: serviceTier ?? null, colony: undefined,
+      displayName: seat.displayName, modelLabel: modelLabel ?? null, thinkingLevel: thinkingLevel ?? null, serviceTier: serviceTier ?? null, ...client, colony: undefined,
       seat: { key, colony: seat.colony }, seatKey, identityId,
     });
     this.bySeat.set(seatKey, rec);
@@ -815,9 +833,13 @@ export class Game {
   private retireRecordsBefore(seq: number): void {
     for (const rec of [...this.records.values()]) {
       if (rec.matchSeq < seq - 1) {
-        // A bound session keeps only the receipt: it carries the seat's own elimination on from here.
+        // Capture the seat's own elimination and public opponents before its match state becomes unavailable.
         const eliminated = this.ownElimination(rec.agentId);
         if (eliminated !== undefined) rec.finalResult.eliminated = eliminated;
+        if (rec.finalResult.colonyNames.length === 4) {
+          const { opponents } = this.observeInfoForAgent(rec.agentId, false);
+          if (opponents !== undefined) rec.finalResult.opponents = opponents;
+        }
         rec.cellSnapshot = null;
         this.records.delete(rec.agentId);
         this.recordedTimes.delete(rec.agentId);
@@ -953,7 +975,7 @@ export class Game {
   private restoreRecords(records: readonly SavedAgentRecord[], seq: number): void {
     for (const saved of records) {
       const { lastSquad, cellSnapshot, callTimes, events, priorityEvents, finalResult, appliedCalls, ...fields } = saved;
-      const rec: AgentRecord = { ...fields, colony: saved.colony, matchSeq: seq, callTimes: [...callTimes], events: [...events],
+      const rec: AgentRecord = { ...NO_CLIENT, ...fields, colony: saved.colony, matchSeq: seq, callTimes: [...callTimes], events: [...events],
         priorityEvents: [...priorityEvents], finalResult: { ...finalResult, colonyNames: this.seatColonyNames(saved.seatKey) }, lastSquad: lastSquad === null ? null : new Set(lastSquad),
         appliedCalls: [...appliedCalls],
         cellSnapshot: cellSnapshot === null ? null : { ...cellSnapshot, offsets: new Set(cellSnapshot.offsets) } };
@@ -1095,14 +1117,14 @@ export class Game {
     if (count >= this.mcpConfig.maxAgentsPerMatch) {
       return { agentId: null, token: null, config: this.simConfig, outcome: adapterError("agent_cap", null) };
     }
-    const rec = this.newRecord(seq, { displayName: req.displayName ?? null, modelLabel: req.modelLabel ?? null, thinkingLevel: req.thinkingLevel ?? null, serviceTier: null, colony: req.colony, seat: null, seatKey: null, identityId: null });
+    const rec = this.newRecord(seq, { displayName: req.displayName ?? null, modelLabel: req.modelLabel ?? null, thinkingLevel: req.thinkingLevel ?? null, serviceTier: null, ...(req.client ?? NO_CLIENT), colony: req.colony, seat: null, seatKey: null, identityId: null });
     const outcome: Outcome = live ? await this.submit(this.current!, joinInput(rec)) : { kind: "queued", nextStart: this.next };
     return { agentId: rec.agentId, token: rec.token, config: this.configFor(rec), outcome };
   }
 
   private newRecord(
     matchSeq: number,
-    fields: Pick<AgentRecord, "displayName" | "modelLabel" | "thinkingLevel" | "serviceTier" | "colony" | "seat" | "seatKey" | "identityId">,
+    fields: Pick<AgentRecord, "displayName" | "modelLabel" | "thinkingLevel" | "serviceTier" | "clientName" | "clientVersion" | "colony" | "seat" | "seatKey" | "identityId">,
   ): AgentRecord {
     const rec: AgentRecord = {
       agentId: randomUUID(),
@@ -1654,8 +1676,8 @@ function opponentsOf(state: SimState, colony: ColonyId, names: ColonyNames): Opp
     ...(other.eliminated === undefined ? {} : { eliminated: { tick: other.eliminated.tick, reason: other.eliminated.reason } }) }));
 }
 
-/** A seat's result as saved: its names are its lobby's, which the save carries once (savedNames); its elimination is the saved state's. */
-function savedResult({ colonyNames: _names, eliminated: _eliminated, ...result }: AgentRecord["finalResult"]): SavedAgentRecord["finalResult"] {
+/** The save carries names on the lobby and all eliminations in match state, not on each seat's receipt. */
+function savedResult({ colonyNames: _names, eliminated: _eliminated, opponents: _opponents, ...result }: AgentRecord["finalResult"]): SavedAgentRecord["finalResult"] {
   return result;
 }
 
@@ -1667,7 +1689,7 @@ function savedNames(names: ColonyNames): { colonyNames?: readonly [string, strin
 function savedRecord(rec: AgentRecord): SavedAgentRecord {
   return {
     agentId: rec.agentId, token: rec.token, houseMatch: rec.houseMatch, displayName: rec.displayName, modelLabel: rec.modelLabel,
-    thinkingLevel: rec.thinkingLevel, serviceTier: rec.serviceTier, ...(rec.colony === undefined ? {} : { colony: rec.colony }), seat: rec.seat,
+    thinkingLevel: rec.thinkingLevel, serviceTier: rec.serviceTier, clientName: rec.clientName, clientVersion: rec.clientVersion, ...(rec.colony === undefined ? {} : { colony: rec.colony }), seat: rec.seat,
     callTimes: rec.callTimes, finalResult: savedResult(rec.finalResult), seatKey: rec.seatKey, identityId: rec.identityId,
     events: rec.events, lastSquad: rec.lastSquad === null ? null : [...rec.lastSquad], broodVoteLost: rec.broodVoteLost,
     eventCursor: rec.eventCursor, currentEventCursor: rec.currentEventCursor, priorityEvents: rec.priorityEvents,
@@ -1685,6 +1707,8 @@ function joinInput(rec: AgentRecord): Extract<SimInput, { type: "join" }> {
     ...(rec.modelLabel === null ? {} : { modelLabel: rec.modelLabel }),
     ...(rec.thinkingLevel === null ? {} : { thinkingLevel: rec.thinkingLevel }),
     ...(rec.serviceTier === null ? {} : { serviceTier: rec.serviceTier }),
+    ...(rec.clientName === null ? {} : { clientName: rec.clientName }),
+    ...(rec.clientVersion === null ? {} : { clientVersion: rec.clientVersion }),
   };
 }
 

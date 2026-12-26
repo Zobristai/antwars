@@ -147,6 +147,17 @@ it("lists self-reported service tiers beside levels, normalizing old missing fie
   expect(page.matches[0]!.seats.map(seat => seat.serviceTier)).toEqual(["fast", "⚡".repeat(32), null, null, null, null, null, null]);
 });
 
+it("lists each seat's declared client with its label, normalizing old missing fields to null", async () => {
+  const value = record(), label = "client-declared, not verified";
+  const seats = value.seats.map((seat, index) => ({ ...seat,
+    ...(index === 0 ? { clientName: "harness-a", clientVersion: "1.4.0", clientInfoSource: label } : index === 1 ? { clientName: null, clientVersion: null, clientInfoSource: null } : {}),
+  }));
+  const f = await fixture((_req, res) => res.end(JSON.stringify({ ...value, seats })));
+  const page = await f.source.list(undefined, new AbortController().signal);
+  expect(page.matches[0]!.seats.map(seat => [seat.clientName, seat.clientVersion, seat.clientInfoSource]))
+    .toEqual([["harness-a", "1.4.0", label], ...Array.from({ length: 7 }, () => [null, null, null])]);
+});
+
 it("lists each seat's recorded handle, normalizing old missing fields to null", async () => {
   const value = record();
   const seats = value.seats.map((seat, index) => ({ ...seat,
@@ -189,6 +200,12 @@ it.each([
 it("leaves a record with a non-string service tier off the page without exposing its contents", async () => {
   const value = record();
   const f = await fixture((_req, res) => res.end(JSON.stringify({ ...value, seats: [{ ...value.seats[0], serviceTier: 7 }] })));
+  expect(await f.source.list(undefined, new AbortController().signal)).toEqual({ matches: [], nextPageToken: null });
+});
+
+it("leaves a record with a non-string client name off the page without exposing its contents", async () => {
+  const value = record();
+  const f = await fixture((_req, res) => res.end(JSON.stringify({ ...value, seats: [{ ...value.seats[0], clientName: 7 }] })));
   expect(await f.source.list(undefined, new AbortController().signal)).toEqual({ matches: [], nextPageToken: null });
 });
 
@@ -236,7 +253,8 @@ it("checks the summary boundary in the parser entry: code-point limits, old miss
   ];
   for (const [label, change] of accepted) expect(() => parse(change), label).not.toThrow();
   const old = parse(value => { value.seats = [{ seat: 3, colony: 1, modelLabel: "😀".repeat(70) }]; delete value.setup; });
-  expect(old.seats).toEqual([{ seat: 3, colony: 1, modelLabel: "😀".repeat(64), thinkingLevel: null, serviceTier: null, handle: null, startRating: null }]);
+  expect(old.seats).toEqual([{ seat: 3, colony: 1, modelLabel: "😀".repeat(64), thinkingLevel: null, serviceTier: null, handle: null, startRating: null,
+    clientName: null, clientVersion: null, clientInfoSource: null }]);
   expect(old).toMatchObject({ winner: 0, reason: "time_up", decidedBy: "territory", rated: null, modelIndex: false });
   expect(parse(value => { value.setup = { modelIndex: true }; })).toMatchObject({ rated: false, modelIndex: true });
   expect(parse(value => { value.setup = { rated: true }; })).toMatchObject({ rated: true, modelIndex: false });
