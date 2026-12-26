@@ -75,7 +75,7 @@ async function openStart(seed: number): Promise<{ game: Game; clock: { now: numb
   game.beginLobbyStart(seed);
   clock.now += 10_000;
   const agents = [await joinAndPick(game, 0, 3), await joinAndPick(game, 2, 5)];
-  const third = (await game.joinSeated(WIDE_SEATS[1]!.identityId, "test-model"))!;
+  const third = (await game.joinSeated(WIDE_SEATS[1]!.identityId, "test-model", 1, undefined, undefined, { clientName: "harness-a", clientVersion: "1.4.0" }))!;
   expect(third.outcome.kind).toBe("queued");
   agents.push(third.agentId!);
   clock.now += 20_000;
@@ -109,6 +109,8 @@ describe("handover save and resume during the nest-pick start (nest-pick window)
     expect(resumed.match).toBeNull();
     expect(resumed.openStart).toEqual({ lobbyId: "lobby-wide", seed: 21, closesAt: later.now + WINDOW_MS - 30_000 });
     expect(resumed.nextStart).toEqual({ kind: "scheduled", at: new Date(later.now + WINDOW_MS - 30_000) });
+    // Each queued seat keeps the client it first joined with.
+    expect((resumed.saveMatch() as StartGameSave).records.map(rec => [rec.clientName, rec.clientVersion])).toEqual([[null, null], [null, null], ["harness-a", "1.4.0"]]);
     // A seat that joined on the old server rejoins by its key as the same agent, still queued, with its pick.
     const rejoined = (await resumed.joinSeated(WIDE_SEATS[0]!.identityId, "test-model"))!;
     expect(rejoined).toMatchObject({ agentId: agents[0], outcome: { kind: "queued" } });

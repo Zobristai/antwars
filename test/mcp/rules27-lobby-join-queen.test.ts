@@ -138,7 +138,7 @@ describe("rules-27 lobby seats join with their starting queen", () => {
     const expected: Record<string, number> = { ann: 0, bob: 0, cat: 1, dan: 1, eve: 2 };
     for (const seat of SEATS) {
       const join = joins.get(agents.get(seat.identityId)!)!;
-      expect(join, seat.identityId).toEqual({ type: "join", agentId: agents.get(seat.identityId), placement: seat.colony, modelLabel: `${seat.identityId}-model`, queenId: expected[seat.identityId] });
+      expect(join, seat.identityId).toEqual({ type: "join", clientName: "lobby-join-queen", clientVersion: "1", agentId: agents.get(seat.identityId), placement: seat.colony, modelLabel: `${seat.identityId}-model`, queenId: expected[seat.identityId] });
       const queen = state.colonies[seat.colony].queens![join.queenId!]!;
       expect(queen.starting).toBe(true);
       const pick = picks.get(seat.identityId);

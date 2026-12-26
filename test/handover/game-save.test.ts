@@ -128,6 +128,24 @@ describe("handover game save at Game level (continuation)", () => {
     expect(resumed.match!.state.agents.map(agent => agent.id)).toEqual(agents);
   }, 120_000);
 
+  it("a save before the first tick keeps each queued seat's declared client, and one from before clients were saved resumes without", async () => {
+    const { game: original, clock } = await wideMatch({ seed: 12, client: { clientName: "harness-a", clientVersion: "1.4.0" } });
+    const save = matchSave(original.saveMatch());
+    expect(save.records.map(rec => [rec.clientName, rec.clientVersion])).toEqual(save.records.map(() => ["harness-a", "1.4.0"]));
+    const joinsOf = (from: MatchGameSave) => {
+      const game = freshGame(clock);
+      game.resumeMatch(decodeGameSave(encodeGameSave(from)));
+      const resaved = matchSave(game.saveMatch()).records.map(rec => [rec.clientName, rec.clientVersion]);
+      const joins = game.tick()!.events.filter(event => event.type === "agent_join").map(event => [event.clientName, event.clientVersion]);
+      return { resaved, joins };
+    };
+    const kept = save.records.map(() => ["harness-a", "1.4.0"]);
+    expect(joinsOf(save)).toEqual({ resaved: kept, joins: kept });
+    const older = { ...save, records: save.records.map(({ clientName: _name, clientVersion: _version, ...rec }) => rec),
+      startJoins: save.startJoins.map(({ clientName: _name, clientVersion: _version, ...join }) => join) };
+    expect(joinsOf(older)).toEqual({ resaved: save.records.map(() => [null, null]), joins: save.records.map(() => [undefined, undefined]) });
+  }, 120_000);
+
   it("leaves out a seat whose join was not yet applied, so its next join on the resumed game seats it afresh", async () => {
     const { game: original, clock } = await wideMatch({ seed: 12 });
     clock.now += 100;

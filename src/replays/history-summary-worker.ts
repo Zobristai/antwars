@@ -49,7 +49,8 @@ export function parseSummary(id: string, bytes: Uint8Array): HistorySummary {
     const index = typeof seat.seat === "number" && Number.isSafeInteger(seat.seat) && seat.seat >= 0 ? seat.seat : invalid();
     return { seat: index, colony: oneOf(seat.colony, colonies), modelLabel: nullableText(seat.modelLabel),
       thinkingLevel: optionalText(seat.thinkingLevel), serviceTier: optionalText(seat.serviceTier), handle: optionalText(seat.handle),
-      startRating: startRating(seat.startRating) };
+      startRating: startRating(seat.startRating),
+      clientName: optionalText(seat.clientName), clientVersion: optionalText(seat.clientVersion), clientInfoSource: optionalText(seat.clientInfoSource) };
   });
   const status = oneOf(record.status, ["complete", "partial", "unavailable"] as const);
   const unavailable = list(record.unavailable, 32).map(reason => text(reason));
@@ -59,7 +60,8 @@ export function parseSummary(id: string, bytes: Uint8Array): HistorySummary {
   if (count > 2 && names === null) invalid();
   return { id, startedAt, endedAt, simulationEndedAt, winner, reason, decidedBy,
     seats: seats.map(seat => ({ ...seat, modelLabel: clip(seat.modelLabel, 64), thinkingLevel: clip(seat.thinkingLevel, 32),
-      serviceTier: clip(seat.serviceTier, 32), handle: clip(seat.handle, 256) })),
+      serviceTier: clip(seat.serviceTier, 32), handle: clip(seat.handle, 256),
+      clientName: clip(seat.clientName, 64), clientVersion: clip(seat.clientVersion, 64), clientInfoSource: clip(seat.clientInfoSource, 64) })),
     status, unavailable: unavailable.map(reason => clip(reason, 256)!),
     rated: setup === null ? null : rated === true, modelIndex: modelIndex === true,
     ...(names === null ? {} : { colonyNames: names }) };
