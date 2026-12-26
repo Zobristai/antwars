@@ -16,7 +16,9 @@ function historicalDigest(text: string): string {
   text = beforeFlyerSpreading(text);
   // Restore only the territory legend and sight wording for the historical two-colony pins.
   expect(text).toContain("enemies[n]=sighted tiles of colony n (ant/queen number)");
-  text = text.replace("Enemy share: your tick/sight.", "Enemy share: your tick/sight; enemy map fogged.")
+  const shareText = "Enemy territory share covers the whole map, including unseen tiles.";
+  if (text.includes(", enemy share]")) expect(text.split(shareText)).toHaveLength(2);
+  text = text.replace(shareText, "Enemy share: your tick/sight; enemy map fogged.")
     .replace("Enemy share hidden.", "Enemy share/map hidden.")
     .replace("base64-bitset-lsb0; enemies[n]=sighted tiles of colony n (ant/queen number); marks/myMarks:", "base64-bitset-lsb0; marks/myMarks:")
     .replace("map:true territory.data=own base64-bitset-lsb0 (i=y*width+x). enemies[n]=sighted tiles of colony n (ant/queen number): base64, inflate zlib, sum uint16LE deltas from 0.",
