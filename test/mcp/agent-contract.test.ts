@@ -244,22 +244,27 @@ it("pins the current configured briefing, join briefing and tool list", async ()
     return original;
   };
   const historical = { ...current, flyerPointSpreading: undefined, queenKillsFirst: undefined, countMarks: { ...current.countMarks!, renewOnRelay: undefined } };
-  // All copy pins below include the sighted enemy map legend; gameplay and tool names are unchanged.
-  const historicalText = briefing(historical).replace(omissionSentence, "").replace(antCap, "");
+  // Restore the old share sentence for the pinned briefings and observe description only.
+  const beforeShareClarification = (text: string) => {
+    const shareText = "Enemy territory share covers the whole map, including unseen tiles.";
+    expect(text.split(shareText)).toHaveLength(2);
+    return text.replace(shareText, "Enemy share: your tick/sight.");
+  };
+  const historicalText = beforeShareClarification(briefing(historical)).replace(omissionSentence, "").replace(antCap, "");
   expect(sha(beforeVocabulary(historicalText))).toBe("3ce98a7d6d61e619d855c329be5fc19a7397adb193146bc8e2436b288148d25b");
   expect(sha(historicalText)).toBe("41e0d642b748b429decb3984d38ac4bd193b901d1c94a951539c0109332c0354");
-  expect(sha(joinBriefing(historical).replace(omissionSentence, "").replace(antCap, ""))).toBe("f1c283a90c0bd0ee97758a1e35dc554ad4933a68bf69925344a0c7eefb0a1ac8");
+  expect(sha(beforeShareClarification(joinBriefing(historical)).replace(omissionSentence, "").replace(antCap, ""))).toBe("f1c283a90c0bd0ee97758a1e35dc554ad4933a68bf69925344a0c7eefb0a1ac8");
   expect(briefing(current)).toContain("queen kills>kills>territory>ants alive>food delivered>draw");
   expect(joinBriefing(current)).toContain("queen kills, kills, territory, ants alive, food delivered, draw");
   // Restore only the previous lifetime sentence to compare all other text with its pinned contract.
   const renewal = "one command restarts the 180 s lifetime";
   expect(briefing(current).split(renewal)).toHaveLength(2);
   const beforeSpreading = (text: string) => text.replace("Space like ground ants: ATTACK/DEFEND land apart, walk and fight until the mark moves; GATHER/lone PATROL hover apart.", "ATTACK and DEFEND: fly there, land, then walk and fight on the ground as ants on that verb until you move the mark. GATHER: hover over its tile.");
-  const currentText = beforeSpreading(briefing(current)).replace(renewal, "the mark keeps its original 180 s lifetime").replace(omissionSentence, "").replace(antCap, "");
+  const currentText = beforeShareClarification(beforeSpreading(briefing(current))).replace(renewal, "the mark keeps its original 180 s lifetime").replace(omissionSentence, "").replace(antCap, "");
   expect(currentText).not.toMatch(/steer/i);
   expect(sha(beforeVocabulary(currentText))).toBe("6232980cf5be7aabd988755fb9791a0896c186481ee496718d51071316a908ad");
   expect(joinBriefing(current).split(omissionSentence)).toHaveLength(2);
-  expect(sha(beforeSpreading(joinBriefing(current)).replace(omissionSentence, "").replace(antCap, ""))).toBe("b7ad7ac696dd8510b290f554896c1b8993c59ddccaecafe73eac9f7d0a4dfcad");
+  expect(sha(beforeShareClarification(beforeSpreading(joinBriefing(current))).replace(omissionSentence, "").replace(antCap, ""))).toBe("b7ad7ac696dd8510b290f554896c1b8993c59ddccaecafe73eac9f7d0a4dfcad");
   // Join advertises optional self-reported thinkingLevel. Rules 26 adds LINE and toTileX/toTileY to count_mark.
   // Briefing, join briefing and observe repinned for the one idle rule only (idle-rule line, countdown wording, 180 s lines removed); the tool pin carries the harness idle limit (86400 s).
   // Rules-27 tool list repinned for the found_queen, count_mark and observe descriptions.
@@ -293,9 +298,10 @@ it("pins the current configured briefing, join briefing and tool list", async ()
   const relay = "A re-lay costs one command and restarts the mark's lifetime";
   expect(countMark.description!.split(relay)).toHaveLength(2);
   countMark.description = countMark.description!.replace(relay, "A re-lay keeps the lifetime from when the mark was first laid");
+  const observe = tools.find(tool => tool.name === "observe")!;
+  observe.description = beforeShareClarification(observe.description!);
   expect(sha(JSON.stringify(tools))).toBe("87f87760014c138dcaa7d7099987b3fe8ddd1c3b88dcdbcce07120d9d0088586");
   // Remove only the free-ant sentence to compare the rest of the tool list byte for byte.
-  const observe = tools.find(tool => tool.name === "observe")!;
   const pool = " freeAntsByCaste counts your colony's available workers, soldiers and flyers at view.tick; each count mark in view.myMarks shows count requested and claimed now.";
   expect(observe.description!.split(pool)).toHaveLength(2);
   observe.description = observe.description!.replace(pool, "");
