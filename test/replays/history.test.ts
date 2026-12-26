@@ -187,6 +187,8 @@ it("shows each seat's client name and version, labelled client-declared, in the 
   const path = recordPath();
   path.handoff.submit({ ...input, lobbyId: null });
   await vi.waitFor(() => expect(path.inputs.has(`${id}.input`)).toBe(true));
+  // Marked, so a record service that cannot label these values keeps the input instead of building it.
+  expect(new TextDecoder().decode(path.inputs.get(`${id}.input`)!)).toContain('"declaredClients":true');
   await path.service.sweep();
   const record = JSON.parse(new TextDecoder().decode(path.saved.get(`${id}.json`)!.body)) as MatchRecord;
   expect(record.status).toBe("complete");

@@ -3,6 +3,8 @@ import { STORED_ENTRY_BYTES, storedCall } from "../../src/mcp/replies.js";
 import { decodeInput, encodeInput, inputName, type RecordInput } from "../../src/records/inputs.js";
 import { withReplies } from "../../src/records/service.js";
 import { replyLine } from "../../src/replays/recording.js";
+import { tickLine } from "../../src/sim/log.js";
+import type { SimInput } from "../../src/sim/types.js";
 
 const input: RecordInput = {
   id: "2026-10-21T10-00-00-000Z-233", codeVersion: "3365be3b50ca18c20fedb6e12d4b38116dde2791",
@@ -92,6 +94,35 @@ describe("start ratings in a record input", () => {
       { a: { ...startRatings.alice, extra: 1 } }, { a: { ...startRatings.alice, rd: -1 } }, { a: { ...startRatings.alice, ratedMatches: 1.5 } },
       { a: { ...startRatings.alice, rating: "1500" } }, Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`s${i}`, startRatings.alice]))];
     for (const value of bad) expect(() => decodeInput(withHeader(header => { header.startRatings = value; }))).toThrow("startRatings invalid");
+  });
+});
+
+describe("the declared-client mark in a record input", () => {
+  const headerOf = (bytes: Uint8Array) =>
+    JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + new DataView(bytes.buffer).getUint32(0)))) as Record<string, unknown>;
+  const join = { type: "join", agentId: "seat-a", modelLabel: "model" } as const;
+  const logged = (joined: SimInput): RecordInput => ({ ...input, logLines: [input.logLines[0]!, tickLine(0, [joined])] });
+
+  it("is set when a join in the log carries a client name, a version or both, and is not part of the decoded input", () => {
+    for (const client of [{ clientName: "harness" }, { clientVersion: "1.4.0" }, { clientName: "harness", clientVersion: "1.4.0" }]) {
+      for (const base of [logged({ ...join, ...client }), { ...logged({ ...join, ...client }), publishAfter: input.endedAt + 60_000, rated: true }]) {
+        const bytes = encodeInput(base);
+        expect(headerOf(bytes).declaredClients).toBe(true);
+        expect(decodeInput(bytes)).toEqual(base);
+      }
+    }
+  });
+
+  it("is absent when no join carries either, even when a seat's text spells the field, so those inputs are as before", () => {
+    for (const base of [input, logged(join), logged({ ...join, modelLabel: '"clientName":"x","clientVersion":"1"' })]) {
+      expect(Object.keys(headerOf(encodeInput(base)))).toEqual(["format", "version", "id", "codeVersion", "endedAt", "lobbyId", "logLines"]);
+    }
+  });
+
+  it("is refused as anything but true", () => {
+    for (const value of [false, null, 1, "true", {}]) {
+      expect(() => decodeInput(withHeader(header => { header.declaredClients = value; }))).toThrow("declaredClients must be true or absent");
+    }
   });
 });
 
