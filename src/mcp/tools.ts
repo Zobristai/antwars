@@ -432,7 +432,7 @@ async function adapterRefusal(
   const { agentId, finalResult } = session;
   if (agentId === null || (caller === "join" && game.status(agentId) === "ended")) return errorResult(code, message, howToFix, null);
   const config = game.configForAgent(agentId);
-  const outcome = await sessionObserve(game, agentId, finalResult, false);
+  const outcome = await sessionObserve(game, agentId, finalResult, caller, false);
   if (outcome.kind === "error") return caller === "command" ? commandResult(game, config, outcome)
     : caller === "observe" ? observeResult(game, config, outcome, false) : viewResult(game, config, outcome);
   const view = outcome.kind === "queued" ? null : outcome.view;
@@ -442,13 +442,14 @@ async function adapterRefusal(
 }
 
 /** Preserve a bound seat's result after the game's ordinary match/agent cleanup. */
-async function sessionObserve(game: Game, agentId: string, receipt: FinalResultReceipt | undefined, countsAsHouseActivity = true): Promise<Outcome> {
+async function sessionObserve(game: Game, agentId: string, receipt: FinalResultReceipt | undefined, caller: Caller, countsAsHouseActivity: boolean): Promise<Outcome> {
   if (receipt?.notPlayed) return { kind: "error", code: "match_not_played", view: null, observeInfo: observeInfo(null, "", game.simConfig) };
   const outcome = await game.call(agentId, { type: "observe", agentId }, countsAsHouseActivity);
-  const result = receipt?.result;
-  if (outcome.kind === "error" && outcome.code === "unknown_agent" && result != null) {
-    return { kind: "error", code: "match_over", view: null, result, ...(receipt?.colonyNames === undefined ? {} : { colonyNames: receipt.colonyNames }),
-      observeInfo: observeInfo(null, "", game.simConfig) };
+  if (outcome.kind === "error" && outcome.code === "unknown_agent" && receipt?.result != null) {
+    // Refused joins and commands also come through here, but only observe reports opponents.
+    const opponents = caller === "observe" ? receipt.opponents : undefined;
+    return { kind: "error", code: "match_over", view: null, result: receipt.result, ...(receipt.colonyNames === undefined ? {} : { colonyNames: receipt.colonyNames }),
+      observeInfo: { ...observeInfo(null, "", game.simConfig), ...(opponents === undefined ? {} : { opponents }) } };
   }
   return outcome;
 }
@@ -1040,7 +1041,7 @@ export function registerTools(server: McpServer, game: Game, session: SessionSta
       const holdMs = observeWaitMs(waitSeconds);
       if (holdMs > 0) await sleep(holdMs);
       const eligible = (since === undefined || since <= game.eventHistory(agentId).length) && game.validCellsCursor(agentId, cellsCursor);
-      const outcome = await sessionObserve(game, agentId, finalResult, eligible);
+      const outcome = await sessionObserve(game, agentId, finalResult, "observe", eligible);
       return observeResult(game, game.configForAgent(agentId), outcome, map === true, since, nestFields(game, agentId, true), cellsCursor, eventFilter);
     },
   );
