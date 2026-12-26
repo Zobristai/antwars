@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -53,8 +53,7 @@ const recordings = [
 /** Trail bound in stream (fine) cells. The hand-made controls keep 0.5. The two whole recordings keep the same physical
  * bound, half a tile-size-1 tile = 0.5 × gridScale fine cells:
  * on these recordings a moving ant's per-tick displacement measured 0.4000 / 0.3972 fine cells against 0.2001 / 0.2000
- * on the same scripts at tile size 1 (baseline 9877597), i.e. about gridScale times, so the larger fine-cell lag is the
- * unit change against unscaled catch-up constants, not slower catch-up in world terms. */
+ * on the same scripts at tile size 1 (baseline 9877597), i.e. about gridScale times as many cells. */
 const WHOLE_RECORDINGS: readonly string[] = ["scripted battle", "seed 6006 redesign"];
 const trailBound = (name: string, messages: readonly StreamMessage[]) =>
   (WHOLE_RECORDINGS.includes(name) ? 0.5 * gridScale(messages[0]!.full!.setup) : 0.5) + 0.00001;
@@ -144,23 +143,9 @@ function measure(messages: readonly StreamMessage[], fps: number) {
   } finally { scene.dispose(); engine.dispose(); }
 }
 
-/** Known failures, selected by recording name (never by measured value): on the two whole tile-size-2 recordings the
- * drawn ants' settled trail and catch-up miss their bounds because the spectator catch-up speed was never scaled. The
- * fix is planned separately.
- * Each check is one it.fails per fps × recording, so each turns red on its own once its defect is fixed. */
-const KNOWN_FAILURES: readonly string[] = WHOLE_RECORDINGS;
-// Only successful measurements are cached; a failed one throws again in every test that needs it.
-const measured = new Map<string, ReturnType<typeof measure>>();
-function statsFor(name: string, messages: readonly StreamMessage[], fps: number) {
-  const key = `${fps} ${name}`;
-  let stats = measured.get(key);
-  if (!stats) { stats = measure(messages, fps); measured.set(key, stats); }
-  return stats;
-}
-
 for (const fps of [30, 60]) describe(`${fps} fps travel presentation`, () => {
   for (const [name, messages] of recordings) it(`${name}: drawn matrices obey the pivot bounds`, () => {
-    const s = statsFor(name, messages, fps);
+    const s = measure(messages, fps);
     console.log("pivot before/after", JSON.stringify({ name, fps, stats: s }));
     expect(s.moving).toBeGreaterThan(10);
     expect(s.afterDegPerSec).toBeLessThanOrEqual(BODY_TURN_SPEED_DEGREES_PER_SECOND + 0.02);
@@ -170,33 +155,9 @@ for (const fps of [30, 60]) describe(`${fps} fps travel presentation`, () => {
     expect(s.waterSamples).toBe(0);
     expect(s.settledSamples).toBeGreaterThan(0);
     expect(s.recoveredPivots).toBeGreaterThan(0);
-    if (KNOWN_FAILURES.includes(name)) return; // asserted below as known failures
     expect(s.settledTrailTile).toBeLessThanOrEqual(EPS);
     expect(s.catchupMs).toBeLessThanOrEqual(300);
   }, 120_000);
-});
-
-for (const fps of [30, 60]) describe(`${fps} fps known failures`, () => {
-  // Measurement happens here, outside it.fails, so a measurement or setup error fails the run instead of passing as
-  // the expected failure.
-  const stats = new Map<string, ReturnType<typeof measure>>();
-  beforeAll(() => {
-    for (const [name, messages] of recordings) if (KNOWN_FAILURES.includes(name)) {
-      stats.set(name, statsFor(name, messages, fps));
-    }
-  }, 240_000);
-  for (const [name] of recordings) if (KNOWN_FAILURES.includes(name)) {
-    it.fails(`${name}: settled trail stays within EPS`, () => {
-      const s = stats.get(name);
-      if (!s) return; // a missing measurement turns this red rather than passing as the known failure
-      expect(s.settledTrailTile).toBeLessThanOrEqual(EPS);
-    });
-    it.fails(`${name}: catch-up within 300 ms`, () => {
-      const s = stats.get(name);
-      if (!s) return; // a missing measurement turns this red rather than passing as the known failure
-      expect(s.catchupMs).toBeLessThanOrEqual(300);
-    });
-  }
 });
 
 it("reproduces streamed motion when a cold jump advances only old end-state checkpoints", () => {

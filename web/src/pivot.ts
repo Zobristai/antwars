@@ -16,8 +16,10 @@ const REVERSAL_ARC = 150 * Math.PI / 180;
 const REVERSAL_WINDOW_MS = 600;
 const REVERSAL_EPISODE_MS = 2000;
 const REVERSAL_GUIDE_SLOP = Math.PI / 180;
-// Internal positional steering only. Slowing this controller would increase trail.
-const POSITION_STEER_PER_MS = Math.PI / 200;
+// A sharp reversal must steer back into the movement cone before the body can
+// catch up. Steer through 180° in 150 ms without changing the drawn facing.
+const POSITION_STEER_PER_MS = Math.PI / 150;
+// Original tiles per ms, just over twice walking speed. Scale once per interval to get cells per ms.
 const CATCHUP_PER_MS = 0.0042;
 const MOVE_CONE = Math.PI / 3; // 30 degrees spare for a rounded 30 fps observation.
 const EPS = 1e-6;
@@ -135,14 +137,14 @@ function visible(ax: number, ay: number, bx: number, by: number, index: RectInde
 }
 
 /** Until the first blocked chord, the body can only start at (x, y), snap to the
- * recorded segment for a bite, or step at most CATCHUP_PER_MS each millisecond.
+ * recorded segment for a bite, or step at most catchupPerMs cells each millisecond.
  * Enclose every such chord for a whole tick, including visible's bucket margin
  * and a second margin for rounding. Empty buckets rule out that first blockage,
  * so neither the waypoint search nor the corner route can take us outside. */
-function intervalIsClear(index: RectIndex, x: number, y: number, ax: number, ay: number, bx: number, by: number): boolean {
+function intervalIsClear(index: RectIndex, catchupPerMs: number, x: number, y: number, ax: number, ay: number, bx: number, by: number): boolean {
   if (!index.rects.length) return true;
   if (!index.cells) return false;
-  const pad = TICK_MS * CATCHUP_PER_MS + 2 * INDEX_MARGIN;
+  const pad = TICK_MS * catchupPerMs + 2 * INDEX_MARGIN;
   const left = bucket(Math.min(x, ax, bx) - pad), right = bucket(Math.max(x, ax, bx) + pad);
   const top = bucket(Math.min(y, ay, by) - pad), bottom = bucket(Math.max(y, ay, by) + pad);
   if (!(left >= 0 && top >= 0 && right < index.cols && bottom < index.rows)) return false;
@@ -380,7 +382,7 @@ export class Pivots {
 
   private build(ticks: readonly Tick[], at: number, full: boolean, redraw?: RedrawInputs): Interval {
     const A = ticks[at]!, B = ticks[at + 1];
-    const reach = gridScale(A.board.setup);
+    const scale = gridScale(A.board.setup), catchupPerMs = CATCHUP_PER_MS * scale;
     const prior = at > 0 ? this.intervals.get(ticks[at - 1]!) : undefined;
     const facings = redraw ? redraw.facings : prior?.facings;
     const travel = redraw ? redraw.travel : at > 0 && ticks[at - 1]!.tick + 1 === A.tick ? prior?.trails : undefined;
@@ -420,7 +422,7 @@ export class Pivots {
       if (span > 0 && facing?.target != null && targetA !== undefined && targetB !== undefined && j !== undefined &&
         sameRoundedCell(A.ants.x[i]!, B!.ants.x[j]!) && sameRoundedCell(A.ants.y[i]!, B!.ants.y[j]!) &&
         sameRoundedCell(A.ants.x[targetA]!, B!.ants.x[targetB]!) && sameRoundedCell(A.ants.y[targetA]!, B!.ants.y[targetB]!) &&
-        adjacentWithSlack(A.ants.x[i]!, A.ants.y[i]!, A.ants.x[targetA]!, A.ants.y[targetA]!, reach)) {
+        adjacentWithSlack(A.ants.x[i]!, A.ants.y[i]!, A.ants.x[targetA]!, A.ants.y[targetA]!, scale)) {
         const initial = s.rotation, dh = delta(initial, facing.target), moves = ax !== bx || ay !== by;
         if (full) for (let ms = 1; ms <= span; ms++) {
           values[ms * 3] = ax + (bx - ax) * ms / span; values[ms * 3 + 1] = ay + (by - ay) * ms / span;
@@ -460,7 +462,7 @@ export class Pivots {
       const guide = distanceOf(guideX, guideY) > 1e-8 ? Math.atan2(guideY, guideX) : s.rotation;
       const motion = Math.atan2(dy, dx), distance = distanceOf(dx, dy);
       if (span > 0 && facing?.target == null && !s.recovering && distanceOf(s.x - ax, s.y - ay) < 1e-10 &&
-        distance / span <= CATCHUP_PER_MS && (distance === 0 ||
+        distance / span <= catchupPerMs && (distance === 0 ||
           (Math.abs(delta(s.rotation, motion)) <= MOVE_CONE && Math.abs(delta(guide, motion)) <= MOVE_CONE)) &&
         visible(ax, ay, bx, by, obstacles)) {
         const dh = delta(s.rotation, guide), initial = s.rotation;
@@ -473,7 +475,7 @@ export class Pivots {
         result.trails.set(id, { values, moving, end: s });
         continue;
       }
-      const clear = intervalIsClear(obstacles, s.x, s.y, ax, ay, bx, by);
+      const clear = intervalIsClear(obstacles, catchupPerMs, s.x, s.y, ax, ay, bx, by);
       const headingChange = delta(ah, bh);
       let routeSettled = false;
       for (let ms = 1; ms <= span; ms++) {
@@ -486,7 +488,7 @@ export class Pivots {
         // Bites checks interpolated adjacency too. A tick-confirmed pair that
         // has already separated must not keep dragging an unbiting body backwards.
         const biting = pair !== undefined && (pair.terminalTick !== undefined || (targetA !== undefined &&
-          adjacentWithSlack(sx * SUB_TILE, sy * SUB_TILE, targetX, targetY, reach)));
+          adjacentWithSlack(sx * SUB_TILE, sy * SUB_TILE, targetX, targetY, scale)));
         if (facing?.target != null && biting) {
           // Legacy combat steering drives only the unchanged positional path.
           s.rotation = turn(s.rotation, facing.target); s.recovering = true;
@@ -500,7 +502,7 @@ export class Pivots {
           // catch-up used by travel; confirmed bite geometry still owns its anchor.
           const dx = sx - s.x, dy = sy - s.y, distance = distanceOf(dx, dy);
           if (distance > 1e-8 && Math.abs(delta(s.rotation, Math.atan2(dy, dx))) <= MOVE_CONE) {
-            const step = Math.min(CATCHUP_PER_MS, distance), x = s.x + dx / distance * step, y = s.y + dy / distance * step;
+            const step = Math.min(catchupPerMs, distance), x = s.x + dx / distance * step, y = s.y + dy / distance * step;
             if (clear || visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
           }
           s.since = null;
@@ -539,7 +541,7 @@ export class Pivots {
             if (distanceOf(gx, gy) > 1e-8) s.rotation = turn(s.rotation, Math.atan2(gy, gx));
           } else s.rotation = turn(s.rotation, direction); // No anticipation: the guide is the displacement.
           if (distance > 1e-8 && Math.abs(delta(s.rotation, direction)) <= MOVE_CONE) {
-            const step = Math.min(CATCHUP_PER_MS, distance);
+            const step = Math.min(catchupPerMs, distance);
             const x = s.x + ex / distance * step, y = s.y + ey / distance * step;
             if (clear || visible(s.x, s.y, x, y, obstacles)) { s.x = x; s.y = y; }
           }
@@ -555,7 +557,7 @@ export class Pivots {
             s.x = oldX; s.y = oldY;
           } else {
             const route = ground.route([oldX, oldY], [sx, sy]);
-            const next = route ? groundPoint(route, Math.min(CATCHUP_PER_MS, route.length)) : [oldX, oldY];
+            const next = route ? groundPoint(route, Math.min(catchupPerMs, route.length)) : [oldX, oldY];
             s.x = next[0]!; s.y = next[1]!;
             groundRouteUsed ||= route !== null;
             routeSettled = dx === 0 && dy === 0 && s.x === oldX && s.y === oldY;

@@ -1,5 +1,5 @@
 /**
- * Recordings made before flyers existed play back to the same frames as before flyers were drawn.
+ * Playback regression checks for recordings made before flyers existed.
  *
  * Each committed stream recording is decoded with decodeMessage and played through Playback twice:
  * on the recording route (Playback() with push, as a recording page plays it) and on the live route
@@ -8,8 +8,9 @@
  * between ticks, and the live route samples its buffering, its start, its waiting and its catch-up.
  *
  * Every field a Frame had before flyers were drawn is digested at every sample, in the groups below.
- * The pinned digests were generated from the program branch before any flyer drawing landed; they are
- * never regenerated from a later tip. A mismatch means playback of an existing recording changed.
+ * The baseline predates flyer drawing. Only positions (drawX/drawY), walk (when the body moves)
+ * and the frame totals that include them were re-pinned for the grid-scale-2 catch-up fix.
+ * All other pins retain the original baseline. Never regenerate them from a later tip.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -173,28 +174,28 @@ function playedOf(name: (typeof RECORDINGS)[number]["name"], route: Route): Play
 
 /** Each recording and route: samples taken, samples drawn and the digest of every sampled frame. */
 const PINNED_FRAMES: Record<string, Omit<Played, "groups">> = {
-  "calls-rules27/recording": { samples: 175, drawn: 175, frames: "cb6d0b8b6b68f31062ea961bfb888add1226cda4a5157987910943ee4acbdcb2" },
-  "calls-rules27/live": { samples: 239, drawn: 179, frames: "d77fed02aa58cd60951ae871d22a4950a1e226e7ef7aaa096d528ef698cf1143" },
-  "calls-rules26/recording": { samples: 175, drawn: 175, frames: "aa8a0d8f6f7d000d9ef1158d641588355e37389592c8208417013f0abeed8b69" },
-  "calls-rules26/live": { samples: 239, drawn: 179, frames: "2628d0d8ee9ffc2e67de22bbe363c05ee628eb6aa16091feaffbdf4029151ccc" },
-  "rated-identity/recording": { samples: 207, drawn: 207, frames: "6e4dbb47d3958cccbbe9bd4c1772d4f6ce32fc0de0657f61b66bd3664481e09d" },
-  "rated-identity/live": { samples: 303, drawn: 36, frames: "e84ce861f7c41816c87754c3d1f0135da9da4da099f01dd50572bc196a64896b" },
-  "pre-compression/recording": { samples: 143, drawn: 143, frames: "ce342f3e65c565799fa611ade5ca851b3b6d1daabf002912483776dbe2653a14" },
-  "pre-compression/live": { samples: 175, drawn: 115, frames: "0f7e49c770a2a412a90d49243e8ac9c77140821fc2a88e3c492bfd91be1785c7" },
-  "queen-framing-3d/recording": { samples: 119, drawn: 119, frames: "0532a7e46c711348af2717edd4e8b0d1e2dd35d7a0debc967722877cdda3fc92" },
-  "queen-framing-3d/live": { samples: 127, drawn: 67, frames: "76484caf6d81843cbbfe0a62e99fcecb234354a6a9f5cd6a2698947f5928b8a7" },
+  "calls-rules27/recording": { samples: 175, drawn: 175, frames: "30fbcca61999beeca42389fd72653d17bbc6f6e593ac60758035ae368b7dad0d" },
+  "calls-rules27/live": { samples: 239, drawn: 179, frames: "350eaf255569948ab4b858b1a894e903205a3c1c4948d607caee5c244f1b880c" },
+  "calls-rules26/recording": { samples: 175, drawn: 175, frames: "8ae93a514cf659a9d9fafa43a2e4abcc17944a75d04ed4fb35ac65be847216f4" },
+  "calls-rules26/live": { samples: 239, drawn: 179, frames: "c4b1daee3e2a0c90ecfc65ceca5e2f3a0dd4b0e5087591e97cc598f404241343" },
+  "rated-identity/recording": { samples: 207, drawn: 207, frames: "8d90e97fb801e1bac74716fa1785f93ce3e224003fdc70257d66531f0efdaec0" },
+  "rated-identity/live": { samples: 303, drawn: 36, frames: "1a139599bec35416ef5eebb87bbf9421cf13a4fbda05f785eb4af5a3448e8d5b" },
+  "pre-compression/recording": { samples: 143, drawn: 143, frames: "2c7901d6be228b78565f4295f01d53c4ed22b44eb36178cdff9977a7efd96130" },
+  "pre-compression/live": { samples: 175, drawn: 115, frames: "b21ad7ef56525669278007825371fce9f2b22cfed9eeed3f5a45fa89032527f5" },
+  "queen-framing-3d/recording": { samples: 119, drawn: 119, frames: "d4746ab88d7bb6d17a5dfe0017c86d1a11cc88fdf40960790674b5282f9944f5" },
+  "queen-framing-3d/live": { samples: 127, drawn: 67, frames: "d8a2677d00b20e16321672e82624e66b43408f5624d9d2d1f6c8073c6e49629b" },
 };
 
 /** Each field group, over every recording and route in order: a mismatch names the group that changed. */
 const PINNED_GROUPS: Record<Group, string> = {
   clock: "b0188390cc5fa8980afcbed1b300bfd3728fdc16663162672e3e1cdd2e798c8d",
   ants: "88b526f53a25c8a361d9ab2b5ed438fe3a15152f78255f058ac981b998c1df1d",
-  positions: "670b67f3558c6e2eb781abe24c841ba2ae77d2656a62a9d5081a8319de1fba54",
+  positions: "ab78784b70214d390905845198f29b5a18f8882394b95518d2b9fb5e1ef043d3",
   facings: "34ac38dc5e6b2c14542f62349faac5369507be688cca4edb8062074013249e32",
   castes: "d68886fc2de9445415c2a0e6ccf6e197ea5271d209ab797bf72640b459feaf25",
   carrying: "f8ab18ba71f96fbd5687a9473bfdc0376edab568c9c9a79e3678af60fc549c7a",
   alphas: "bb5ad4b34fe49024e890797f38e619ea7cac5933673fb60fba30839123295b3a",
-  walk: "12e0913516e2da25cc401f0dbbf6910f90ee008136ae73cbc00ca5e0cf4e76e7",
+  walk: "803edde69cd7135186abd634848d35e15987c9918be0892dc5d0369a2ffe0d6e",
   corpses: "10b5cbb70133e39887de204c9003aabed36b4c6beda26d87b472d6d7ffaa5780",
   fights: "e6511707ce8a0f5165a440db9abaa2bc2c4b28cf1e78f2c14605409577f4804f",
   marks: "e2ac14f9cdbae9baea544a20fb8f699819b9ed9be95f1e64cf8d269951aac4dd",
@@ -209,12 +210,12 @@ describe("recordings made before flyers", () => {
   });
 
   it.each(RECORDINGS.flatMap((r) => ROUTES.map((route) => [r.name, route] as const)))(
-    "%s plays on the %s route to the frames it gave before flyers were drawn", (name, route) => {
+    "%s plays on the %s route to its pinned frames", (name, route) => {
       const { samples, drawn, frames } = playedOf(name, route);
       expect({ samples, drawn, frames }).toEqual(PINNED_FRAMES[`${name}/${route}`]);
     });
 
-  it("every frame field group is as it was before flyers were drawn", () => {
+  it("every frame field group matches its pinned digest", () => {
     const keys = RECORDINGS.flatMap((r) => ROUTES.map((route) => [r.name, route] as const));
     const groups = Object.fromEntries((Object.keys(GROUPS) as Group[]).map((g) =>
       [g, sha256(keys.map(([name, route]) => playedOf(name, route).groups[g]).join("\n"))]));
