@@ -124,7 +124,9 @@ it("redraws with the lookahead available on the first pass, not a later arrival"
 });
 
 it("redraws a blocked travel chord with the same visible waypoints after trimming", () => {
-  const points = [[4.6, 6.05], [5.8, 6.05], [5.8, 6.05], [6.05, 6.05], [6.05, 4.2], [5.8, 3.95],
+  // Start far enough below the corner that at 599 ms the body is still walking
+  // and the redrawn interval needs waypoints from before the trim.
+  const points = [[4.6, 7], [5.8, 7], [5.8, 7], [6.05, 7], [6.05, 4.2], [5.8, 3.95],
     [6.05, 3.95], [6.05, 4.2], [6.05, 3.95], [5.8, 3.95], [5.8, 3.95]] as const;
   const rows = points.map(([x, y], tick) => {
     const row = message(tick, { full: tick === 0 });
@@ -136,9 +138,8 @@ it("redraws a blocked travel chord with the same visible waypoints after trimmin
   const direct = sample(playback(rows), 599), pb = playback(rows);
   sample(pb, 900);
   const backward = sample(pb, 599);
-  // Both orders draw this position and walk frame on main.
-  expect(direct.drawX![0]).toBeCloseTo(6.008963012740501, 10);
-  expect(direct.drawY![0]).toBeCloseTo(4.8922293188362245, 10);
+  expect(direct.drawX![0]).toBeCloseTo(6.01790341406981, 10);
+  expect(direct.drawY![0]).toBeCloseTo(4.49079315747715, 10);
   expect(direct.walk[0]).toBe(1);
   expect(pose(backward)).toEqual(pose(direct));
   expect(backward.walk[0]).toBe(direct.walk[0]);

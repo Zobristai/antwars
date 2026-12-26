@@ -5,7 +5,7 @@ import type { SpectatorSource } from "./source.ts";
 import { measurementNow } from "./timing.ts";
 
 /** Check between whole batches. A single expensive batch already consumes the frame.
- * Capture freezes performance.now() during a frame, so the 8 ms budget never expires
+ * Capture freezes the measurement clock during a frame, so the 8 ms budget never expires
  * there; the bounded recording queue still limits how many batches can run. */
 const SEEK_SLICE_MS = 8;
 
