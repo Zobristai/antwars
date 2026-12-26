@@ -260,6 +260,8 @@ it.each(["v4", "count-marks", "redesign"] as const)("documents configured existi
   const countdown = IDLE_COUNTDOWN_TEXT;
   expect(listed.description).toContain("observe status: [idleSecondsLeft:");
   expect(listed.description).toContain(countdown);
+  const shareText = rules === "redesign" ? "Enemy territory share covers the whole map, including unseen tiles." : "Enemy share hidden.";
+  expect(listed.description).toContain(shareText);
   for (const [text, compact] of [
     [briefing(config, h.game.mcpConfig), false],
     [joined.data.briefing as string, true],
@@ -286,9 +288,7 @@ it.each(["v4", "count-marks", "redesign"] as const)("documents configured existi
     expect(text).toContain(`observe status: [${countdown}, space-separated resetting tools`);
     expect(text).toContain("Shares: whole-map permille (1000=map)");
     expect(text.includes(", enemy share]")).toBe(rules === "redesign");
-    if (rules === "redesign") {
-      expect(text).toContain("Enemy share: your tick/sight");
-      expect(text).toContain("enemies[n]=sighted tiles of colony n");
-    }
+    expect(text).toContain(shareText);
+    if (rules === "redesign") expect(text).toContain("enemies[n]=sighted tiles of colony n");
   }
 });
