@@ -55,6 +55,8 @@ export interface FinalResultReceipt {
   readonly colonyNames?: ColonyNames;
   /** Four-colony matches: the seat's own colony's elimination, kept here once the seat's record is retired. */
   readonly eliminated?: SeatElimination;
+  /** The four-colony seat's final observe list once its record is retired. */
+  readonly opponents?: readonly Opponent[];
 }
 
 /** One seat of the lobby whose match this slot server plays. An identity may hold several seats of its colony. */
@@ -290,7 +292,13 @@ interface AgentRecord {
   callTimes: number[];
   /** Sessions keep only this receipt, not a retired record's events or match state. */
   /** colonyNames: this agent's match's names, captured at admission and taken from the lobby again on resume. */
-  readonly finalResult: { result: MatchResult | null; notPlayed?: true; readonly colonyNames: ColonyNames; eliminated?: SeatElimination };
+  readonly finalResult: {
+    result: MatchResult | null;
+    notPlayed?: true;
+    readonly colonyNames: ColonyNames;
+    eliminated?: SeatElimination;
+    opponents?: readonly Opponent[];
+  };
   /** Slot servers: the lobby and seat key this seat belongs to, its rejoin key. */
   readonly seatKey: string | null;
   /** Slot servers: the identity holding this seat, whose join activity is recorded. */
@@ -815,9 +823,13 @@ export class Game {
   private retireRecordsBefore(seq: number): void {
     for (const rec of [...this.records.values()]) {
       if (rec.matchSeq < seq - 1) {
-        // A bound session keeps only the receipt: it carries the seat's own elimination on from here.
+        // Capture the seat's own elimination and public opponents before its match state becomes unavailable.
         const eliminated = this.ownElimination(rec.agentId);
         if (eliminated !== undefined) rec.finalResult.eliminated = eliminated;
+        if (rec.finalResult.colonyNames.length === 4) {
+          const { opponents } = this.observeInfoForAgent(rec.agentId, false);
+          if (opponents !== undefined) rec.finalResult.opponents = opponents;
+        }
         rec.cellSnapshot = null;
         this.records.delete(rec.agentId);
         this.recordedTimes.delete(rec.agentId);
@@ -1654,8 +1666,8 @@ function opponentsOf(state: SimState, colony: ColonyId, names: ColonyNames): Opp
     ...(other.eliminated === undefined ? {} : { eliminated: { tick: other.eliminated.tick, reason: other.eliminated.reason } }) }));
 }
 
-/** A seat's result as saved: its names are its lobby's, which the save carries once (savedNames); its elimination is the saved state's. */
-function savedResult({ colonyNames: _names, eliminated: _eliminated, ...result }: AgentRecord["finalResult"]): SavedAgentRecord["finalResult"] {
+/** The save carries names on the lobby and all eliminations in match state, not on each seat's receipt. */
+function savedResult({ colonyNames: _names, eliminated: _eliminated, opponents: _opponents, ...result }: AgentRecord["finalResult"]): SavedAgentRecord["finalResult"] {
   return result;
 }
 
