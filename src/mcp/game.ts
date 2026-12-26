@@ -9,7 +9,7 @@ import { quadrantMatchMaps } from "../sim/mapShapes.js";
 import { newMatchConfig } from "../sim/gridScale.js";
 import { eliminationsAt, headerLine, tickLine } from "../sim/log.js";
 import { countMarkPool } from "../sim/marks.js";
-import { cloneState, createMatch } from "../sim/map.js";
+import { cloneState, createMatch, matchSteps } from "../sim/map.js";
 import { advance, prepareInitialPointRests, step, type ServerTerminal } from "../sim/step.js";
 import type { Agent, BroodSet, ColonyId, EliminationReason, InputErrorCode, InputResult, MarkCaste, MatchResult, SimInput, SimState, StepOutput, VisibleEvent } from "../sim/types.js";
 import { asTwoColony } from "../sim/types.js";
@@ -499,8 +499,23 @@ export class Game {
       ? this.undrawnConfig : null;
   }
 
+  /** Draw during seating, before the pick clock starts. Only this lobby may use the result. */
+  *drawLobbyBoard(seed: number): Generator<void, () => number> {
+    const lobby = this.lobby;
+    const { initialQueens: _previous, ...unpicked } = this.undrawnConfig;
+    const board = yield* matchSteps(seed, unpicked);
+    return () => {
+      if (lobby !== this.lobby) throw new Error("Lobby changed during board draw");
+      return this.openLobbyStart(seed, board);
+    };
+  }
+
   /** Lobby-only preparation: no log header, match state or spectator publication. */
   beginLobbyStart(seed: number): number {
+    return this.openLobbyStart(seed);
+  }
+
+  private openLobbyStart(seed: number, board?: SimState): number {
     if (this.slot === undefined || this.lobby === null || this.lobby.notPlayed || this.lobby.matchSeq !== null) {
       throw new Error("No seated lobby to start");
     }
@@ -510,7 +525,7 @@ export class Game {
     if (quadrants && !isQuadrantRotation(this.undrawnConfig)) throw new Error(QUADRANT_ROTATION_REQUIRED);
     // Picks are per seat: the starting roster is keyed by seat key, never by identity.
     const roster = [...this.lobby.seats].map(([key, seat]) => ({ identityId: key, colony: quadrants ? seat.colony : asTwoColony(seat.colony) }));
-    const window = new LobbyStart(seed, this.undrawnConfig, roster, this.now(), this.nestWindowMs(), this.lobby.mode?.startsWith("house-") === true);
+    const window = new LobbyStart(seed, this.undrawnConfig, roster, this.now(), this.nestWindowMs(), this.lobby.mode?.startsWith("house-") === true, board);
     this.starting = { seed, window };
     this.setNextStart({ kind: "scheduled", at: new Date(window.closesAt) });
     return window.closesAt;

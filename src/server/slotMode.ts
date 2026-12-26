@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { randomInt } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MatchSave } from "../handover/saveStore.js";
@@ -138,6 +139,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
    * signals retirement, so only the slot's registered instance serves its players.
    */
   let retired = false;
+  let openWindow: (() => number) | undefined;
   /** The save of this server's begun match, once supersession or the shutdown signal started it; it runs once. */
   let saving: Promise<boolean> | null = null;
   /**
@@ -331,11 +333,25 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             game.seatLobby(lobbyId, seats, mode, map);
             game.setNextStart({ kind: "scheduled", at: new Date(startsAt) });
             console.log(`antwar slot ${wiring.slot}: lobby ${lobbyId} seated; its match starts at ${new Date(startsAt).toISOString()}`);
+            const draw = game.drawLobbyBoard(options.seed ?? randomInt(2 ** 31));
+            try {
+              while (!retired && !core.isClosing()) {
+                await yieldTurn();
+                const step = draw.next();
+                if (step.done) { openWindow = step.value; break; }
+              }
+            } catch (err) {
+              // The runner reports a failed start, not a failed seat (which would retry the draw).
+              openWindow = () => { throw err; };
+            }
           },
           start() {
-            const seed = options.seed ?? randomInt(2 ** 31);
+            if (retired || core.isClosing()) return false;
             try {
-              const closesAt = game.beginLobbyStart(seed);
+              const open = openWindow!;
+              openWindow = undefined;
+              const closesAt = open();
+              const seed = game.openStart!.seed;
               const lobbyId = game.openStart?.lobbyId;
               if (lobbyId !== undefined) windowOpened(lobbyId);
               finishStartAt(seed, closesAt);

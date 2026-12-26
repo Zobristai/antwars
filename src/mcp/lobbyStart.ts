@@ -1,6 +1,6 @@
 import type { InitialQueen, SimConfig } from "../sim/config.js";
 import { HOLD_BEHAVIOUR, type HoldBehaviour } from "../sim/holdBehaviour.js";
-import { createMatch } from "../sim/map.js";
+import { createMatch, withStartingQueens } from "../sim/map.js";
 import { isQuadrantRotation } from "../sim/mapBoard.js";
 import { quadrantStartBoxes } from "../sim/quadrantMatch.js";
 import { isRockTile, isWaterTile } from "../sim/terrain.js";
@@ -58,7 +58,7 @@ export class LobbyStart implements FinishedStart {
   readonly closesAt: number;
   private readonly placement: StartPlacement;
   readonly config: SimConfig;
-  private readonly seed: number;
+  private readonly board: SimState;
   /** The pre-draw config, roster and pick rule this window opened with, for a handover save. */
   private readonly undrawn: SimConfig;
   private readonly seats: readonly StartSeat[];
@@ -68,15 +68,14 @@ export class LobbyStart implements FinishedStart {
   /** Each seat key's starting queenId as finish assigned it; empty until finish. */
   private readonly queens = new Map<string, number>();
 
-  constructor(seed: number, config: SimConfig, seats: readonly StartSeat[], openedAt: number, windowMs?: number, requireAllPicks = false) {
+  constructor(seed: number, config: SimConfig, seats: readonly StartSeat[], openedAt: number, windowMs?: number, requireAllPicks = false, drawn?: SimState) {
     if (config.queenFounding === undefined) throw new Error("Lobby starts require queen founding rules");
-    this.seed = seed;
     this.undrawn = config;
     this.seats = seats.map(seat => ({ ...seat }));
     this.requireAllPicks = requireAllPicks;
     // A reused slot must not carry the previous lobby's finalized nests forward.
     const { initialQueens: _previous, ...unpicked } = config;
-    const board = createMatch(seed, unpicked);
+    const board = this.board = drawn ?? createMatch(seed, unpicked);
     this.config = { ...board.config, queenFounding: { ...board.config.queenFounding!, costBasis: "founded-live" } };
     // A quadrant board's own start areas are the pick boxes; other boards keep the boxes their config gives.
     const boxes = isQuadrantRotation(unpicked) ? quadrantStartBoxes(seed, unpicked) : undefined;
@@ -140,7 +139,7 @@ export class LobbyStart implements FinishedStart {
     for (const nest of nests) this.queens.set(nest.identityId, nest.queenId);
     const team = (colony: number): InitialQueen[] => nests.filter(nest => nest.colony === colony)
       .map(({ tileX, tileY }) => ({ tileX, tileY }));
-    return createMatch(this.seed, { ...this.config, initialQueens: Array.from({ length: this.colonies }, (_, colony) => team(colony)),
+    return withStartingQueens(this.board, { ...this.config, initialQueens: Array.from({ length: this.colonies }, (_, colony) => team(colony)),
       queenFounding: { ...this.config.queenFounding!, costBasis: "founded-live" } });
   }
 }
