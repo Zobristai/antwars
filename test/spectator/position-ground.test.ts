@@ -148,9 +148,9 @@ it("searches only once per settled interval when the recording rounds a stop ont
 
 it("keeps catching up to a stationary water-edge target until the body itself stops", () => {
   const rows = recording([[9.875, 11], [10, 11], [10, 11], [10, 11]], { mapId: "edge", mapName: "Edge", water: [rect] });
-  rows[0]!.ants.x[0] = 9 * SUB_TILE; // Too far to reach the edge in one tick.
+  rows[0]!.ants.x[0] = 8 * SUB_TILE; // Two fine cells: still catching up after the target stops.
   const pb = playback(rows);
-  expect(position(pb, 150).draw[0]).toBeCloseTo(9.63, 10);
+  expect(position(pb, 150).draw[0]).toBeCloseTo(9.26, 10);
   expect(position(pb, 299).draw).toEqual([10 - 0.00001, 11]);
 });
 
