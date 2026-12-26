@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -122,6 +122,36 @@ for (const kind of ["water", "rock"] as const) it(`keeps main's ${kind}-corner r
   }
   expect(detoured).toBeGreaterThan(0);
   expect(position(pb, rows.at(-1)!.tick * 100).draw[0]).toBeCloseTo(99, 5);
+});
+
+it("searches only once per settled interval when the recording rounds a stop onto the water edge", () => {
+  // Start on dry land: opening on the stationary ant would bypass travel altogether.
+  const rows = recording([[9.875, 11], [10, 11], [10, 11], [10, 11], [9.875, 11], [9.75, 11]],
+    { mapId: "edge", mapName: "Edge", water: [rect] });
+  const pb = playback(rows);
+  position(pb, 99);
+  const route = vi.spyOn(pb["pivots"]["ground"](rows[0]!.full!.setup), "route");
+  const held = position(pb, 150.5);
+  expect(held).toEqual({ raw: [10, 11], draw: [10 - 0.00001, 11], facing: 0, walk: 0 });
+  expect(route).toHaveBeenCalledTimes(1);
+  const turning = position(pb, 250);
+  expect(turning.draw).toEqual(held.draw);
+  expect(turning.facing).not.toBe(held.facing);
+  expect(route).toHaveBeenCalledTimes(2);
+  const leaving = position(pb, 350);
+  expect(leaving.draw).toEqual([9.9375, 11]);
+  const seek = playback(rows);
+  expect(position(seek, 350)).toEqual(leaving);
+  expect(position(seek, 150.5)).toEqual(held);
+  expect(position(seek, 250)).toEqual(turning);
+});
+
+it("keeps catching up to a stationary water-edge target until the body itself stops", () => {
+  const rows = recording([[9.875, 11], [10, 11], [10, 11], [10, 11]], { mapId: "edge", mapName: "Edge", water: [rect] });
+  rows[0]!.ants.x[0] = 9 * SUB_TILE; // Too far to reach the edge in one tick.
+  const pb = playback(rows);
+  expect(position(pb, 150).draw[0]).toBeCloseTo(9.63, 10);
+  expect(position(pb, 299).draw).toEqual([10 - 0.00001, 11]);
 });
 
 it("takes legal fractional-ms routes rather than re-cutting the water corner", () => {
