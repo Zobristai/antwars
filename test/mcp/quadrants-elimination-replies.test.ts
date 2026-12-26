@@ -201,7 +201,7 @@ describe("a Quadrants seat's calls after its colony is eliminated", () => {
 });
 
 describe("a Quadrants match's end, for every seated agent", () => {
-  it("names a colony 3 winner with the reason on every call of all four seats, also once their records are retired", async () => {
+  it("keeps the winner on every call and the other three colonies on observe after all four records are retired", async () => {
     const { h, seats, agentIds, state } = await started();
     loseQueens(state(), 1);
     h.advance(1);
@@ -219,13 +219,23 @@ describe("a Quadrants match's end, for every seated agent", () => {
       if (colony < 3) expect(reply.data.eliminated, why).toEqual(told[colony]);
       else expect(reply.data, why).not.toHaveProperty("eliminated");
     };
-    const ended = async () => {
+    const colonies = NAMES.map((name, colony) => ({ colony, name, ...(told[colony] === undefined ? {} : { eliminated: told[colony] }) }));
+    const ended = async (retired: boolean) => {
       h.clock.now += 1000;
       for (const [colony, seat] of seats.entries()) {
-        for (const [label, reply] of await everyCall(seat, colony)) reported(colony, label, reply);
+        const opponents = colonies.filter(other => other.colony !== colony);
+        const replies = await everyCall(seat, colony);
+        replies.push(["refused observe", await call(seat, "observe", { map: "wrong" })]);
+        for (const [label, reply] of replies) {
+          reported(colony, label, reply);
+          if (label === "observe" || label === "refused observe") {
+            expect(reply.data.opponents, `${label} of colony ${colony}`).toEqual(opponents);
+            if (retired) expect(reply.data.error?.code).toBe("match_over");
+          } else if (retired) expect(reply.data, label).not.toHaveProperty("opponents");
+        }
       }
     };
-    await ended();
+    await ended(false);
     for (const agentId of agentIds) expect(h.game.finalResultReceipt(agentId)?.result).toEqual(result);
     const quadrants = state();
 
@@ -261,7 +271,7 @@ describe("a Quadrants match's end, for every seated agent", () => {
       }
     }
     for (const agentId of agentIds) expect(h.game.finalResultReceipt(agentId)).toBeUndefined();
-    await ended();
+    await ended(true);
   });
 
   it("gives a draw and its reason to all four seats", async () => {
@@ -311,9 +321,12 @@ describe("a two-colony match", () => {
     harnesses.push(h);
     h.game.seatLobby("pair-lobby", SEATS.slice(0, 2));
     const seats: TestAgent[] = [];
+    const receipts = [];
     for (const colony of [0, 1]) {
       seats.push(await h.connect());
-      expect((await seats[colony]!.call("join", { key: keyOf(colony) })).isError).toBe(false);
+      const joined = await seats[colony]!.call("join", { key: keyOf(colony) });
+      expect(joined.isError).toBe(false);
+      receipts.push(h.game.finalResultReceipt(joined.data.agentId)!);
     }
     h.game.startMatch(SEED);
     h.advance(1);
@@ -330,6 +343,19 @@ describe("a two-colony match", () => {
         const unchanged = label === "join refusal" || label === "nest refusal" || label === "unknown tool";
         expect(reply.data.matchOver, `${label}: ${reply.text}`).toBe(unchanged ? undefined : true);
         if (label === "unknown tool") expect(reply.structured).toBe(false);
+      }
+    }
+    for (const seed of [7, 8]) {
+      h.game.seatLobby(`later-${seed}`, [{ identityId: `later-${seed}`, displayName: "Later", colony: 0 }]);
+      h.game.startMatch(seed);
+      h.advance(IDLE_SECONDS * LIVE.ticksPerSecond + 1);
+    }
+    for (const receipt of receipts) expect(Object.keys(receipt)).toEqual(["result", "colonyNames"]);
+    for (const seat of seats) {
+      for (const args of [{}, { map: "wrong" }]) {
+        const reply = await call(seat, "observe", args);
+        expect(reply.data.error?.code).toBe("match_over");
+        expect(reply.data).not.toHaveProperty("opponents");
       }
     }
   });
