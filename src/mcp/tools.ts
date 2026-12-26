@@ -15,7 +15,7 @@ import { MARK_TABLE_TEXT } from "./markTable.js";
 import { agentLimitText, agentsPerColony, MAX_OBSERVE_WAIT_SECONDS, sessionExpiryText, type McpConfig } from "./config.js";
 import { nestFields, registerNestTool } from "./nestTools.js";
 import { locatorRefusal, refusesSeatClient } from "../accounts/seatClientAdmission.js";
-import { observeInfo, type FinalResultReceipt, type Game, type GameErrorCode, type NextStart, type Outcome, type SlotAccess } from "./game.js";
+import { observeInfo, type FinalResultReceipt, type DeclaredClient, type Game, type GameErrorCode, type NextStart, type Outcome, type SlotAccess } from "./game.js";
 import { keyVerifier } from "../identity/identities.js";
 
 /** Which agent this MCP session plays; set by join. One session is one agent. */
@@ -149,6 +149,18 @@ function expected(path: string, config: SimConfig, schema?: z.ZodObject): string
 /** Bounded, printable text: no control or format characters. */
 function validText(text: string, max: number): boolean {
   return text.trim().length > 0 && [...text].length <= max && !/\p{C}/u.test(text);
+}
+
+/**
+ * The name and version this session's client declared in MCP initialize (clientInfo), for the seat it joins; never
+ * verified. They are not join arguments, so they never refuse a join: control and format characters are removed, each
+ * is cut to clientInfoMaxChars, and one left empty is null.
+ */
+function declaredClient(server: McpServer, mcp: McpConfig): DeclaredClient {
+  const info = server.server.getClientVersion();
+  const clean = (text: string | undefined): string | null =>
+    cutChars((text ?? "").replace(/\p{C}/gu, "").trim(), mcp.clientInfoMaxChars).trimEnd() || null;
+  return { clientName: clean(info?.name), clientVersion: clean(info?.version) };
 }
 
 /** Errors carry the outcome only; all sighted events remain reachable through observe. */
@@ -628,7 +640,7 @@ function registerSlotTools(server: McpServer, game: Game, slot: SlotAccess, sess
           return adapterRefusal(game, session, "join", "no_such_seat", `This key holds ${held === 1 ? "one seat" : `${held} seats`} in this lobby's match; seat ${cutChars(String(seat), 20)} is not one of them.`,
             held === 1 ? "Leave seat out, or send seat 1." : `Use a seat number from 1 to ${held}.`);
         }
-        const joined = identityId === undefined ? null : await game.joinSeated(identityId, modelLabel, seat ?? 1, thinkingLevel, serviceTier);
+        const joined = identityId === undefined ? null : await game.joinSeated(identityId, modelLabel, seat ?? 1, thinkingLevel, serviceTier, declaredClient(server, game.mcpConfig));
         if (joined === null) {
           failed = true;
           return adapterRefusal(game, session, "join", "not_seated", "That key is not seated in the lobby this server is playing.",
@@ -982,6 +994,7 @@ export function registerTools(server: McpServer, game: Game, session: SessionSta
         ...(modelLabel === undefined ? {} : { modelLabel }),
         ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
         ...(colony === undefined ? {} : { colony: COLONY_NAMES.indexOf(colony) as ColonyId }),
+        client: declaredClient(server, mcp),
       });
       const { outcome } = joined;
       if (outcome.kind === "error" && outcome.code === "unknown_token" && session.agentId !== null) {

@@ -18,7 +18,21 @@ export interface CommandRecord {
   request: Readonly<Record<string, unknown>> | null;
   error: { code: string; message: string; nextAllowedTick?: number } | null;
 }
-export interface SeatRecord {
+/** The label a seat's client name and version carry wherever they are shown. */
+const CLIENT_DECLARED = "client-declared, not verified";
+/** What a seat's MCP client said it was when it connected for the seat's first join. */
+export interface SeatClient {
+  /** null when the client gave none, when the recording stream is the only source (it carries none), and in matches logged before clients were recorded. */
+  clientName: string | null;
+  clientVersion: string | null;
+  /** How far to trust the two: declared by the client itself, never checked by the server. null when both are null. */
+  clientInfoSource: typeof CLIENT_DECLARED | null;
+}
+/** A seat's client fields, labelled whenever either is present. Records stored before they existed carry none of the three. */
+function seatClient(clientName: string | null = null, clientVersion: string | null = null): SeatClient {
+  return { clientName, clientVersion, clientInfoSource: clientName === null && clientVersion === null ? null : CLIENT_DECLARED };
+}
+export interface SeatRecord extends SeatClient {
   seat: number;
   /** The seat's colony: 0 or 1 in a two-colony match, 0 to 3 in a four-colony match. */
   colony: number;
@@ -184,7 +198,7 @@ export function binaryRecord(input: HistoryInput): MatchRecord {
       // Eliminations before a recording's first message are in its opening snapshot.
       if (setup.colonies === 4) record.eliminations = (message.full.eliminations ?? []).map(({ colony, tick }) => ({ colony, tick }));
       record.seats = message.full.agents.map((agent, seat) => ({ seat, colony: agent.colony, modelLabel: agent.modelLabel || null, thinkingLevel: agent.thinkingLevel ?? null,
-        serviceTier: agent.serviceTier ?? null, handle: seatHandle(agent.identity),
+        serviceTier: agent.serviceTier ?? null, ...seatClient(), handle: seatHandle(agent.identity),
         joinedTick: agent.joinTick, commands: [], ...startOf(agent.identity) }));
     }
     previous = message.tick;
@@ -193,7 +207,7 @@ export function binaryRecord(input: HistoryInput): MatchRecord {
       if (event.kind === "join") {
         if (event.agent !== record.seats.length) throw new Error("replay seat sequence is invalid");
         record.seats.push({ seat: event.agent, colony: event.colony, modelLabel: event.modelLabel || null, thinkingLevel: event.thinkingLevel ?? null,
-          serviceTier: event.serviceTier ?? null, handle: seatHandle(event.identity), joinedTick: tick, commands: [], ...startOf(event.identity) });
+          serviceTier: event.serviceTier ?? null, ...seatClient(), handle: seatHandle(event.identity), joinedTick: tick, commands: [], ...startOf(event.identity) });
       }
       if (event.kind === "call") {
         const seat = record.seats[event.agent];
@@ -301,7 +315,7 @@ export function matchRecord(input: HistoryInput): MatchRecord {
       if (event.type === "agent_join") {
         seatIds.set(event.agentId, seats.length);
         seats.push({ seat: seats.length, colony: event.colony, modelLabel: event.modelLabel, thinkingLevel: event.thinkingLevel ?? null,
-          serviceTier: event.serviceTier ?? null, handle: null, joinedTick: event.tick, commands: [] });
+          serviceTier: event.serviceTier ?? null, ...seatClient(event.clientName, event.clientVersion), handle: null, joinedTick: event.tick, commands: [] });
       }
     }
     inputs.forEach((input: SimInput, index) => {
@@ -311,6 +325,8 @@ export function matchRecord(input: HistoryInput): MatchRecord {
       // Join parent ids are not reconnect credentials, but still need not leave
       // the server. All references in this public record use match-local seats.
       if (request.type === "join" && "parentAgentId" in request) delete request.parentAgentId;
+      // The client's name and version are no join argument: the record shows them on the seat, beside their label.
+      if (request.type === "join") { delete request.clientName; delete request.clientVersion; }
       seats[seat]!.commands.push({ tick, type: input.type, accepted: result.ok, request, error: result.ok ? null : result.error });
     });
     state = out.state;

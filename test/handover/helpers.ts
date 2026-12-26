@@ -4,7 +4,7 @@
  * for the four REST calls the client makes; every request body is recorded either way. Bucket objects
  * are in memory. And a Wide Plain match at both colonies' 1,024-ant cap on a slot-server Game.
  */
-import { Game, type LobbySeat } from "../../src/mcp/game.js";
+import { Game, type DeclaredClient, type LobbySeat } from "../../src/mcp/game.js";
 import type { SaveObjects } from "../../src/handover/saveStore.js";
 import { rulesConfig, type SimConfig } from "../../src/sim/config.js";
 import { tileCentre } from "../../src/sim/geometry.js";
@@ -143,14 +143,14 @@ export interface WideMatch {
  * past the idle limit, a seat that has not joined ends this ranked match abandoned at its first tick, so a
  * test that needs the fourth seat to join after the start cuts the match with `matchTicks` instead.
  */
-export async function wideMatch(options: { readonly seed: number; readonly fromTick?: number; readonly matchTicks?: number }): Promise<WideMatch> {
+export async function wideMatch(options: { readonly seed: number; readonly fromTick?: number; readonly matchTicks?: number; readonly client?: DeclaredClient }): Promise<WideMatch> {
   const clock = { now: 1_000 };
   const game = new Game({ simConfig: widePlainConfig(options.matchTicks), startPickWindowMs: 1_000, now: () => clock.now,
     slot: { identityOf: async () => undefined, locate: async () => undefined } });
   game.seatLobby("lobby-wide", WIDE_SEATS, "2v2");
   const closesAt = game.beginLobbyStart(options.seed);
   const agents: string[] = [];
-  for (const seat of WIDE_SEATS.slice(0, 3)) agents.push((await game.joinSeated(seat.identityId, "test-model"))!.agentId!);
+  for (const seat of WIDE_SEATS.slice(0, 3)) agents.push((await game.joinSeated(seat.identityId, "test-model", 1, undefined, undefined, options.client))!.agentId!);
   clock.now = closesAt;
   game.finishLobbyStart();
   const state = game.match!.state;

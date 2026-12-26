@@ -21,7 +21,9 @@ export interface HistorySummary {
   /** startRating: the seat's rating, RD and rated-match count at match start where its record stored them, else null. parseSummary
    * always sets it; a summary built elsewhere without it has none. */
   seats: { seat: number; colony: number; modelLabel: string | null; thinkingLevel: string | null; serviceTier: string | null; handle: string | null;
-    startRating?: { rating: number; rd: number; ratedMatches: number } | null }[];
+    startRating?: { rating: number; rd: number; ratedMatches: number } | null;
+    /** The seat's client name and version and their label (src/replays/history.ts SeatClient), null for older records; set as startRating is. */
+    clientName?: string | null; clientVersion?: string | null; clientInfoSource?: string | null }[];
   status: "complete" | "partial" | "unavailable";
   unavailable: string[];
   /**

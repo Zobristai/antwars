@@ -63,8 +63,10 @@ const GOLDEN = {
   // `,"codeVersion":"8327b0816a43e559876262682c6320ec7f0f5527"` (+57) and `,"replies":null` (+15) last (5830 bytes,
   // 2855643e…); then, a public record, `,"rerun":{"seed":6006,"stops":[],"abandonments":[],"idle":[],"houseActive":[]}`
   // (+78) after its events, run one's log seed and its server controls (none: this capture logs no control); every other
-  // byte is run one's (5908 bytes, f0ba6894…), until its setup's drawn colony names (+59 bytes).
-  readableRecord: { byteLength: 5967, sha256: "3f063c62ecfee2f5358225735110cbf8c6488659ad248b5d416cc2c08dcbdd1c" },
+  // byte is run one's (5908 bytes, f0ba6894…), until its setup's drawn colony names (+59 bytes; 5967 bytes, 3f063c62…) and
+  // its seat's declared client, none logged here: `"clientName":null,"clientVersion":null,"clientInfoSource":null,` after
+  // serviceTier (+63 bytes).
+  readableRecord: { byteLength: 6030, sha256: "ae5afe6b0d843ca06f98a47f0cb7fba8a81a103fa60f2bece23da77484d71ec8" },
   privateEnvelope: { byteLength: 7128, sha256: "24bd1a262c0abef2ea0b70f7ae612d815769c5593042433e5f0a50651688888b" },
   logJsonl: { byteLength: 4449, sha256: "bee2ef46b57482e748c5042aa0d1b9fe76dc4b6db0daad8eb997ab05e5809762" },
 } as const;
