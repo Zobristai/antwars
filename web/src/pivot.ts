@@ -475,6 +475,7 @@ export class Pivots {
       }
       const clear = intervalIsClear(obstacles, s.x, s.y, ax, ay, bx, by);
       const headingChange = delta(ah, bh);
+      let routeSettled = false;
       for (let ms = 1; ms <= span; ms++) {
         const time = A.tick * TICK_MS + ms, u = ms / span;
         const sx = ax + (bx - ax) * u, sy = ay + (by - ay) * u;
@@ -547,10 +548,19 @@ export class Pivots {
         // Leave the ordinary steering/gates intact. Only a blocked terrain chord
         // takes a legal corner route; facing and the internal steering angle do not.
         if (groundBlocked) {
-          const route = ground.route([oldX, oldY], [sx, sy]);
-          const next = route ? groundPoint(route, Math.min(CATCHUP_PER_MS, route.length)) : [oldX, oldY];
-          s.x = next[0]!; s.y = next[1]!; s.since = null;
-          groundRouteUsed ||= route !== null;
+          // A stop rounded onto a water edge can stay blocked at the same dry point.
+          // Once both endpoints repeat, the route cannot change this interval, even
+          // if steering above would have moved the body towards a waypoint.
+          if (routeSettled) {
+            s.x = oldX; s.y = oldY;
+          } else {
+            const route = ground.route([oldX, oldY], [sx, sy]);
+            const next = route ? groundPoint(route, Math.min(CATCHUP_PER_MS, route.length)) : [oldX, oldY];
+            s.x = next[0]!; s.y = next[1]!;
+            groundRouteUsed ||= route !== null;
+            routeSettled = dx === 0 && dy === 0 && s.x === oldX && s.y === oldY;
+          }
+          s.since = null;
         }
         if (full) {
           values[ms * 3] = s.x; values[ms * 3 + 1] = s.y; values[ms * 3 + 2] = s.rotation;
