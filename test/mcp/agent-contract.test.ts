@@ -294,6 +294,11 @@ it("pins the current configured briefing, join briefing and tool list", async ()
   // Repinned for the observe description's sentence on each flyer's state in cells; without it the list hashes to f2e7207b….
   // Repinned for the flyer clause in the observe cell legend and the flyer's HP in the set_brood schema; without them it
   // hashes to 58b57bf9….
+  // Without the join description's published-client sentence, the pins below are unchanged.
+  const join = tools.find(tool => tool.name === "join")!;
+  const publishedClient = " Your MCP client's declared name and version are published in the match record, labelled client-declared, not verified.";
+  expect(join.description!.split(publishedClient)).toHaveLength(2);
+  join.description = join.description!.replace(publishedClient, "");
   const countMark = tools.find(tool => tool.name === "count_mark")!;
   const relay = "A re-lay costs one command and restarts the mark's lifetime";
   expect(countMark.description!.split(relay)).toHaveLength(2);
