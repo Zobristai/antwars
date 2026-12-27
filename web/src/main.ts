@@ -218,6 +218,7 @@ async function startWithoutBoard(message: HTMLElement): Promise<void> {
   // The HUD's window, where the board would be: the one part of the board's API a page without one has.
   window.__antwar.boardArea = () => overlays.area();
   overlays.setShare(input.share);
+  overlays.resultStory = input.resultStory;
   const mode = replay ? "replay" : "live";
   overlays.setMode(modeCopy(mode, head.full!.agents.length, false, location.pathname, input.storedId, head.full!.setup.rated, input.delaySeconds));
   const controls = params.has("replay") && input.recording

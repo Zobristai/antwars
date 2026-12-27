@@ -132,6 +132,7 @@ export function dom(options: { search?: string; wide?: boolean; meta?: Record<st
   const doc = {
     body, head, documentElement: html, defaultView: win, title: "Antwars", activeElement: null as ElementPort | null,
     createElement: (tag: string): ElementPort => { const node = new ElementPort(tag); node.owner = doc; return node; },
+    createElementNS: (_ns: string, tag: string): ElementPort => doc.createElement(tag),
     createComment: () => new ElementPort("#comment"),
     getElementById: (id: string) => html.all().find(node => node.id === id) ?? null,
     querySelector: (selector: string) => {

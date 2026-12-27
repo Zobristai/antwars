@@ -1231,3 +1231,36 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
   .d1 .aw-replay-controls > .aw-replay-time { grid-area: 2 / 1; white-space: normal; }
   .d1 .aw-replay-controls > input[type="range"] { grid-row: 3; }
 }
+
+/* Result history. Both zero-based plots use the same elapsed-time axis and marker. */
+.rd-story { --rd-inset: 2.5625rem; margin: 0 28px; padding: 16px 0 4px; border-top: 1px solid var(--aw-line); color: var(--aw-ink); font-variant-numeric: tabular-nums; }
+.rd-standings:not(.is-rated) + .rd-story { margin-top: 8px; }
+.rd-story-head, .rd-event { display: flex; align-items: center; gap: 6px; }
+.rd-story-head { justify-content: space-between; flex-wrap: wrap; color: var(--aw-ink-2); }
+.rd-event { color: var(--aw-ink-bright); font-weight: 700; white-space: nowrap; }
+.rd-event .aw-mark-glyph { width: 1em; height: 1em; fill: currentColor; stroke: none; }
+.rd-explanation { margin-top: 4px; font-size: var(--aw-text-lead); }
+.rd-plot { margin-top: 8px; padding-right: 5px; }
+.rd-metric { display: block; font-weight: 700; }
+.rd-grid, .rd-times { margin-left: var(--rd-inset); color: var(--aw-ink-2); font-size: var(--aw-text-meta); }
+.rd-grid { position: relative; margin-top: 5px; height: 3rem; border-block: 1px solid var(--aw-line); }
+.rd-high, .rd-low { position: absolute; right: calc(100% + 8px); transform: translateY(-50%); }
+.rd-low { top: 100%; }
+.rd-grid svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.rd-grid polyline { vector-effect: non-scaling-stroke; stroke-width: 1.8; fill: none; stroke-linejoin: round; }
+.rd-grid::before { content: ''; position: absolute; left: var(--rd-mark); top: -4px; bottom: -4px; border-left: 1px dashed var(--aw-ink-2); }
+.rd-point { position: absolute; left: var(--rd-mark); transform: translate(-50%, -50%); width: 8px; height: 8px; border: 1px solid #141c21; border-radius: 50%; }
+.rd-times { display: flex; justify-content: space-between; margin-top: 10px; margin-right: 5px; }
+@media (max-width: 37.5em) {
+  .rd-story { --rd-inset: 4.75rem; margin-inline: 20px; padding: 10px 0 0; }
+  .rd-plot { position: relative; margin-top: 14px; }
+  .rd-metric { position: absolute; left: 0; width: calc(var(--rd-inset) - 10px); text-align: right; top: 50%; transform: translateY(-50%); }
+  .rd-grid { height: 2.5rem; margin-top: 0; }
+  .rd-times { margin-top: 6px; }
+}
+@media (max-width: 23em) {
+  .rd-story { --rd-inset: 2.75rem; }
+  .rd-metric { position: static; width: auto; text-align: left; transform: none; }
+  .rd-grid { margin-top: 10px; }
+  .rd-times span:not(:first-child, :last-child) { display: none; }
+}

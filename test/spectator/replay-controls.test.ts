@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { decodeMessage } from "../../src/live/format.ts";
+import { decodeMessage, encodeMessage } from "../../src/live/format.ts";
 import { packMessages, TICK_MS } from "../../src/live/snapshot.ts";
 import { openRecording, PLAYBACK_RATES, RESUME_RETRY_MS, SCAN_RETRY_MS, serveMarks, type MarksPort, type MarksWorker, type Recording } from "../../web/src/recording.ts";
 import { groupMarks, joinOverlappingMarks, markWords, mountReplayControls, replayTime } from "../../web/src/replay-controls.ts";
@@ -820,6 +820,19 @@ describe("the marks' read in a background worker", () => {
     expect(r.events).toEqual(onPage.events);
     expect(requests).toBe(2); // playback, then the marks' read: the worker fetches nothing itself
     expect(log).toEqual({ made: 1, terminated: 1 });
+  });
+
+  it("delivers the complete colony counts with the marks in both worker and page scans", async () => {
+    const terminal = decodeMessage(packets.at(-1)!);
+    terminal.events.push({ kind: "end", result: { tick: terminal.tick - 1, reason: "time_up", winner: 1, decidedBy: "kills", nextStartMs: null } });
+    const whole = packMessages([...packets.slice(0, -1), encodeMessage(terminal)]);
+    const read = async (marksWorker: (() => MarksWorker) | null) => {
+      const r = openRecording("/replay", undefined, async () => new Response(new Uint8Array(whole)), { controls: true, endTick: end, marksWorker });
+      active.push(r);
+      await vi.waitFor(() => expect(r.story?.series[0].ants).toHaveLength(packets.length));
+      return r.story;
+    };
+    expect(await read(() => channelWorker({ made: 0, terminated: 0 }))).toEqual(await read(null));
   });
 
   it("hands the worker at most four chunks it has not read yet", async () => {

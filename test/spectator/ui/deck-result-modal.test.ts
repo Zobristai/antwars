@@ -588,3 +588,30 @@ function shareDialog(frame: Frame, share: string | null = "https://antwars.examp
   show(frame, share);
   return { dialog, link: dialog.byClass("d1-share")[0]!, show };
 }
+
+it("draws a matching story once, removes it on seek and never reopens a dismissed result on a late update", () => {
+  const { doc, body } = dom(), modal = mountResultModal(doc), dialog = modal.dialog as unknown as ElementPort;
+  body.append(dialog);
+  const frame = frameOf({ ended: true });
+  const story = {
+    end: frame.board!.result!, series: [{ ants: [10, 12], food: [2, 1] }, { ants: [10, 8], food: [0, 3] }],
+    mark: { event: { kind: "fight" as const, ms: 100, tick: 1, colony: null }, index: 1, swing: { before: 0, after: 4 } },
+  };
+  const show = () => modal.update(frame, null, undefined, () => story);
+  modal.update(frame, null, undefined, () => ({ ...story, end: { ...story.end, tick: END - 1 } }));
+  expect(dialog.byClass("rd-story")).toHaveLength(0);
+  show();
+  const graph = dialog.byClass("rd-story")[0];
+  expect(graph.textContent).toContain("Turning point");
+  expect(graph.byClass("rd-metric").map(node => node.textContent)).toEqual(["Ants alive", "Food stored"]);
+  expect(graph.byClass("rd-plot")[0].getAttribute("aria-label")).toContain("Very Large 12");
+  show();
+  expect(dialog.byClass("rd-story")[0]).toBe(graph);
+  modal.update(frameOf(), null, undefined, () => story);
+  expect(dialog.byClass("rd-story")).toHaveLength(0);
+  show();
+  closeButton(dialog).click();
+  show();
+  expect(dialog.open).toBe(false);
+  expect(dialog.byClass("rd-story")).toHaveLength(0);
+});

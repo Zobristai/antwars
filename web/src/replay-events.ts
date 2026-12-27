@@ -1,5 +1,6 @@
 /** The replay scrubber's marks: the moments a watcher looks for, derived from a recording's own messages.
  * Everything here is read from the recording the viewer can already play, so a mark tells nothing playback would not. */
+import { COLONY_NAMES } from "../../src/sim/config.ts";
 import type { StreamMessage } from "../../src/live/format.ts";
 import { TICK_HZ, TICK_MS, type Colony } from "../../src/live/snapshot.ts";
 
@@ -133,4 +134,26 @@ export class ReplayEventScan {
   private add(kind: ReplayEventKind, tick: number, colony: Colony | null): void {
     this.out.push({ kind, tick, ms: (tick - this.first!) * TICK_MS, colony });
   }
+}
+
+export function replayTime(ms: number): string {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+const KIND_NAMES = { fight: "Fight", nest: "Nest lost", food: "Food lead" } as const;
+
+// Static markup (no recording data): a diamond, a downward triangle and a dot, outlined dark so each reads on the
+// track's filled and empty parts alike (replay-marks.css colours them).
+const GLYPHS = {
+  fight: '<path d="M0 -6L6 0L0 6L-6 0Z"/>',
+  nest: '<path d="M-6.5 -5.5L6.5 -5.5L0 6.5Z"/>',
+  food: '<circle r="5.5"/>',
+} as const;
+export const glyphMarkup = (kind: ReplayEvent["kind"]) =>
+  `<svg class="aw-mark-glyph" viewBox="-8 -8 16 16" aria-hidden="true" focusable="false">${GLYPHS[kind]}</svg>`;
+
+/** The words a mark is read by: its kind, its colony by the match's own name where it has one, and its match time. */
+export function markWords(e: ReplayEvent, names: readonly string[] = COLONY_NAMES): string[] {
+  return [KIND_NAMES[e.kind], ...(e.colony === null ? [] : [names[e.colony]]), replayTime(e.ms)];
 }

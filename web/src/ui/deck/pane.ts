@@ -879,7 +879,7 @@ export function mountTeams(doc: Document, actions: HudActions, hooks: TeamHooks)
         if (subject !== "" && focusCard) selectedEl.focus();
         focusCard = false;
       }
-      resultModal.update(frame, view.share ?? null, eligible);
+      resultModal.update(frame, view.share ?? null, eligible, view.resultStory);
     },
     destroy() {
       antResize?.disconnect();

@@ -4,6 +4,7 @@ import { TICK_MS } from "../../src/live/snapshot.ts";
 import type { Arrival } from "./inbox.ts";
 import { RENDER_DELAY_MS } from "./buffer.ts";
 import { measurementNow } from "./timing.ts";
+import { ColonyStoryScan, type ColonyStory } from "./colony-story.ts";
 import { ReplayEventScan, type ReplayEvent } from "./replay-events.ts";
 
 export const RECORDING_AHEAD = 20;
@@ -100,6 +101,7 @@ export interface Recording {
   /** The scrubber's marks (replay-events.ts), from one read of the whole recording; null until that read has
    * finished, and always null without controls. */
   readonly events: readonly ReplayEvent[] | null;
+  readonly story: ColonyStory | null;
   /** Changes synchronously on seek; consumers rebuild their derived playback state. */
   readonly generation: number;
   setRate(rate: PlaybackRate): void;
@@ -141,10 +143,10 @@ const MARKS_CHUNKS_AHEAD = 4;
 class MarksWorkerFailed extends Error {}
 
 /** The marks of one whole recording and its last tick. */
-export interface MarksRead { events: ReplayEvent[]; lastTick: number }
+export interface MarksRead { events: ReplayEvent[]; story: ColonyStory | null; lastTick: number }
 
 /** The page's side of the marks worker: one recording's bytes in, its marks out. */
-export type MarksRequest = { kind: "start"; firstTick: number } | { kind: "chunk"; bytes: Uint8Array } | { kind: "end" };
+export type MarksRequest = { kind: "start"; firstTick: number | null } | { kind: "chunk"; bytes: Uint8Array } | { kind: "end" };
 export type MarksReply = { kind: "ack"; through: number | null } | { kind: "done"; read: MarksRead } | { kind: "error"; corrupt: boolean; message: string };
 export interface MarksWorker {
   onmessage: ((event: MessageEvent<MarksReply>) => void) | null;
@@ -177,20 +179,22 @@ const defaultMarksWorker = typeof Worker === "function"
   : null;
 
 /** Report each validated tick; on the page the callback can also yield to let playback draw. */
-export async function readMarks(messages: AsyncIterable<{ message: StreamMessage }>, firstTick: number, progress?: (tick: number) => Promise<void> | void): Promise<MarksRead> {
-  const scan = new ReplayEventScan();
+export async function readMarks(messages: AsyncIterable<{ message: StreamMessage }>, firstTick: number | null, progress?: (tick: number) => Promise<void> | void): Promise<MarksRead> {
+  const scan = new ReplayEventScan(), story = new ColonyStoryScan();
   let previous: number | null = null;
   for await (const { message: m } of messages) {
-    if (previous === null ? m.full === null || m.tick !== firstTick : m.full !== null || m.tick !== previous + 1) {
+    if (previous === null ? m.full === null || (firstTick !== null && m.tick !== firstTick) : m.full !== null || m.tick !== previous + 1) {
       throw new CorruptRecording("Recording ticks are not continuous.");
     }
     previous = m.tick;
     scan.push(m);
+    story.push(m);
     const paused = progress?.(m.tick);
     if (paused) await paused;
   }
   if (previous === null) throw new CorruptRecording("Recording is empty.");
-  return { events: scan.events(), lastTick: previous };
+  const events = scan.events();
+  return { events, story: story.finish(events), lastTick: previous };
 }
 
 /** The marks worker's side: the recording's bytes arrive in chunks, each acknowledged once read. */
@@ -234,7 +238,7 @@ export function serveMarks(port: MarksPort): void {
 }
 
 /** Hands one downloaded recording to a marks worker, a few chunks at a time, and waits for its marks. */
-function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>, firstTick: number, signal: AbortSignal, progress: (tick: number) => void): Promise<MarksRead> {
+function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>, firstTick: number | null, signal: AbortSignal, progress: (tick: number) => void): Promise<MarksRead> {
   const reader = body.getReader();
   return new Promise<MarksRead>((resolve, reject) => {
     let settled = false;
@@ -281,6 +285,34 @@ function readMarksInWorker(worker: MarksWorker, body: ReadableStream<Uint8Array>
   });
 }
 
+/** The same bounded scan for replay controls and a finished lobby. Only a replay already knows its first tick. */
+export function recordingScanner(workerFactory: RecordingOptions["marksWorker"] = defaultMarksWorker) {
+  return async (url: string, request: typeof fetch, signal: AbortSignal, firstTick: number | null = null, progress: (tick: number) => void = () => {}) => {
+    const response = await request(url, { signal });
+    if (!response.ok || !response.body) throw new Error("Replay duration unavailable; playback can continue.");
+    let worker: MarksWorker | null = null;
+    try { worker = workerFactory?.() ?? null; }
+    catch (cause: unknown) { console.error("antwar: marks worker unavailable; reading marks on the page", cause); workerFactory = null; }
+    if (worker) {
+      try { return await readMarksInWorker(worker, response.body, firstTick, signal, progress); }
+      catch (cause) {
+        if (cause instanceof MarksWorkerFailed) {
+          console.error("antwar: marks worker failed; reading marks on the page", cause);
+          workerFactory = null;
+        }
+        throw cause;
+      }
+    }
+    let slice = measurementNow();
+    return readMarks(recordingMessages(response.body, signal), firstTick, tick => {
+      progress(tick);
+      // A cached response must also yield to input and rendering.
+      if (measurementNow() - slice < SCAN_SLICE_MS) return;
+      return new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => { slice = measurementNow(); });
+    });
+  };
+}
+
 /** At most two seconds decoded ahead in play. Long seeks may prefetch several batches before their target. */
 export function openRecording(url: string, onError: (error: Error) => void = () => {}, request: typeof fetch = fetch, options: RecordingOptions = {}): Recording {
   let abort = new AbortController();
@@ -305,7 +337,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   let durationError: string | null = null;
   let marks: MarksRead | null = null;
   let scanned = false;
-  let marksWorker = options.marksWorker === undefined ? defaultMarksWorker : options.marksWorker;
+  const scan = recordingScanner(options.marksWorker);
   let time = 0;
   let real: number | null = null;
   let deliveredAt = 0;
@@ -372,26 +404,13 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
   };
   // One read of the whole recording, beside playback, for the scrubber's marks. It starts once the end is settled, so
   // the slider is usable when it would be without marks; where the end could not be settled, it settles it. It retains
-  // no messages or boards, only the marks. The page downloads it, and a background worker decodes and reads it, so
+  // no messages or boards, only marks and counts. The page downloads it, and a background worker decodes and reads it, so
   // playback keeps the page's time; without a worker it is read on the page, yielding every SCAN_SLICE_MS of work.
   // A failed read is tried again after SCAN_RETRY_MS for as long as the replay is open; a corrupt recording is not, and
   // leaves the marks absent.
   const scanWhole = async (attempt = 0): Promise<void> => {
     try {
-      const response = await request(url, { signal: lifetime.signal });
-      if (!response.ok || !response.body) throw new Error("Replay duration unavailable; playback can continue.");
-      let worker: MarksWorker | null = null;
-      try { worker = marksWorker?.() ?? null; }
-      catch (cause: unknown) { console.error("antwar: marks worker unavailable; reading marks on the page", cause); marksWorker = null; }
-      let slice = measurementNow();
-      const read = worker
-        ? await readMarksInWorker(worker, response.body, firstTick!, lifetime.signal, noteProgress)
-        : await readMarks(recordingMessages(response.body, lifetime.signal), firstTick!, tick => {
-          noteProgress(tick);
-          // A cached response must also yield to input and rendering.
-          if (measurementNow() - slice < SCAN_SLICE_MS) return;
-          return new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => { slice = measurementNow(); });
-        });
+      const read = await scan(url, request, lifetime.signal, firstTick!, noteProgress);
       if (closed) return;
       if (read.lastTick < newestTick) return retryScan(attempt);
       noteEnd(read.lastTick);
@@ -401,10 +420,6 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
       if (closed) return;
       if (endTick === null) durationError = cause instanceof Error ? cause.message : String(cause);
       if (cause instanceof CorruptRecording) return;
-      if (cause instanceof MarksWorkerFailed) {
-        console.error("antwar: marks worker failed; reading marks on the page", cause);
-        marksWorker = null;
-      }
       return retryScan(attempt);
     }
   };
@@ -541,6 +556,7 @@ export function openRecording(url: string, onError: (error: Error) => void = () 
     get duration() { return duration(); },
     get durationError() { return durationError; },
     get events() { return marks?.events ?? null; },
+    get story() { return marks?.story ?? null; },
     get position() { return Math.min(duration() ?? Infinity, Math.max(0, time - RENDER_DELAY_MS)); },
     get seekTarget() { return seekTo === null ? null : seekTo - RENDER_DELAY_MS; },
     get rate() { return rate; },
