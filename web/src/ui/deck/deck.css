@@ -649,6 +649,7 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
 @media (320px <= width < 20em) {
   /* Prefer the complete identity to sharing its line with a badge group. */
   .d1-result-dialog .rd-player { flex-wrap: wrap; }
+  .d1-result-dialog .rd-story-head { flex-direction: column; align-items: flex-start; }
 }
 .d1-result-dialog .d1-rating-name { color: #f2f5f6; font-size: var(--aw-text-lead); font-weight: 600; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d1-result-dialog .rd-numbers { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
