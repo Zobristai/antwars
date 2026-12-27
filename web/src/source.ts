@@ -5,7 +5,8 @@ import { openPreparedFeed, type PreparedFeed } from "./feed.ts";
 import type { Arrival } from "./inbox.ts";
 import type { PreparedTick } from "./buffer.ts";
 import { wallClockNow } from "./clock.ts";
-import { openRecording, type Recording } from "./recording.ts";
+import type { ColonyStory } from "./colony-story.ts";
+import { openRecording, recordingScanner, CorruptRecording, type Recording } from "./recording.ts";
 import { newestStoredReplay, noStoredReplays, recordingError, replayDate, replayPath, replayWaiting, setFallback, type Fallback } from "./replay.ts";
 import { LOCAL_STREAM_PATH, loadRecording, streamPath, type LinkState } from "./stream.ts";
 import { storeFeatureEnabled } from "./store-capabilities.ts";
@@ -121,6 +122,8 @@ export interface SpectatorSource {
   readonly lastTick: number;
   /** The link the result's Share on X names (watchUrl); null for a private match or a bundled recording. */
   readonly share: string | null;
+  /** Read only by the open result: on Watch, the first call starts the finished lobby's recording read. */
+  resultStory(): ColonyStory | null;
   linkState(): LinkState;
   take(realMs: number): SourceArrival[];
   now(realMs: number): number;
@@ -214,9 +217,10 @@ function lobbyFinished(lobbyId: string, invite: string | null, signal: AbortSign
 }
 
 /** The stored replay of a lobby whose match has finished playing, or null: none recorded, not finished, or no answer. */
-export async function finishedLobbyReplay(lobbyId: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<string | null> {
+export async function finishedLobbyReplay(lobbyId: string, signal: AbortSignal, request: typeof fetch = fetch, invite: string | null = null): Promise<string | null> {
   try {
     const response = await request(`/watch/recording/${encodeURIComponent(lobbyId)}`, {
+      headers: invite ? { "x-antwar-invite": invite } : {},
       credentials: "same-origin", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     });
@@ -233,12 +237,12 @@ export async function finishedLobbyReplay(lobbyId: string, signal: AbortSignal, 
 export const FINISHED_REPLAY_RECHECKS = 8;
 
 /** Settles with the lobby's replay id once the server names one, or null after FINISHED_REPLAY_RECHECKS reads or on abort. */
-function laterFinishedReplay(lobbyId: string, signal: AbortSignal): Promise<string | null> {
+function laterFinishedReplay(lobbyId: string, signal: AbortSignal, invite: string | null = null): Promise<string | null> {
   return new Promise(resolve => {
     let timer: ReturnType<typeof setTimeout>, left = FINISHED_REPLAY_RECHECKS;
     const next = () => {
       if (left-- <= 0) { resolve(null); return; }
-      timer = setTimeout(() => void finishedLobbyReplay(lobbyId, signal).then(id => {
+      timer = setTimeout(() => void finishedLobbyReplay(lobbyId, signal, fetch, invite).then(id => {
         if (signal.aborted) return;
         if (id !== null) resolve(id); else next();
       }), LOBBY_STATUS_RECHECK_MS);
@@ -246,6 +250,22 @@ function laterFinishedReplay(lobbyId: string, signal: AbortSignal): Promise<stri
     signal.addEventListener("abort", () => { clearTimeout(timer); resolve(null); }, { once: true });
     next();
   });
+}
+
+/** A watcher can arrive mid-match. Only the lobby's released recording covers the whole match. */
+async function watchedStory(lobby: string, invite: string | null, signal: AbortSignal): Promise<ColonyStory | null> {
+  const replay = await finishedLobbyReplay(lobby, signal, fetch, invite) ?? await laterFinishedReplay(lobby, signal, invite);
+  if (!replay || signal.aborted) return null;
+  const params = new URLSearchParams({ lobby, replay });
+  const path = invite ? lobbyRecordingPath(params) : replayPath(params);
+  const request = invite ? inviteRecordingRequest(path, invite) : fetch;
+  const scan = recordingScanner();
+  try { return (await scan(path, request, signal)).story; }
+  catch (cause) {
+    // A worker failure leaves the scanner ready for the same page fallback as the scrubber.
+    if (signal.aborted || cause instanceof CorruptRecording) return null;
+    return (await scan(path, request, signal)).story;
+  }
 }
 
 /** What a lobby link shows while its lobby has no live match: its finished match's replay, else the Leaderboard page, loaded only when needed. */
@@ -561,12 +581,23 @@ export async function openSource(params: URLSearchParams, clock: { now(): number
     }
     if (abort.signal.aborted) return null;
     let shown = -1;
+    let requested = false, story: ColonyStory | null = null;
     return {
       get delaySeconds() { return delaySeconds; },
       replay: replay || fallback !== null, storedId, head,
       source: replay ? `replay ${path}` : fallback ? `replay ${replayPath(new URLSearchParams({ replay: storedId! }))} (no live match: ${fallback})` : name ? `recording ${name}` : path!,
       recorded: replay || legacy !== null || fallback !== null,
       recording, feed: fallback ? null : feed,
+      resultStory() {
+        if (recording) return recording.story;
+        if (!requested && liveLobbyId && ended && !abort.signal.aborted) {
+          requested = true;
+          void watchedStory(liveLobbyId, automatic ? null : invite, abort.signal).then(result => {
+            if (!abort.signal.aborted) story = result;
+          }).catch(() => { /* An unavailable recording leaves the original result intact. */ });
+        }
+        return story;
+      },
       get lastTick() { return recording?.lastTick ?? legacy?.at(-1)?.tick ?? Number.POSITIVE_INFINITY; },
       share: name ? null : watchUrl(view?.location?.origin ?? "", {
         private: !!invite || lobbyRecording,

@@ -6,6 +6,8 @@
 // it again, even when that result reads the same (Frame.match).
 //
 // Overlay exports are read only inside functions: overlays.ts imports the HUD, which imports this module.
+import { colonyGraph } from "./colony-graph.ts";
+import type { ColonyStory } from "../../colony-story.ts";
 import type { Frame } from "../../buffer.ts";
 import { colonyNameNote, colonyNamesOf } from "../../../../src/sim/colonyNames.ts";
 import { COLONY_INK, h, setAttr, setColonyText, setHidden, setText } from "../dom.ts";
@@ -20,7 +22,7 @@ export interface ResultModal {
   /** The dialog, for the page to place at its root. */
   readonly dialog: HTMLDialogElement;
   /** Show the frame's result, or none; null closes it. share is the public link to what plays (source.ts watchUrl), null for none. */
-  update(frame: Frame | null, share?: string | null, eligible?: ReadonlyMap<string, string>): void;
+  update(frame: Frame | null, share?: string | null, eligible?: ReadonlyMap<string, string>, story?: () => ColonyStory | null): void;
   destroy(): void;
 }
 
@@ -87,6 +89,20 @@ export function mountResultModal(doc: Document): ResultModal {
   listen(dialog, "cancel", e => { e.preventDefault(); dismiss(); });
   // A click on the dimmed page lands on the dialog itself, outside its body.
   listen(dialog, "click", e => { if (e.target === dialog) dismiss(); });
+
+  // The recording may arrive after the dialog opens. Keep it out of the dismissal and body keys.
+  let drawnStory: ColonyStory | null = null;
+  let graph: HTMLElement | null = null;
+  const writeGraph = (story: ColonyStory | null, frame: Frame | null) => {
+    const board = frame?.board, end = board?.result;
+    if (!end || !board || story?.end.tick !== end.tick || story.end.winner !== end.winner ||
+        story.end.reason !== end.reason || story.series.length !== board.setup.queens.length) story = null;
+    if (story === drawnStory) return;
+    drawnStory = story;
+    graph?.remove();
+    graph = story && board ? colonyGraph(doc, story, colonyNamesOf(board.setup)) : null;
+    if (graph) result.insertBefore(graph, decisive);
+  };
 
   let bodyKey = "";
   /**
@@ -175,7 +191,7 @@ export function mountResultModal(doc: Document): ResultModal {
 
   return {
     dialog,
-    update(frame, share = null, eligible) {
+    update(frame, share = null, eligible, story) {
       const shown = resultView(frame);
       const href = shareHref(frame, share);
       if (href === null) shareLink.removeAttribute("href");
@@ -186,6 +202,7 @@ export function mountResultModal(doc: Document): ResultModal {
       const open = shown !== null && end !== closedEnd;
       if (!open && dialog.open) dialog.close();
       writeBody(shown, frame, eligible);
+      writeGraph(open && story ? story() : null, frame);
       if (open && !dialog.open && dialog.isConnected) dialog.showModal();
     },
     destroy() {

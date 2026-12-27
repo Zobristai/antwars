@@ -391,13 +391,14 @@ export class Overlays {
   private hudStalled = false;
   private rosterHandles?: ReadonlyMap<string, string>;
   private rosterRead?: AbortController;
+  resultStory?: HudView["resultStory"];
   private hudShare: string | null = null;
   /** The scene option `overlays`: whether the HUD shows. */
   private visible = true;
   private hudView(): HudView {
     return {
       frame: this.hudFrame, connection: this.hudConnection, board: this.hudBoard, selected: this.selected, selectedAgent: this.selectedAgent,
-      mode: this.hudMode, stalled: this.hudStalled, share: this.hudShare, rosterHandles: this.rosterHandles,
+      mode: this.hudMode, stalled: this.hudStalled, share: this.hudShare, resultStory: this.resultStory, rosterHandles: this.rosterHandles,
     };
   }
   private publishHud(): void {

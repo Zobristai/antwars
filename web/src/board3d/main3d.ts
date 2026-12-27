@@ -230,6 +230,7 @@ export async function start3d(client: Client3d): Promise<void> {
   const mode = replay ? "replay" : "live";
   overlays.setMode(modeCopy(mode, head.full!.agents.length, false, location.pathname, input.storedId, head.full!.setup.rated, input.delaySeconds));
   overlays.setShare(input.share);
+  overlays.resultStory = input.resultStory;
   const controls = params.has("replay") && input.recording
     ? mountReplayControls(document, input.recording, colonyNamesOf(head.full!.setup)) : null;
   window.addEventListener("pagehide", () => controls?.close(), { once: true });

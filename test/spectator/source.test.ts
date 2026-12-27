@@ -907,3 +907,61 @@ it("a recovery reload after a second seek has landed resumes at the landed posit
     expect(second.source.recording!.position).toBe(1000);
   } finally { second.source.close(); }
 });
+
+it.each([false, true])("keeps a live rated result and its graph behind the delayed feed and result beat (automatic=%s)", async automatic => {
+  vi.stubGlobal("Worker", BrowserWorker);
+  const { doc, body } = dom();
+  const modal = mountResultModal(doc), dialog = modal.dialog as unknown as ElementPort;
+  body.append(dialog);
+  const paths: string[] = [], es = new Source();
+  const start = structuredClone(messages[0]), end = structuredClone(messages[1]);
+  start.full!.setup.rated = true;
+  end.events.push({ kind: "end", result: { tick: end.tick - 1, reason: "time_up", decidedBy: "kills", winner: 0, nextStartMs: null } });
+  const bytes = packMessages([encodeMessage(start), encodeMessage(end)]);
+  // Even if an id and a finished recording were already available, the result must not ask for them early.
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path === "/watch/catalog") return Response.json({ matches: [{ lobbyId: "selected", startedAt: 1, rated: true, delaySeconds: 300 }], lobbies: [] });
+    if (path === "/watch/status/selected") return Response.json({ lobbyId: "selected", delaySeconds: 300, playbackFinished: false });
+    paths.push(path);
+    if (path === "/watch/recording/selected") return Response.json({ replayId: FINISHED_REPLAY });
+    if (path === `/replays/${FINISHED_REPLAY}`) return new Response(new Uint8Array(bytes));
+    throw new Error(`Unexpected request ${path}`);
+  });
+  let now = 299_999;
+  const opening = openSource(new URLSearchParams(automatic ? { watch: "1" } : { lobby: "selected" }), { now: () => now }, doc, vi.fn(), {
+    source: () => es,
+  });
+  await vi.waitFor(() => expect(es.onmessage).toBeTypeOf("function"));
+  expect(paths).toEqual([]);
+  expect(dialog.open).toBe(false);
+  now = 300_000;
+  es.emit(encodeMessage(start));
+  const source = (await opening)!;
+  try {
+    expect(source.delaySeconds).toBe(300);
+    const frames = new ReplayFrames(), playback = new Playback({ live: true });
+    const draw = () => {
+      frames.take(source, now, playback);
+      frames.sample(playback, now, false);
+      modal.update(frames.frame, source.share, undefined, source.resultStory);
+    };
+    draw();
+    now += 99; // One millisecond before the final tick clears the same 300 s delay.
+    draw();
+    expect(paths).toEqual([]);
+    expect(dialog.open).toBe(false);
+    expect(dialog.byClass("rd-story")).toHaveLength(0);
+    now++;
+    es.emit(encodeMessage(end));
+    await vi.waitFor(() => expect(source.feed!.inbox.size).toBe(1));
+    do { draw(); now += 100; } while (!frames.frame.board?.result && now < 304_000);
+    expect(frames.frame.board?.result).toBeTruthy();
+    expect(dialog.open).toBe(false);
+    expect(paths).toEqual([]);
+    while (!dialog.open && now < 310_000) { draw(); now += 100; }
+    expect(dialog.open).toBe(true);
+    await vi.waitFor(() => { draw(); expect(dialog.byClass("rd-story")).toHaveLength(1); });
+    expect(dialog.querySelectorAll("polyline")).toHaveLength(4);
+    expect(paths).toEqual(["/watch/recording/selected", `/replays/${FINISHED_REPLAY}`]);
+  } finally { source.close(); modal.destroy(); }
+});

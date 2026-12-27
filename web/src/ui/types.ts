@@ -1,4 +1,5 @@
 // What the spectator HUD and the standalone pages are given, and what each returns.
+import type { ColonyStory } from "../colony-story.ts";
 import type { Frame } from "../buffer.ts";
 import type { OverlayHandlers, AntInfo } from "../overlays.ts";
 import type { ModeCopy } from "../replay.ts";
@@ -15,6 +16,8 @@ export interface HudView {
   readonly mode: ModeCopy | null;
   /** Playback has run out of data while the match still runs (Playback.underrun), as the board reports it. */
   readonly stalled: boolean;
+  /** Only an open result can request this recording’s figures. */
+  readonly resultStory?: () => ColonyStory | null;
   /** The public link the result's Share on X names (source.ts watchUrl); absent or null for a private match, or until set. */
   /** Exact historical seat handles confirmed by the directory for the displayed match. Missing means no links. */
   readonly rosterHandles?: ReadonlyMap<string, string>;

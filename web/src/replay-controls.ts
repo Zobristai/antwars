@@ -1,15 +1,11 @@
 import { COLONY_NAMES } from "../../src/sim/config.ts";
 import { colonyNameNote, isClassicColonyNames } from "../../src/sim/colonyNames.ts";
 import { PLAYBACK_RATES, type PlaybackRate, type Recording } from "./recording.ts";
-import type { ReplayEvent } from "./replay-events.ts";
+import { glyphMarkup, markWords, replayTime, type ReplayEvent } from "./replay-events.ts";
 import "./replay-marks.css";
 
-export function replayTime(ms: number): string {
-  const seconds = Math.floor(Math.max(0, ms) / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
+export { markWords, replayTime } from "./replay-events.ts";
 
-const KIND_NAMES = { fight: "Fight", nest: "Nest lost", food: "Food lead" } as const;
 /** The native thumb's half width: its centre travels this far inside each end of the track. */
 const THUMB_INSET = 8;
 /** How long a mark's label stays after a tap or a chosen line. */
@@ -20,21 +16,6 @@ const LIST_PADDING = 8;
 const LIST_MARGIN = 8;
 /** The board's area the row stands in: the deck's board frame (deck.css). */
 const BOARD_AREA = ".d1-frame";
-// Static markup (no recording data): a diamond, a downward triangle and a dot, outlined dark so each reads on the
-// track's filled and empty parts alike (replay-marks.css colours them).
-const GLYPHS = {
-  fight: '<path d="M0 -6L6 0L0 6L-6 0Z"/>',
-  nest: '<path d="M-6.5 -5.5L6.5 -5.5L0 6.5Z"/>',
-  food: '<circle r="5.5"/>',
-} as const;
-const glyphMarkup = (kind: ReplayEvent["kind"]) =>
-  `<svg class="aw-mark-glyph" viewBox="-8 -8 16 16" aria-hidden="true" focusable="false">${GLYPHS[kind]}</svg>`;
-
-/** The words a mark is read by: its kind, its colony by the match's own name where it has one, and its match time. */
-export function markWords(e: ReplayEvent, names: readonly string[] = COLONY_NAMES): string[] {
-  return [KIND_NAMES[e.kind], ...(e.colony === null ? [] : [names[e.colony]]), replayTime(e.ms)];
-}
-
 /** Where a moment stands along a track of `width` px: the thumb's centre at that position. */
 export function markX(ms: number, duration: number, width: number): number {
   return THUMB_INSET + Math.min(1, Math.max(0, ms / duration)) * Math.max(0, width - 2 * THUMB_INSET);
