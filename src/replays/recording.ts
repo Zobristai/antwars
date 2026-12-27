@@ -174,6 +174,9 @@ export function recordingPart(copy: "released" | "checkpoint", index: number): s
   return `${RECORDING_PARTS[copy]}-${index}`;
 }
 
+/** Run the prepared create until stored, or return false if the server closes. */
+type StoreRecording = (create: () => Promise<void>) => Promise<boolean>;
+
 /**
  * Optional, one per match. Released payloads form the normal replay; a separate
  * match-end checkpoint captures unreleased frames privately for crash recovery.
@@ -361,12 +364,12 @@ export class ReplayRecording {
     });
   }
 
-  /** Normal publication follows the final public tick; durable inputs own recovery retries. */
-  finish(): Promise<boolean> {
+  /** After final release, a slot can retry the create without rebuilding the binary or repeating the handoff. */
+  finish(storeRecording?: StoreRecording): Promise<boolean> {
     if (this.completion !== null) return this.completion;
     if (this.done) return Promise.resolve(false);
     this.done = true;
-    this.completion = this.upload();
+    this.completion = this.upload(storeRecording);
     return this.completion;
   }
 
@@ -508,7 +511,7 @@ export class ReplayRecording {
     return this.publicationReady ??= Promise.resolve().then(() => this.beforePublication?.(this.id));
   }
 
-  private async upload(): Promise<boolean> {
+  private async upload(storeRecording?: StoreRecording): Promise<boolean> {
     try {
       const released = this.released!, before = this.releasedBefore;
       const logLines = this.logLines, endedAt = this.endedAt;
@@ -517,12 +520,17 @@ export class ReplayRecording {
       this.logLines = undefined;
       const body = await whole(before, released);
       await this.preparePublication();
-      try { await this.store.create({
-        name: `${this.id}.bin`, body, contentType: "application/octet-stream",
-        contentEncoding: "gzip", ifGenerationMatch: 0,
-      }); } catch (error) {
-        if (!(error instanceof ReplayCreateError && error.status === 412)) throw error;
-      }
+      const create = async () => {
+        try {
+          await this.store.create({ name: `${this.id}.bin`, body, contentType: "application/octet-stream",
+            contentEncoding: "gzip", ifGenerationMatch: 0 });
+        } catch (error) {
+          // The first reply was lost, or the record service got there first. Never replace the stored copy.
+          if (!(error instanceof ReplayCreateError && error.status === 412)) throw error;
+        }
+      };
+      if (!storeRecording) await create();
+      else if (!await storeRecording(create)) return false;
       this.onBinarySaved?.(this.id);
       // The record service builds and verifies the readable record from these inputs.
       if (!this.checkpointed && this.handoff !== undefined && logLines !== undefined) {

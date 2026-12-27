@@ -56,6 +56,7 @@ function slotRun() {
   return {
     options: { ...base, simConfig: { ...base.simConfig, queenFounding: PUBLIC_CONFIG.queenFounding }, startPickWindowMs: 5, spectatorClock: clock,
       slot: wiring.slot, accounts: wiring.accounts, watchRegistry: wiring.watchRegistry },
+    seatLobby: wiring.seatLobby,
     seatLobbies: async (n: number) => { for (let i = 0; i < n; i += 1) await wiring.seatLobby(); },
     settled: (check: () => void) => vi.waitFor(() => { clock.advance(61_000); check(); }, { timeout: 10_000 }),
   };
@@ -181,6 +182,77 @@ it("round-trips the full non-default rules config actually used by a public slot
   expect(records.logs).toEqual([]);
 }, 30_000);
 
+it.each(["rejected", "answer lost", "recovered elsewhere"])("retries a replay upload (%s) and links only the stored binary", async failure => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const run = slotRun(), attempts: ReplayObject[] = [];
+  const registry = run.options.watchRegistry;
+  const linked = vi.spyOn(registry, "replaySaved");
+  let stored = false;
+  server = await startSpectatedServer({ ...run.options, replayStore: { async create(object) {
+    attempts.push(object);
+    if (attempts.length === 1) {
+      if (failure === "answer lost") { stored = true; throw new TypeError("fetch failed"); }
+      throw new ReplayCreateError(503);
+    }
+    if (stored) throw new ReplayCreateError(412);
+    stored = true;
+  } } }, live);
+  const { lobbyId } = await run.seatLobby();
+  await run.settled(() => expect(attempts).toHaveLength(1));
+  expect(linked).not.toHaveBeenCalled();
+  if (failure === "recovered elsewhere") stored = true;
+  const id = attempts[0]!.name.slice(0, -4);
+  await vi.waitFor(async () => expect((await registry.read(lobbyId))?.replayId).toBe(id), { timeout: 3000 });
+  expect(stored).toBe(true);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toMatchObject({ name: `${id}.bin`, ifGenerationMatch: 0, contentEncoding: "gzip" });
+  expect(attempts[1]!.body).toBe(attempts[0]!.body);
+  expect(linked).toHaveBeenCalledOnce();
+}, 15_000);
+
+it.each(["upload", "link", "replacement without a running match"])("waits for recording publication on stop during %s", async phase => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const run = slotRun(), registry = run.options.watchRegistry;
+  const upload = Promise.withResolvers<void>(), link = Promise.withResolvers<void>();
+  const exited = vi.fn(), attempts: ReplayObject[] = [];
+  let writing = 0;
+  server = await startSpectatedServer({ ...run.options, slot: { ...run.options.slot, onRetired: exited },
+    replayStore: { async create(object) { attempts.push(object); await upload.promise; } },
+    watchRegistry: { ...registry, async replaySaved(...args) {
+      writing++;
+      await link.promise;
+      if (phase === "link" && writing === 1) throw new Error("temporary write failure");
+      return registry.replaySaved(...args);
+    } } }, live);
+  const { lobbyId } = await run.seatLobby();
+  await run.settled(() => expect(attempts).toHaveLength(1));
+  if (phase !== "upload") {
+    upload.resolve();
+    await vi.waitFor(() => expect(writing).toBe(1));
+  }
+  if (phase === "replacement without a running match") {
+    await run.options.slot.lobbies.registerInstance(run.options.slot.slot, { runId: "replacement", mcpUrl: "http://other.test/mcp", spectatorUrl: "http://other.test" });
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining("superseded;")));
+  } else {
+    void server.shutdown(4000).then(exited);
+  }
+  try {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(exited).not.toHaveBeenCalled();
+    upload.resolve();
+    await vi.waitFor(() => expect(writing).toBe(1));
+    expect(exited).not.toHaveBeenCalled();
+    expect((await registry.read(lobbyId))?.replayId).toBeUndefined();
+    link.resolve();
+    await vi.waitFor(() => expect(exited).toHaveBeenCalledOnce(), { timeout: 3000 });
+    expect((await registry.read(lobbyId))?.replayId).toBe(attempts[0]!.name.slice(0, -4));
+    expect(attempts).toHaveLength(1);
+    expect(writing).toBe(phase === "link" ? 2 : 1);
+  } finally { upload.resolve(); link.resolve(); }
+}, 15_000);
+
 it("logs a failed store once per match while play and the next lobby's match continue", async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -193,10 +265,12 @@ it("logs a failed store once per match while play and the next lobby's match con
   await vi.waitFor(() => expect(server!.game.match!.seq).toBeGreaterThanOrEqual(lobbyCount), { timeout: 5_000 });
   // Starting the last match doesn't finish its recording; wait for every save before teardown.
   await run.settled(() => {
-    expect(attempts).toHaveLength(lobbyCount);
-    expect(errors.mock.calls.length).toBe(attempts.length);
+    expect(new Set(attempts).size).toBe(lobbyCount);
+    expect(errors.mock.calls).toHaveLength(lobbyCount);
   });
-  expect(new Set(attempts).size).toBe(attempts.length);
+  for (const name of new Set(attempts)) {
+    expect(errors.mock.calls.filter(([error]) => String(error).includes(name.slice(0, -4)))).toHaveLength(1);
+  }
   expect(errors.mock.calls.every(([error]) => String(error).includes("replay upload failed: fake store down"))).toBe(true);
   expect(await (await fetch(`http://127.0.0.1:${server.port}/live/replays`)).json()).toEqual({ replays: [] });
 }, 30_000);

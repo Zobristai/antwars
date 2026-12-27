@@ -85,6 +85,8 @@ export interface LiveHubOptions {
   readonly onPlaybackFinished?: (access: MatchAccess) => void;
   /** Each record of a match as it reaches delayed playback, with the agents spectators see at that point. */
   readonly onReleased?: (access: MatchAccess, agents: readonly StreamAgent[]) => void;
+  /** A slot owns the recording from final release through upload, even after stream eviction. */
+  readonly finishRecording?: (recording: ReplayRecording) => Promise<boolean>;
   readonly onReplaySaved?: (access: MatchAccess, replayId: string) => void;
   /** Private ownership must commit before either normal upload or recovery handoff. */
   readonly beforeRecordingPublication?: (access: MatchAccess, replayId: string) => Promise<void>;
@@ -567,7 +569,7 @@ class MatchStream {
       if (this.recording !== null) {
         // Held until the save settles; its replay-saved publication opens its own hold before this one is released.
         const saved = this.hub.activity?.hold(`match ${this.seq} recording save`);
-        void this.recording.finish().finally(saved);
+        void this.hub.finishRecording(this.recording).finally(saved);
       }
       // Last, so any hold the finish work above opens is already open.
       this.releasePlayback?.();
@@ -646,6 +648,7 @@ export class LiveHub {
   readonly captureMatchLogs: boolean;
   readonly privateReplayStore: LiveHubOptions["privateReplayStore"];
   readonly recordHandoff: RecordHandoff | undefined;
+  readonly finishRecording: (recording: ReplayRecording) => Promise<boolean>;
   readonly resultRatings: LiveHubOptions["resultRatings"];
   readonly startRatings: LiveHubOptions["startRatings"];
   readonly activity: Activity | undefined;
@@ -678,6 +681,7 @@ export class LiveHub {
     this.captureMatchLogs = options.captureMatchLogs === true;
     this.privateReplayStore = options.privateReplayStore;
     this.recordHandoff = options.recordHandoff;
+    this.finishRecording = options.finishRecording ?? (recording => recording.finish());
     this.resultRatings = options.resultRatings;
     this.startRatings = options.startRatings;
     this.activity = options.activity;

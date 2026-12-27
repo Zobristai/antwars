@@ -59,6 +59,8 @@ export interface MatchFeed {
    * call reply line (src/replays/recording.ts replyLine), as the call is answered.
    */
   logLine?(seq: number, line: string): void;
+  /** A retiring slot starts this drain too, with the normal shutdown budget when no time is supplied. */
+  drainRecordings?(withinMs?: number): Promise<void>;
   /** Handover save step: the spectator side of match seq after its last pushed tick. A rejection is a failed save. */
   saveSpectator?(seq: number): Promise<SpectatorSave>;
   /** Instead of matchStarted, for a match resumed from a save at state.tick, before the first resumed tick. A rejection fails the resume. */
@@ -184,7 +186,7 @@ export interface GameServer {
    * Cloud Run's shutdown signal: a slot server running its begun match, or already
    * saving it, saves it with the handover's save step, waiting at most saveWithinMs for the
    * save to finish or fail; meanwhile, within the same time, its record handoff drains any
-   * finished match's inputs still awaiting storage. Then the server closes, as close() does.
+   * finished match's inputs and the slot drains recording uploads and links. Then the server closes.
    * Resolves once closed.
    */
   shutdown(saveWithinMs: number): Promise<void>;
@@ -281,6 +283,7 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
   let closing = false;
   /** The one close of this server, shared by close() and a superseded server's retirement. */
   let closed: Promise<void> | null = null;
+  let shuttingDown: Promise<void> | undefined;
   /** The current match's whole-tick times in tick order, kept only while tickReport is set. */
   let tickTimes: number[] = [];
   /**
@@ -297,7 +300,12 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     timer = null;
   };
   const core: MatchCore = {
-    game, options, runMatch, tickLoop, openLog, startTickReport, publish, reportTick, clearTimer, close,
+    game, options, runMatch, tickLoop, openLog, startTickReport, publish, reportTick, clearTimer,
+    // Retirement exits the process. Even a signal received during close must finish its drains first.
+    // Signal shutdown uses close() directly, so it never waits for itself.
+    async close() {
+      try { await close(); } finally { await shuttingDown; }
+    },
     setTimer: (run, ms) => { timer = setTimeout(run, ms); },
     isClosing: () => closing,
     abortStart: async () => {
@@ -611,13 +619,11 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
       mounts.sort((a, b) => b.prefix.length - a.prefix.length);
     },
     close,
-    async shutdown(saveWithinMs) {
-      // Finished matches' record inputs still awaiting storage drain alongside the save, within the same time.
-      const drained = options.recordHandoff?.drain?.(saveWithinMs);
-      // The mode's shutdown step: a slot server not already retired saves its begun match, waiting at most saveWithinMs.
-      await mode.shutdown?.(saveWithinMs);
-      await drained;
-      await close();
+    shutdown(saveWithinMs) {
+      return shuttingDown ??= (async () => {
+        await Promise.all([mode.shutdown?.(saveWithinMs), options.recordHandoff?.drain?.(saveWithinMs)]);
+        await close();
+      })();
     },
   };
 }
