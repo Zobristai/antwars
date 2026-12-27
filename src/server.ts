@@ -24,6 +24,7 @@ import { createOperatorHandler } from "./operator.js";
 import type { RecordHandoff } from "./records/handoff.js";
 import { rulesConfig, type MapDefinition, type SimConfig } from "./sim/config.js";
 import { newMatchConfig } from "./sim/gridScale.js";
+import { FoodLayoutError } from "./sim/foodLayout.js";
 import type { SimState, StepOutput } from "./sim/types.js";
 import { median, percentile, TickStretches, type TickStretch } from "./tickStats.js";
 import { selectMode, type MatchCore } from "./server/modes.js";
@@ -445,6 +446,7 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
         await yieldTurn();
       }
     } catch (err: unknown) {
+      if (!(err instanceof FoodLayoutError) && !finalizedLobby) throw err;
       // A failed layout (including a missing required pick) also ends the window.
       const fence = finalizedLobby ? game.endLobbySaves() : undefined;
       if (fence && (!await fence || run !== generation || closing)) return;
