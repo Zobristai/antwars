@@ -639,7 +639,7 @@ export function resultView(frame: Frame | null): ResultView | null {
   const rate = tps(b);
   return {
     headline: resultHeadline(r, colonyNamesOf(b.setup)), winner: r.winner, how: resultHow(r, b.queens !== undefined, b.setup.queens.length),
-    ratings: ratingResultRows(b.setup.rated, b.agents, r),
+    ratings: ratingResultRows(b.setup.rated, b.agents, r, b.setup.queens.length),
     moments: decisive(frame.story, r.reason, r.winner).map(m => ({
       when: matchTime(storyWhen(m, frame.tick), rate), what: storyText(m, b.agents, frame.tick, b.queens, true, colonyNamesOf(b.setup)).what, who: colonyNamesOf(b.setup)[m.colony], colony: m.colony,
     })),

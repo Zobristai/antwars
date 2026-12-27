@@ -67,6 +67,13 @@ describe("spectator player identity presentation", () => {
     expect(ratingResultRows(true, [player], { ...result, ratingChanges: undefined })).toEqual([{ name: "", badges: [], text: "Rated match · rating update pending" }]);
     expect(ratingResultRows(true, [player], { ...result, ratingChanges: [{ agent: 0, before: 1000, after: 1000 }] })).toEqual([{ name: "owner/agent", badges: [], text: "Rating 1000 → 1000 (0)" }]);
   });
+  it("keeps the pending note for four players on two teams, not four colonies", () => {
+    const end = { ...result, ratingChanges: undefined };
+    const teams = [0, 0, 1, 1].map(colony => ({ ...player, colony }));
+    const freeForAll = [0, 1, 2, 3].map(colony => ({ ...player, colony }));
+    expect(ratingResultRows(true, teams, end, 2)).toEqual([{ name: "", badges: [], text: "Rated match · rating update pending" }]);
+    expect(ratingResultRows(true, freeForAll, end, 4)).toEqual([]);
+  });
   it("shows every rating, before, after and change as a whole number whose change adds up", () => {
     const rated = { ...player, identity: { displayName: "owner/agent", elo: 1577.27 } };
     expect(playerLabel(0, rated)).toBe("owner/agent · Rating 1577");
