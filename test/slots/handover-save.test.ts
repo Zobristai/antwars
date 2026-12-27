@@ -10,6 +10,7 @@ import type { SpectatorSave } from "../../src/live/handover.ts";
 import { createWatchRegistry } from "../../src/live/watch-registry.ts";
 import { createLobbies, type Lobbies } from "../../src/lobby/lobbies.ts";
 import { Game, NOT_APPLIED_RETRY_MS } from "../../src/mcp/game.ts";
+import type { RecordHandoff } from "../../src/records/handoff.ts";
 import { createRatings } from "../../src/rating/ratings.ts";
 import { SLOT_READY_PATH, startServer, type GameServer, type MatchFeed, type SlotWiring } from "../../src/server.ts";
 import { PUBLIC_CONFIG } from "../../src/sim/config.ts";
@@ -109,11 +110,11 @@ function feedDouble(server: () => GameServer | undefined) {
 
 type Wiring = Partial<Pick<SlotWiring, "revision" | "heartbeatMs" | "staleMs" | "saves" | "onRetired">>;
 
-async function slotServer(w: Awaited<ReturnType<typeof world>>, name: string, wiring: Wiring, feed?: MatchFeed, startPickWindowMs = 100) {
+async function slotServer(w: Awaited<ReturnType<typeof world>>, name: string, wiring: Wiring, feed?: MatchFeed, startPickWindowMs = 100, recordHandoff?: RecordHandoff) {
   const dataDir = tempDir();
   dirs.push(dataDir);
   const server = await startServer({
-    port: 0, host: "127.0.0.1", dataDir, simConfig: SLOW, mcpConfig: TEST_MCP_CONFIG, startPickWindowMs,
+    port: 0, host: "127.0.0.1", dataDir, simConfig: SLOW, mcpConfig: TEST_MCP_CONFIG, startPickWindowMs, recordHandoff,
     ...(feed === undefined ? {} : { feed }),
     slot: { slot: "public-0", publicUrl: `http://${name}.test`, lobbies: w.lobbies, identities: w.w.ids, pollMs: 20, ...wiring },
   });
@@ -157,9 +158,10 @@ describe("a server superseded by a same-release server while it plays its begun 
   it.each(["handover alone", "signal first", "signal during handover"])("drains alongside the save but only the signal waits for a stuck upload: %s", async trigger => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const w = await world(), store = saveStore(), retired = vi.fn();
-    const upload = Promise.withResolvers<void>();
+    const upload = Promise.withResolvers<void>(), inputs = Promise.withResolvers<void>();
     const feed = { ...feedDouble(() => undefined).feed, drainRecordings: vi.fn(() => upload.promise) };
-    const owner = await slotServer(w, "owner", { revision: "r1", saves: store.saves, onRetired: retired }, feed);
+    const handoff = { submit() {}, drain: vi.fn(() => inputs.promise) };
+    const owner = await slotServer(w, "owner", { revision: "r1", saves: store.saves, onRetired: retired }, feed, 100, handoff);
     await begun(w.lobbies);
     await until(() => (owner.game.match?.state.tick ?? 0) > 0);
     let shutdown = trigger === "signal first" ? owner.shutdown(5000) : undefined;
@@ -167,20 +169,25 @@ describe("a server superseded by a same-release server while it plays its begun 
     await until(() => store.begun() === 1);
     if (trigger === "signal during handover") shutdown = owner.shutdown(5000);
     try {
-      expect(feed.drainRecordings).toHaveBeenCalledOnce();
+      const budget = trigger === "signal first" ? 5000 : 9000;
+      expect(feed.drainRecordings).toHaveBeenCalledExactlyOnceWith(budget);
+      expect(handoff.drain).toHaveBeenCalledExactlyOnceWith(budget);
       expect(retired).not.toHaveBeenCalled();
       store.release();
       if (shutdown) {
         await until(async () => await store.saves.read(w.lobby.id));
+        // Neither drain may end the overlapping signal's wait for the other.
+        (trigger === "signal first" ? inputs : upload).resolve();
         await sleep(100);
         expect(retired).not.toHaveBeenCalled();
-        upload.resolve();
+        upload.resolve(); inputs.resolve();
         await shutdown;
       }
       await until(() => retired.mock.calls.length === 1, 1500);
       expect(store.begun()).toBe(1);
       expect(feed.drainRecordings).toHaveBeenCalledOnce();
-    } finally { store.release(); upload.resolve(); }
+      expect(handoff.drain).toHaveBeenCalledOnce();
+    } finally { store.release(); upload.resolve(); inputs.resolve(); }
   });
 
   it("stops the match at a tick, answers the call it had not applied not_applied with a retry hint, and saves the match", async () => {

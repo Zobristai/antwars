@@ -22,6 +22,12 @@ import type { MatchCore, ServerMode } from "./modes.js";
  */
 export const SLOT_READY_PATH = "/ready";
 
+/**
+ * How long the shutdown signal's save may take: Cloud Run allows 10 s from
+ * SIGTERM before it kills the instance, and closing and exiting take the rest.
+ */
+export const SHUTDOWN_SAVE_MS = 9000;
+
 /** Longest a slot owner's self-probe of its public URL waits for an answer. */
 const SLOT_PROBE_TIMEOUT_MS = 4000;
 
@@ -243,8 +249,11 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
 
   // The first trigger owns the deadline, including when a shutdown signal and supersession overlap.
   let recordings: Promise<void> | undefined;
-  function drainRecordings(withinMs?: number) {
-    return recordings ??= options.feed?.drainRecordings?.(withinMs);
+  function drainRecordings(withinMs = SHUTDOWN_SAVE_MS) {
+    return recordings ??= Promise.all([
+      options.feed?.drainRecordings?.(withinMs),
+      options.recordHandoff?.drain?.(withinMs),
+    ]).then(() => undefined);
   }
 
   /** A superseded server closes itself, then signals retirement once. */

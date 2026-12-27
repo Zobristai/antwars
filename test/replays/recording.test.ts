@@ -6,7 +6,7 @@ import { SpectatorRecorder } from "../../src/live/model.ts";
 import { unpackMessages } from "../../src/live/snapshot.ts";
 import { ReplayRecording, replayId } from "../../src/replays/recording.ts";
 import { ReplayCreateError, type ReplayObject, type ReplayStore } from "../../src/replays/store.ts";
-import type { MatchInputs, RecordHandoff } from "../../src/records/handoff.ts";
+import { createRecordHandoff, type MatchInputs, type RecordHandoff } from "../../src/records/handoff.ts";
 import { rulesConfig } from "../../src/sim/config.ts";
 import { createMatch } from "../../src/sim/map.ts";
 import { playable } from "../playable.ts";
@@ -239,6 +239,42 @@ describe("recording publication prerequisite", () => {
     await vi.waitFor(() => expect(inputs).toHaveLength(1));
     expect(writes).toHaveLength(1); expect(beforePublication).toHaveBeenCalledExactlyOnceWith(r.id);
   });
+  it.each(["publication rejected", "invalid input"])("releases the preparation hold without an upload: %s", async fault => {
+    const errors: string[] = [], log = (line: string) => { errors.push(line); };
+    const create = vi.fn(async () => {});
+    const handoff = createRecordHandoff({ store: { create }, codeVersion: "a".repeat(40), log });
+    const r = new ReplayRecording(0, 43, { create }, log, { logHeader: "{}", handoff,
+      async beforePublication() { if (fault === "publication rejected") throw new Error("publication stopped"); } });
+    r.capture(encodeMessage(opening()));
+    r.ended(100, { publishAfter: fault === "invalid input" ? 99 : 200, rated: false });
+    await handoff.drain!(9000);
+    expect(errors).toEqual([expect.stringContaining(fault === "publication rejected" ? "publication stopped" : "input not handed off")]);
+    expect(create).not.toHaveBeenCalled();
+    r.discard();
+  });
+
+  it("waits through an in-progress replay upload and its input write when checkpoint capture failed", async () => {
+    const replay = Promise.withResolvers<void>(), input = Promise.withResolvers<void>();
+    const create = vi.fn(() => replay.promise), store = { create: vi.fn(() => input.promise) };
+    const handoff = createRecordHandoff({ store, codeVersion: "a".repeat(40) });
+    const r = new ReplayRecording(0, 44, { create }, () => {}, { logHeader: "{}", handoff });
+    r.append(encodeMessage(opening()));
+    r.capture(new Uint8Array([0, 0, 0, 1])); // Invalid full frame: only the normal recording survives.
+    r.ended(100, { publishAfter: 200, rated: false });
+    const finished = r.finish(), drained = vi.fn();
+    try {
+      await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+      const drain = handoff.drain!(9000).then(drained);
+      replay.resolve();
+      expect(await finished).toBe(true);
+      expect(store.create).toHaveBeenCalledOnce();
+      expect(drained).not.toHaveBeenCalled();
+      input.resolve();
+      await drain;
+      expect(drained).toHaveBeenCalledOnce();
+    } finally { replay.resolve(); input.resolve(); }
+  });
+
   it("never uploads or hands off if its prerequisite rejects", async () => {
     const writes: ReplayObject[] = [], inputs: MatchInputs[] = [], errors: string[] = [];
     const r = new ReplayRecording(0, 42, { create: async object => { writes.push(object); } }, e => errors.push(e), {
