@@ -112,6 +112,19 @@ const one = (host: ElementPort, cls: string) => host.byClass(cls)[0]!;
 const shownIn = (node: ElementPort | null): boolean => { for (let n = node; n; n = n.parent) if (n.hidden) return false; return true; };
 
 describe("Score Band in a four-colony match", () => {
+  it("shows all four players without a pending rating note on a rated Free-for-all result", () => {
+    const { host, hud } = mounted();
+    const f = quadFrame({ winner: 1 });
+    f.board!.setup = { ...f.board!.setup, rated: true };
+    hud.update(view(f));
+    const dialog = one(host, "d1-result-dialog");
+    expect(dialog.open).toBe(true);
+    expect(dialog.byClass("d1-rating").filter(shownIn)).toHaveLength(4);
+    expect(one(dialog, "rd-note").hidden).toBe(true);
+    expect(one(dialog, "rd-rating-label").hidden).toBe(true);
+    expect(dialog.byClass("rd-numbers")).toHaveLength(0);
+  });
+
   it("shows all colony identities, economies, queens and comparisons", () => {
     const { host, hud } = mounted();
     const f = quadFrame(); f.board!.kills = [8, 3, 12, 4];
