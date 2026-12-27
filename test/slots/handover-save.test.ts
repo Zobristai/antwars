@@ -154,6 +154,35 @@ async function supersededWithPendingOrder(wiring: Wiring) {
 }
 
 describe("a server superseded by a same-release server while it plays its begun match", { timeout: 30_000 }, () => {
+  it.each(["handover alone", "signal first", "signal during handover"])("drains alongside the save but only the signal waits for a stuck upload: %s", async trigger => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const w = await world(), store = saveStore(), retired = vi.fn();
+    const upload = Promise.withResolvers<void>();
+    const feed = { ...feedDouble(() => undefined).feed, drainRecordings: vi.fn(() => upload.promise) };
+    const owner = await slotServer(w, "owner", { revision: "r1", saves: store.saves, onRetired: retired }, feed);
+    await begun(w.lobbies);
+    await until(() => (owner.game.match?.state.tick ?? 0) > 0);
+    let shutdown = trigger === "signal first" ? owner.shutdown(5000) : undefined;
+    await takeSlot(w);
+    await until(() => store.begun() === 1);
+    if (trigger === "signal during handover") shutdown = owner.shutdown(5000);
+    try {
+      expect(feed.drainRecordings).toHaveBeenCalledOnce();
+      expect(retired).not.toHaveBeenCalled();
+      store.release();
+      if (shutdown) {
+        await until(async () => await store.saves.read(w.lobby.id));
+        await sleep(100);
+        expect(retired).not.toHaveBeenCalled();
+        upload.resolve();
+        await shutdown;
+      }
+      await until(() => retired.mock.calls.length === 1, 1500);
+      expect(store.begun()).toBe(1);
+      expect(feed.drainRecordings).toHaveBeenCalledOnce();
+    } finally { store.release(); upload.resolve(); }
+  });
+
   it("stops the match at a tick, answers the call it had not applied not_applied with a retry hint, and saves the match", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const store = saveStore();

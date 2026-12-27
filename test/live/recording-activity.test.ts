@@ -25,6 +25,7 @@ import { createWatchRegistry, type WatchRegistry } from "../../src/live/watch-re
 import { watchRoutes } from "../../src/live/watch-routes.ts";
 import { createRatings } from "../../src/rating/ratings.ts";
 import { createPrivateArchive, type PrivateArchive } from "../../src/replays/private-archive.ts";
+import { ReplayRecording } from "../../src/replays/recording.ts";
 import type { ReplayObject, ReplayStore } from "../../src/replays/store.ts";
 import { slotActivity } from "../../src/slots/activity.ts";
 import { rulesConfig } from "../../src/sim/config.ts";
@@ -196,6 +197,46 @@ describe("a match server after release, while its recording save and publication
     expect((await get(`/watch/replays/${lobbyId}/${replayId}`, "current")).status).toBe(404);
     expect((await get(`/watch/replays/${lobbyId}/${replayId}`, "renewed")).status).toBe(200);
   }, 20_000);
+
+  it("wakes a backed-off upload at shutdown, keeps trying until the deadline and stops retries on close", async () => {
+    const slot = "public-6", { store } = memoryWatchStore();
+    const controller = createWatchController({ slot, accounts: {} as AccountStores, registry: createWatchRegistry(store), origin: "http://slot.test" });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const first = gate(), attempts: number[] = [];
+    const recording = new ReplayRecording(0, 1, { async create() {
+      attempts.push(Date.now()); first.open(); throw new Error("offline");
+    } });
+    vi.useFakeTimers({ now: 0, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const saved = controller.hubOptions.finishRecording!(recording);
+      await first.opened;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(attempts).toEqual([0, 1000]); // The next retry would be at 6000.
+      const drained = vi.fn();
+      const stopping = controller.drainRecordings(1500).then(drained);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(attempts).toEqual([0, 1000, 2000, 3000]);
+      expect(drained).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await stopping;
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining("still pending at shutdown"));
+      controller.close();
+      expect(await saved).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(attempts).toHaveLength(4);
+      expect(slotActivity(slot).idle).toBe(true);
+    } finally { controller.close(); vi.useRealTimers(); errors.mockRestore(); }
+  });
+
+  it("does not wait for unrelated slot activity when draining finished recordings", async () => {
+    const slot = "public-6", { store } = memoryWatchStore();
+    const controller = createWatchController({ slot, accounts: {} as AccountStores, registry: createWatchRegistry(store), origin: "http://slot.test" });
+    const release = slotActivity(slot).hold("a running match");
+    try {
+      await controller.drainRecordings(9000);
+      expect(slotActivity(slot).idle).toBe(false);
+    } finally { release(); controller.close(); }
+  });
 
   it("releases the holds of publications it drops on close", async () => {
     const { store } = memoryWatchStore(), slot = "public-6";

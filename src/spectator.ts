@@ -18,7 +18,7 @@ import { SPECTATOR_SAVE_META_BYTES } from "./live/handover.js";
 import { LiveHub, type LiveClock } from "./live/hub.js";
 import type { MatchAccess } from "./live/match-access.js";
 import type { SpectatorPlayerOptions } from "./live/model.js";
-import { isEntryPoint, startServer, type GameServer, type LiveGame, type MatchFeed, type ServerOptions } from "./server.js";
+import { isEntryPoint, SHUTDOWN_SAVE_MS, startServer, type GameServer, type LiveGame, type MatchFeed, type ServerOptions } from "./server.js";
 import { PUBLIC_CONFIG } from "./sim/config.js";
 import type { SimState } from "./sim/types.js";
 import { newMatchConfig } from "./sim/gridScale.js";
@@ -111,6 +111,7 @@ export async function startSpectatedServer(options: SpectatedServerOptions, live
   const lobbies = new Map<number, string>();
   let seated: string | undefined;
   const feed: MatchFeed = {
+    drainRecordings: controller && ((withinMs = SHUTDOWN_SAVE_MS) => controller.drainRecordings(withinMs)),
     logLine: (seq, line) => hub.appendLog(seq, line),
     lobbySeated: controller && (async (lobbyId, seats) => {
       await controller.prepare(lobbyId, seats);

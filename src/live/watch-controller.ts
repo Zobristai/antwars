@@ -3,7 +3,8 @@ import { seatKeyOf, type LobbySeat } from "../mcp/game.js";
 import type { LiveGame } from "../server.js";
 import type { SimState } from "../sim/types.js";
 import type { PrivateArchive } from "../replays/private-archive.js";
-import { slotActivity } from "../slots/activity.js";
+import { RETRY_DELAYS_MS } from "../records/handoff.js";
+import { createActivity, slotActivity } from "../slots/activity.js";
 import type { StreamAgent, StreamIdentity } from "./format.js";
 import type { LiveHub, LiveHubOptions } from "./hub.js";
 import { captureMatchAccess, type MatchAccess } from "./match-access.js";
@@ -48,6 +49,8 @@ export interface WatchController {
    * registry refuses once another run holds the match. Nothing for a lobby not resumed here.
    */
   adopted(lobbyId: string, runId: string): void;
+  /** Wait for finished recordings only, not a playing match or delayed stream. */
+  drainRecordings(withinMs: number): Promise<void>;
   close(): void;
 }
 
@@ -90,24 +93,32 @@ export function createWatchController(options: {
     }
   };
   /** Publish a fenced write under the lobby's run; a run that no longer holds the match leaves the entry its owner's. */
-  const publishOwned = (lobbyId: string, write: (runId: string) => Promise<boolean>, what: string) => {
+  const publishOwned = (lobbyId: string, write: (runId: string) => Promise<boolean>, what: string, settled?: () => void) => {
     const runId = runs.get(lobbyId);
     const refused = () => console.log(`antwar slot ${options.slot}: lobby ${lobbyId}'s match is not run ${runId ?? "(none)"}'s; its ${what} is left to its owner`);
-    if (runId === undefined) { refused(); return; }
-    publish(async () => { if (!await write(runId)) refused(); });
+    if (runId === undefined) { refused(); settled?.(); return; }
+    publish(async () => { if (!await write(runId)) refused(); settled?.(); }, settled);
   };
   let closed = false;
-  const publicationQueue = () => {
+  // A separate idle check over just finished saves and their link writes. The slot itself can still be playing.
+  const recordingWork = createActivity();
+  let drainingUntil = 0;
+  const publicationQueue = (replayId?: string) => {
     const jobs: { readonly run: () => Promise<void>; readonly release: () => void; readonly cancel?: () => void }[] = [];
-    let busy = false, reportedFailure = false, timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false, failures = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const drain = async () => {
       if (busy || closed) return;
       busy = true;
       try {
-        while (!closed && jobs.length) { await jobs[0]!.run(); jobs.shift()?.release(); reportedFailure = false; }
-      } catch {
-        if (!closed && !reportedFailure) { console.error("antwar spectator metadata publication failed; retrying"); reportedFailure = true; }
-        if (!closed) timer = setTimeout(() => { timer = undefined; void drain(); }, 1000);
+        while (!closed && jobs.length) { await jobs[0]!.run(); jobs.shift()?.release(); failures = 0; }
+      } catch (error) {
+        if (closed) return;
+        if (failures === 0) console.error(replayId === undefined ? "antwar spectator metadata publication failed; retrying"
+          : `antwar recording ${replayId} replay upload failed: ${error instanceof Error ? error.message : String(error)}; retrying`);
+        const delay = replayId === undefined || Date.now() < drainingUntil ? RETRY_DELAYS_MS[0]!
+          : RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)]!;
+        failures++;
+        timer = setTimeout(() => { timer = undefined; void drain(); }, delay);
       } finally { busy = false; }
     };
     return {
@@ -116,16 +127,48 @@ export function createWatchController(options: {
         jobs.push({ run: job, release: slotActivity(options.slot).hold("spectator metadata publication"), cancel });
         if (timer === undefined) void drain();
       },
+      retryNow() {
+        if (timer === undefined) return;
+        clearTimeout(timer);
+        timer = undefined;
+        void drain();
+      },
       close() { clearTimeout(timer); for (const job of jobs.splice(0)) { job.cancel?.(); job.release(); } },
     };
   };
   const metadata = publicationQueue(), ownership = publicationQueue();
   const publish = metadata.publish;
+  const uploads = new Set<ReturnType<typeof publicationQueue>>();
   // Ownership must precede saving, but must not wait for playback-end publication to succeed.
   // Keep its retries independent while retaining the order of the public metadata writes.
   return {
+    async drainRecordings(withinMs) {
+      if (recordingWork.idle) return;
+      drainingUntil = Date.now() + withinMs;
+      for (const queue of uploads) queue.retryNow();
+      ownership.retryNow();
+      metadata.retryNow();
+      let deadline: NodeJS.Timeout | undefined;
+      await Promise.race([recordingWork.whenIdle(), new Promise<void>(resolve => { deadline = setTimeout(resolve, withinMs); })]);
+      clearTimeout(deadline);
+      if (!recordingWork.idle) console.error(`antwar slot ${options.slot}: recording upload or replay link still pending at shutdown`);
+    },
     hubOptions: {
       requireMatchAccess: true,
+      async finishRecording(recording) {
+        // One queue per binary: a failed upload must not block another lobby or the ordered metadata writes.
+        const queue = publicationQueue(recording.id);
+        const release = recordingWork.hold(`recording ${recording.id}`);
+        uploads.add(queue);
+        try {
+          return await recording.finish(create => new Promise<boolean>(resolve => {
+            queue.publish(async () => { await create(); resolve(true); }, () => resolve(false));
+          }));
+        } finally {
+          uploads.delete(queue);
+          release(); // onReplaySaved has taken the link's hold before finish settles.
+        }
+      },
       beforeRecordingPublication(access, replayId) {
         return new Promise<void>((resolve, reject) => {
           const cancel = () => reject(new Error("Recording publication stopped"));
@@ -149,7 +192,7 @@ export function createWatchController(options: {
         publishLabels(access.lobbyId);
       },
       onReplaySaved(access, id) {
-        publishOwned(access.lobbyId, runId => registry.replaySaved(access.lobbyId, runId, id), "replay id");
+        publishOwned(access.lobbyId, runId => registry.replaySaved(access.lobbyId, runId, id), "replay id", recordingWork.hold(`link ${id}`));
         runs.delete(access.lobbyId);
         published.delete(access.lobbyId);
         shown.delete(access.lobbyId);
@@ -238,7 +281,11 @@ export function createWatchController(options: {
       // What its delayed playback has shown so far, on this server or carried by the save.
       publishLabels(lobbyId);
     },
-    close() { closed = true; metadata.close(); ownership.close(); prepared.clear(); runs.clear(); published.clear(); shown.clear(); },
+    close() {
+      closed = true;
+      for (const queue of uploads) queue.close();
+      metadata.close(); ownership.close(); prepared.clear(); runs.clear(); published.clear(); shown.clear();
+    },
   };
 }
 

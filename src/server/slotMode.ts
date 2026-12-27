@@ -241,6 +241,12 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
     return true;
   }
 
+  // The first trigger owns the deadline, including when a shutdown signal and supersession overlap.
+  let recordings: Promise<void> | undefined;
+  function drainRecordings(withinMs?: number) {
+    return recordings ??= options.feed?.drainRecordings?.(withinMs);
+  }
+
   /** A superseded server closes itself, then signals retirement once. */
   function retire(): void {
     core.close().then(() => wiring.onRetired?.(), (err: unknown) => {
@@ -368,7 +374,10 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
           },
           async handOver() {
             console.log(`antwar slot ${wiring.slot}: superseded while playing its begun match; answering every request 503, saving the match, then shutting down`);
-            const saved = await saveBegunMatch("superseded");
+            // Retry while saving, but don't hold up players reaching the new owner once it can resume.
+            const save = saveBegunMatch("superseded");
+            void drainRecordings();
+            const saved = await save;
             // Nothing saved (the save failed, or the match has not advanced here yet, as in its nest-pick
             // start): the match ends here not played, as an abandoned one does. Only a successor can still
             // play it, from an interim save of its nest-pick window.
@@ -439,9 +448,8 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             game.endNotPlayed();
             game.setNextStart(null);
             console.log(`antwar slot ${wiring.slot}: superseded; answering every request 503 and shutting down`);
-            // A save already under way (the shutdown signal's) finishes or fails before the server closes.
-            if (saving === null) retire();
-            else void saving.then(retire);
+            // No running match to hand over. Drain from supersession, alongside any signal save.
+            void Promise.all([saving, drainRecordings()]).then(retire);
           },
           notPlayed(lobbyId, identityIds) {
             // A restored match this run could not adopt is dropped, so the slot's next match can start.
@@ -532,15 +540,15 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
     async shutdown(saveWithinMs) {
       // A slot server not already retired runs the handover's save step, which saves only a begun
       // match it advances; one already saving keeps that save.
-      if (saving === null && retired) return;
+      if (saving === null && retired) return drainRecordings(saveWithinMs);
       let deadline: NodeJS.Timeout | undefined;
-      await Promise.race([saveBegunMatch("shutdown signal"), new Promise<void>((resolve) => {
+      const save = Promise.race([saveBegunMatch("shutdown signal"), new Promise<void>((resolve) => {
         deadline = setTimeout(() => {
           console.error(`antwar slot ${wiring.slot}: shutdown signal; the save of this server's begun match has not finished within ${saveWithinMs} ms; closing without waiting for it, so it may be lost`);
           resolve();
         }, saveWithinMs);
-      })]);
-      clearTimeout(deadline);
+      })]).finally(() => clearTimeout(deadline));
+      await Promise.all([save, drainRecordings(saveWithinMs)]);
     },
     close() {
       // Publishes no outcome: a restarted instance records the match as not played.
