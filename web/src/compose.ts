@@ -87,11 +87,12 @@ function ratingNumber(value: number): string { return String(Math.round(value));
 export interface RatingRow { readonly name: string; readonly badges: readonly string[]; readonly text: string }
 
 /** Read only the played result, never live account totals or undelayed store outcome. */
-export function ratingResultRows(rated: boolean | undefined, agents: readonly StreamAgent[], result: StreamResult | null): RatingRow[] {
+export function ratingResultRows(rated: boolean | undefined, agents: readonly StreamAgent[], result: StreamResult | null, colonies = 2): RatingRow[] {
   const note = (text: string): RatingRow[] => [{ name: "", badges: [], text }];
   if (result === null || rated === undefined) return [];
   if (!rated) return note("Unrated match · no rating change");
-  if (result.ratingChanges === undefined) return note("Rated match · rating update pending");
+  // Free-for-all ratings are stored separately; no changes will arrive for this result.
+  if (result.ratingChanges === undefined) return colonies > 2 ? [] : note("Rated match · rating update pending");
   return result.ratingChanges.map(change => {
     const identity = agents[change.agent]?.identity;
     const named = identity ? rowName(identity.displayName, undefined) : null;
