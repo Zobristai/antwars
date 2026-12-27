@@ -117,8 +117,8 @@ describe.skipIf(!emulatorHost)("house-mode match on the public slot", () => {
       expect(live.hub.hasLobby(lobby.id)).toBe(false);
       clockOffset = nextStart.at.getTime() - realNow();
       finishWindow!();
-      expect(live.game.match?.state.config.initialQueens).toEqual(nests);
       await vi.waitFor(() => expect(live.hub.hasLobby(lobby.id)).toBe(true), { timeout: 20_000 });
+      expect(live.game.match?.state.config.initialQueens).toEqual(nests);
       await vi.waitFor(async () => {
         const catalog = await (await fetch(`${origin}/watch/catalog`, { signal: abort.signal })).json() as { matches: { lobbyId: string; rated: boolean }[] };
         expect(catalog.matches).toContainEqual(expect.objectContaining({ lobbyId: lobby.id, rated: true }));

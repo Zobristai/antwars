@@ -502,10 +502,17 @@ export class Game {
       ? this.undrawnConfig : null;
   }
 
+  /** Reject an invalid Quadrants rotation before either draw can fail with a generic map error. */
+  private lobbyStartConfig(): SimConfig {
+    const config = this.undrawnConfig;
+    if (this.lobby?.mode === "quadrants" && !isQuadrantRotation(config)) throw new Error(QUADRANT_ROTATION_REQUIRED);
+    return config;
+  }
+
   /** Draw during seating, before the pick clock starts. Only this lobby may use the result. */
   *drawLobbyBoard(seed: number): Generator<void, () => number> {
     const lobby = this.lobby;
-    const { initialQueens: _previous, ...unpicked } = this.undrawnConfig;
+    const { initialQueens: _previous, ...unpicked } = this.lobbyStartConfig();
     const board = yield* matchSteps(seed, unpicked);
     return () => {
       if (lobby !== this.lobby) throw new Error("Lobby changed during board draw");
@@ -523,12 +530,11 @@ export class Game {
       throw new Error("No seated lobby to start");
     }
     if (this.starting !== null) throw new Error("Lobby pick window already open");
+    const config = this.lobbyStartConfig();
     const quadrants = this.lobby.mode === "quadrants";
-    // A quadrants lobby starts only on a four-colony rotation; on any other, its start is refused here with this reason.
-    if (quadrants && !isQuadrantRotation(this.undrawnConfig)) throw new Error(QUADRANT_ROTATION_REQUIRED);
     // Picks are per seat: the starting roster is keyed by seat key, never by identity.
     const roster = [...this.lobby.seats].map(([key, seat]) => ({ identityId: key, colony: quadrants ? seat.colony : asTwoColony(seat.colony) }));
-    const window = new LobbyStart(seed, this.undrawnConfig, roster, this.now(), this.nestWindowMs(), this.lobby.mode?.startsWith("house-") === true, board);
+    const window = new LobbyStart(seed, config, roster, this.now(), this.nestWindowMs(), this.lobby.mode?.startsWith("house-") === true, board);
     this.starting = { seed, window };
     this.setNextStart({ kind: "scheduled", at: new Date(window.closesAt) });
     return window.closesAt;
