@@ -7,7 +7,11 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decodeMessage, encodePublicMessage } from "../../src/live/format.ts";
+import { openBoard } from "../../web/capture/board-page.ts";
 import { CHROMIUM_FLAGS, servePage } from "../../web/capture/browser.ts";
+import { statusRowProblems, statusRows } from "../../web/capture/empty-server.ts";
+import { scale2Packets, storedRecording } from "../../web/capture/scale2-recording.ts";
 import { SCORE_BAND, SCORE_BAND_SCROLL, LANDING, scoreBandLayoutProblems, landingLayoutProblems, measureLayout, type Box, type LayoutSnapshot } from "./layout-geometry.ts";
 
 const box = (x: number, y: number, width: number, height: number): Box => ({ x, y, width, height });
@@ -159,14 +163,38 @@ describe("headless-browser smoke of the landing and dock pages", () => {
 // Score Band carries recording state on the board frame and Back to live directly under the board in stacked layout.
 // Each remains drawn in full, inside every clipping ancestor and on screen.
 describe("the Score Band recording state and return link", () => {
-  for (const { width, height } of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-    it(`shows the recording's state and Back to live at ${width}px`, async () => {
-      const { page } = await open("dock", width, height);
+  // The longest rating label leaves the least room for the date and forces a wrap on the smallest phone.
+  const packets = scale2Packets(120);
+  const first = decodeMessage(packets[0]!);
+  first.full!.setup.rated = false;
+  packets[0] = encodePublicMessage(first);
+  const stored = storedRecording(packets);
+
+  for (const [width, height] of [[1280, 800], [1280, 900], [844, 390], [667, 375], [390, 844], [320, 568]] as const) {
+    it(`keeps Back to live tappable and clear of the date at ${width}×${height}`, async () => {
+      const phone = width < 900;
+      const client = await openBoard(browser, { recording: "", replay: true, stored, width, height, phone, webDir });
       try {
+        await client.advance(5000);
+        await client.frame();
+        const { page } = client;
         const shown = await shownText(page, ".score-band", [".d1-mode", ".d1-back"]);
         expect(shown[0]).toMatch(/^\.d1-mode: RECORDING/);
         expect(shown[1]).toBe(".d1-back: Back to live");
-      } finally { await page.context().close(); }
+        const rows = await statusRows(client);
+        expect(rows.facts.map(f => f.text)).toContain("unrated match");
+        expect(statusRowProblems(rows, true)).toEqual([]);
+        const target = await page.locator(".d1-back").evaluate(link => {
+          const r = link.getBoundingClientRect();
+          const hits = (y: number) => link.contains(document.elementFromPoint(r.left + r.width / 2, y));
+          return { height: Math.round(r.height), top: hits(r.top + 1), bottom: hits(r.bottom - 1) };
+        });
+        expect(target).toEqual({ height: phone ? 44 : 16, top: true, bottom: true });
+        if (phone && width >= 667) {
+          expect((await page.locator(".sb-metadata").boundingBox())!.height).toBe(44);
+          expect(await page.locator(".d1-controls").evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(height);
+        }
+      } finally { await client.close(); }
     }, 60_000);
   }
 });

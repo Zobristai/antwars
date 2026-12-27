@@ -968,6 +968,15 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
   .score-band .d1-foot { position: relative; flex-wrap: wrap; gap: 0 12px; padding: 8px; }
   .score-band .d1-deck-end { padding: 16px 8px; }
 }
+/* On phones the return link fills the stacked row's padding. Borrow no more than the row gap on either
+   side so the target starts clear of the date even when the link wraps onto its own line. */
+@media (pointer: coarse), (max-width: 700px), (max-height: 500px) and (min-width: 501px) {
+  .score-band .d1-below > .sb-metadata:has(> .d1-back:not([hidden])) { padding-block: var(--aw-space-1); align-items: baseline; }
+  .score-band .d1-below .d1-back {
+    display: inline-flex; align-items: center; min-height: var(--aw-tap);
+    margin-block: calc(-1 * var(--aw-space-1)); padding-top: var(--aw-space-1);
+  }
+}
 /* In stacked form at 40em and wider (wide windows at enlarged text or 200% zoom), keep at least desktop board height. */
 @media (min-width: 40em) and (width < 75em) {
   .score-band .d1-frame { --d1-window-h: min(73vw, 46vh); }
