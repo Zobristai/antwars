@@ -315,6 +315,13 @@ describe("self-reported thinking level", () => {
   });
 });
 
+it.each(["root", "slot"])("tells players in the %s join description that their declared client is published", async server => {
+  h = await startHarness(server === "slot" ? { slot: { identityOf: async () => undefined, locate: async () => undefined } } : {});
+  const join = (await (await h.connect()).client.listTools()).tools.find(tool => tool.name === "join")!;
+  expect(Object.hasOwn(join.inputSchema.properties!, "key")).toBe(server === "slot");
+  expect(join.description!.split("Your MCP client's declared name and version are published in the match record, labelled client-declared, not verified.")).toHaveLength(2);
+});
+
 describe("reconnect argument contract", () => {
   it.each([true, false])("advertises reconnectToken and its alias consistently (running: %s)", async start => {
     h = await startHarness({ start });

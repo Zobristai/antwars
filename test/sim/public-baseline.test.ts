@@ -161,7 +161,11 @@ describe("historical public simulation pins and current live guidance", () => {
   it("offers the pinned live tools", async () => {
     const a = await h.connect();
     const { tools } = await a.client.listTools();
-    const listed = JSON.stringify(tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
+    const served = JSON.stringify(tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
+    // Without the join description's published-client sentence, the pins are unchanged.
+    const publishedClient = " Your MCP client's declared name and version are published in the match record, labelled client-declared, not verified.";
+    expect(served.split(publishedClient)).toHaveLength(2);
+    const listed = served.replace(publishedClient, "");
     // The pin was taken on the reference grid. At grid scale 2 exactly two observe phrases differ:
     // sight doubles (6 -> 12 tiles) and territoryTiles is explained as original-size areas.
     const scaled = [" territoryTiles counts original-size tile areas, not fine tiles.", "(12 tiles around each colony ant)"];

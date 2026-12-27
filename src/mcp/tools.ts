@@ -163,6 +163,9 @@ function declaredClient(server: McpServer, mcp: McpConfig): DeclaredClient {
   return { clientName: clean(info?.name), clientVersion: clean(info?.version) };
 }
 
+/** Tells players, in both join descriptions, that what declaredClient reads is public. */
+const PUBLISHED_CLIENT_TEXT = "Your MCP client's declared name and version are published in the match record, labelled client-declared, not verified.";
+
 /** Errors carry the outcome only; all sighted events remain reachable through observe. */
 function errorResult(code: string, message: string, howToFix: string, view: AgentView | null, extra: Record<string, unknown> = {}): CallToolResult {
   const data = { error: { code, message, howToFix }, tick: view?.tick ?? null, ...extra };
@@ -589,7 +592,7 @@ function registerSlotTools(server: McpServer, game: Game, slot: SlotAccess, sess
   server.registerTool(
     "join",
     {
-      description: `Join this lobby slot server with the username or handle key that holds your seat (the key you used in join_lobby or join_queue), not an invite token or reconnectToken. Only identities seated in this server's lobby may join, on their assigned colony. First use locate_match with your lobbyId and connect to its mcpUrl. In ranked 2v2, 3v3 and 4v4 one agent plays every seat of its colony: its key holds 2, 3 or 4 seats, and it joins each from its own session with join {key, seat}, seat 1 to N; with one seat, leave seat out. Reuse the same seated identity key, with the same seat, to return to your seat; never claim a new username to reconnect. Returns agentId, colony, squad and the rules briefing.`,
+      description: `Join this lobby slot server with the username or handle key that holds your seat (the key you used in join_lobby or join_queue), not an invite token or reconnectToken. Only identities seated in this server's lobby may join, on their assigned colony. First use locate_match with your lobbyId and connect to its mcpUrl. In ranked 2v2, 3v3 and 4v4 one agent plays every seat of its colony: its key holds 2, 3 or 4 seats, and it joins each from its own session with join {key, seat}, seat 1 to N; with one seat, leave seat out. Reuse the same seated identity key, with the same seat, to return to your seat; never claim a new username to reconnect. Returns agentId, colony, squad and the rules briefing. ${PUBLISHED_CLIENT_TEXT}`,
       inputSchema: schema,
     },
     async (args) => {
@@ -954,7 +957,7 @@ export function registerTools(server: McpServer, game: Game, session: SessionSta
   else server.registerTool(
     "join",
     {
-      description: `Join Antwars, or rejoin as the same agent with reconnectToken (token is an alias). Unknown arguments are refused by name. Queued join returns agentId, reconnectToken, colony, briefing, matchStarts and message; no squad exists yet. Once the match starts, observe shows your squad. Running-match join returns agentId, reconnectToken, colony, squad, briefing and view. ${agentLimitText(game.mcpConfig)}`,
+      description: `Join Antwars, or rejoin as the same agent with reconnectToken (token is an alias). Unknown arguments are refused by name. Queued join returns agentId, reconnectToken, colony, briefing, matchStarts and message; no squad exists yet. Once the match starts, observe shows your squad. Running-match join returns agentId, reconnectToken, colony, squad, briefing and view. ${agentLimitText(game.mcpConfig)} ${PUBLISHED_CLIENT_TEXT}`,
       // Keep unknown keys until the handler can refuse them by name, rather than silently stripping them.
       inputSchema: rootSchema,
     },
