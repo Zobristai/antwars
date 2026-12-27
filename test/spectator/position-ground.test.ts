@@ -124,6 +124,35 @@ for (const kind of ["water", "rock"] as const) it(`keeps main's ${kind}-corner r
   expect(position(pb, rows.at(-1)!.tick * 100).draw[0]).toBeCloseTo(99, 5);
 });
 
+it("only measures edges from the start and the one corner visited on a short detour", () => {
+  const water = [rect, ...Array.from({ length: 16 }, (_, i) => [18 + 3 * i, 4, 1, 1] as const)];
+  const rows = recording(corner, { mapId: "detour", mapName: "Detour", water }, [128, 96]);
+  const a = corner[0]!, b = corner[1]!;
+  for (const pb of [playback(rows), playback(rows)]) { // Seeking back starts with fresh geometry.
+    const distance = vi.spyOn(Math, "hypot");
+    try {
+      const ground = pb["pivots"]["ground"](rows[0]!.full!.setup);
+      const route = ground.route(a, b);
+      const cold = distance.mock.calls.length;
+      distance.mockClear();
+      const repeat = ground.route(a, b);
+      const warm = distance.mock.calls.length;
+      expect(route?.points).toEqual([a, [9.99999, 9.99999], b]);
+      expect(repeat).toEqual(route);
+      // At most two scans of the corners, the edge to the destination and two legs for the length.
+      expect(cold).toBeLessThanOrEqual(2 * water.length * 4 + 3);
+      expect(warm).toBeLessThan(cold);
+    } finally { distance.mockRestore(); }
+  }
+});
+
+it("keeps the first equal-length route around water even when the opposite side was cached first", () => {
+  const rows = recording(corner, { mapId: "tie", mapName: "Tie", water: [rect] });
+  const ground = playback(rows)["pivots"]["ground"](rows[0]!.full!.setup);
+  ground.route([9, 13], [15, 13]);
+  expect(ground.route([9, 12], [15, 12])?.points).toEqual([[9, 12], [9.99999, 9.99999], [14.00001, 9.99999], [15, 12]]);
+});
+
 it("searches only once per settled interval when the recording rounds a stop onto the water edge", () => {
   // Start on dry land: opening on the stationary ant would bypass travel altogether.
   const rows = recording([[9.875, 11], [10, 11], [10, 11], [10, 11], [9.875, 11], [9.75, 11]],

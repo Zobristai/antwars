@@ -189,7 +189,14 @@ function groundPaths(setup: StreamSetup): GroundPaths {
   };
   // Keep source rectangle/corner order. Equal-cost routes have a stable first winner.
   const corners: Point[] = padded.flatMap(([x, y, w, h]) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] as Point[]).filter(legal);
-  let cornerEdges: number[][] | undefined;
+  // A short detour may visit just one corner. Cache only the directed edges the search
+  // asks for, including blocked edges; the start and end vary with every step.
+  const cornerEdges: number[][] = [];
+  const edgeLength = (a: Point, b: Point) => clear(a, b) ? pointDistance(a, b) : Infinity;
+  const cornerEdge = (i: number, j: number) => {
+    const row = cornerEdges[i] ??= [];
+    return row[j] ??= edgeLength(corners[i]!, corners[j]!);
+  };
   const project = (p: Point): Point | null => {
     if (legal(p)) return p;
     const candidates = [...corners];
@@ -204,7 +211,6 @@ function groundPaths(setup: StreamSetup): GroundPaths {
     let points: Point[];
     if (clear(start, end)) points = [start, end];
     else {
-      cornerEdges ??= corners.map((p, i) => corners.map((q, j) => i !== j && clear(p, q) ? pointDistance(p, q) : Infinity));
       const nodes = [start, end, ...corners], n = nodes.length;
       const costs = new Array<number>(n).fill(Infinity), previous = new Array<number>(n).fill(-1), seen = new Array<boolean>(n).fill(false);
       costs[0] = 0;
@@ -215,7 +221,7 @@ function groundPaths(setup: StreamSetup): GroundPaths {
         if (i === 1) break;
         seen[i] = true;
         for (let j = 0; j < n; j++) if (j !== i && !seen[j]) {
-          const edge = i >= 2 && j >= 2 ? cornerEdges[i - 2]![j - 2]! : clear(nodes[i]!, nodes[j]!) ? pointDistance(nodes[i]!, nodes[j]!) : Infinity;
+          const edge = i >= 2 && j >= 2 ? cornerEdge(i - 2, j - 2) : edgeLength(nodes[i]!, nodes[j]!);
           const cost = costs[i]! + edge;
           if (cost < costs[j]!) { costs[j] = cost; previous[j] = i; }
         }
