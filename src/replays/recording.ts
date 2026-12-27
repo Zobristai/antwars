@@ -355,13 +355,14 @@ export class ReplayRecording {
     this.checkpointBefore = [];
     // Own the bytes before yielding: close/discard cannot cancel this finished match's handoff. Reply lines are taken
     // at submission, so the replies to the final tick's calls, answered after this push, are in it.
+    const release = this.handoff.preparing?.(this.id);
     void whole(before, checkpoint).then(async binary => {
       await this.preparePublication();
       const replyLines = this.takeReplyLines();
       this.handoff!.submit({ id: this.id, endedAt: at, lobbyId: this.lobbyId, logLines, binary, ...publication, ...replyLines });
     }).catch(error => {
       this.logError(`antwar match ${this.seq} private checkpoint failed: ${error instanceof Error ? error.message : String(error)}`);
-    });
+    }).finally(release);
   }
 
   /** After final release, a slot can retry the create without rebuilding the binary or repeating the handoff. */
@@ -512,6 +513,9 @@ export class ReplayRecording {
   }
 
   private async upload(storeRecording?: StoreRecording): Promise<boolean> {
+    // Without a checkpoint the normal upload prepares the input. Count it from here, not during the watch delay.
+    const release = !this.checkpointed && this.logLines !== undefined && this.endedAt !== undefined
+      ? this.handoff?.preparing?.(this.id) : undefined;
     try {
       const released = this.released!, before = this.releasedBefore;
       const logLines = this.logLines, endedAt = this.endedAt;
@@ -541,7 +545,7 @@ export class ReplayRecording {
     } catch (error: unknown) {
       this.failed(error);
       return false;
-    }
+    } finally { release?.(); }
   }
 
   private failed(error: unknown): void {

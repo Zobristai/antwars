@@ -253,6 +253,46 @@ it.each(["upload", "link", "replacement without a running match"])("waits for re
   } finally { upload.resolve(); link.resolve(); }
 }, 15_000);
 
+it.each(["replacement during upload", "replacement during preparation", "signal during preparation"])("stores finished match inputs before exit: %s", async phase => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const run = slotRun(), { slot, watchRegistry } = run.options;
+  const owners = Promise.withResolvers<void>(), upload = Promise.withResolvers<void>();
+  const stored: string[] = [], exited = vi.fn(() => stored.length);
+  const create = vi.fn(async (object: ReplayObject) => { await upload.promise; stored.push(object.name); });
+  const handoff = createRecordHandoff({ store: { create }, codeVersion: CODE });
+  let preparing = false;
+  // Leave the spectator clock still: the replay upload cannot keep the server up for the inputs.
+  server = await startSpectatedServer({ ...run.options, slot: { ...slot, onRetired: exited },
+    replayStore: { create: async () => {} }, recordHandoff: handoff,
+    watchRegistry: { ...watchRegistry, async recordOwners(...args) {
+      preparing = true;
+      await owners.promise;
+      return watchRegistry.recordOwners(...args);
+    } } }, live);
+  try {
+    await run.seatLobby();
+    await vi.waitFor(() => expect(preparing).toBe(true), { timeout: 5000 });
+    if (phase === "replacement during upload") {
+      owners.resolve();
+      await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    } else expect(create).not.toHaveBeenCalled();
+    if (phase === "signal during preparation") {
+      void server.shutdown(4000).then(exited);
+    } else {
+      await slot.lobbies.registerInstance(slot.slot, { runId: "replacement", mcpUrl: "http://other.test/mcp", spectatorUrl: "http://other.test" });
+      await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining("superseded;")));
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(exited).not.toHaveBeenCalled();
+    owners.resolve();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    expect(exited).not.toHaveBeenCalled();
+    upload.resolve();
+    await vi.waitFor(() => expect(exited).toHaveReturnedWith(1));
+    expect(stored).toEqual([expect.stringMatching(/\.input$/)]);
+  } finally { owners.resolve(); upload.resolve(); }
+}, 15_000);
+
 it("logs a failed store once per match while play and the next lobby's match continue", async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});

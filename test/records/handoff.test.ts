@@ -265,6 +265,26 @@ describe("record handoff drain on the shutdown signal", () => {
     }
   });
 
+  it("finishing an earlier write does not end the drain or restart its deadline during preparation", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const logs: string[] = [], s = store();
+      const handoff = createRecordHandoff({ store: s.store, codeVersion: CODE, log: line => logs.push(line) });
+      handoff.submit(inputs);
+      const next = "2026-10-21T10-01-00-000Z-245";
+      const release = handoff.preparing!(next);
+      const drained = vi.fn();
+      void handoff.drain!(9000).then(drained);
+      await vi.advanceTimersByTimeAsync(8999);
+      expect(s.objects.has(`${ID}.input`)).toBe(true);
+      expect(drained).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(drained).toHaveBeenCalledOnce();
+      expect(logs).toEqual([expect.stringContaining(`${next} input still being prepared`)]);
+      release();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("logs an input whose first write never finished", async () => {
     const logs: string[] = [];
     const hanging: ReplayStore = { create: () => new Promise(() => {}) };

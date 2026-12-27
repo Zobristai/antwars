@@ -33,7 +33,7 @@ import { slotAccess } from "./server/slotMode.js";
 import { SLOT_POLL_MS } from "./slots/slotServer.js";
 
 export { isEntryPoint } from "./server/modes.js";
-export { SLOT_READY_PATH } from "./server/slotMode.js";
+export { SHUTDOWN_SAVE_MS, SLOT_READY_PATH } from "./server/slotMode.js";
 
 /** Finished match logs kept in the data directory; the oldest go when a new match starts. */
 export const MAX_MATCH_LOGS = 10;
@@ -191,12 +191,6 @@ export interface GameServer {
    */
   shutdown(saveWithinMs: number): Promise<void>;
 }
-
-/**
- * How long the shutdown signal's save may take: Cloud Run allows 10 s from
- * SIGTERM before it kills the instance, and closing and exiting take the rest.
- */
-export const SHUTDOWN_SAVE_MS = 9000;
 
 const LOG_NAME = /^match-.*\.jsonl$/;
 
@@ -621,7 +615,8 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     close,
     shutdown(saveWithinMs) {
       return shuttingDown ??= (async () => {
-        await Promise.all([mode.shutdown?.(saveWithinMs), options.recordHandoff?.drain?.(saveWithinMs)]);
+        // Slots share one input drain with supersession. Other modes have only the signal.
+        await Promise.all([mode.shutdown?.(saveWithinMs), mode.kind === "slot" ? undefined : options.recordHandoff?.drain?.(saveWithinMs)]);
         await close();
       })();
     },

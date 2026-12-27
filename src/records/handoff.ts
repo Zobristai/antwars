@@ -8,12 +8,14 @@ export type MatchInputs = Omit<RecordInput, "codeVersion">;
 
 /** Game-server side of the record service: hands each finished match's inputs to private storage. */
 export interface RecordHandoff {
+  /** Count an input before it is ready to submit. Release after submit takes over, or if preparation fails. */
+  preparing?(id: string): () => void;
   /** Returns at once; the write and any retries run in the background and never throw. */
   submit(inputs: MatchInputs): void;
   /**
-   * The shutdown signal's drain: every input still unstored is retried at once, then at the
-   * shortest delay while withinMs lasts. Resolves once all are stored or the time is up, having logged each
-   * input still unstored by its match id. Optional: a handoff that never holds inputs has nothing to drain.
+   * On shutdown or replacement, wait for preparation and storage together. Retry waiting writes at once,
+   * then at the shortest delay while withinMs lasts. Log each input still pending at the deadline by match id.
+   * Optional: a handoff that never holds inputs has nothing to drain.
    */
   drain?(withinMs: number): Promise<void>;
 }
@@ -28,7 +30,7 @@ export interface RecordHandoffDeps {
   codeVersion: string;
   log?: (line: string) => void;
   delays?: readonly number[];
-  /** This match server's outstanding work: one hold per submission until its inputs are stored. */
+  /** This match server's outstanding work: held through preparation and storage. */
   activity?: Activity;
 }
 
@@ -36,17 +38,29 @@ export interface RecordHandoffDeps {
  * Writes `<id>.input` create-only. Stored means GCS accepted it, or a retry found it already present (412):
  * from then the record service owns the match. Any other failure logs the actual error and retries from
  * the encoded bytes held here, so play is never blocked and nothing is rebuilt on the game server.
- * With an activity, each encoded submission holds it until stored, so the server is not idle meanwhile.
+ * The slot stays active while inputs are being prepared or written.
  */
 export function createRecordHandoff(deps: RecordHandoffDeps): RecordHandoff {
   const log = deps.log ?? ((line: string) => console.error(line));
   const delays = deps.delays ?? RETRY_DELAYS_MS;
-  /** Submissions not yet stored, each with its waiting retry, if any. */
   const pending = new Set<Pending>();
-  let allStored: (() => void)[] = [];
+  let waiting: (() => void)[] = [];
+  function hold(entry: Pending): () => void {
+    pending.add(entry);
+    const release = deps.activity?.hold(`record input ${entry.id}`);
+    return () => {
+      if (!pending.delete(entry)) return;
+      release?.();
+      if (pending.size > 0) return;
+      const drained = waiting;
+      waiting = [];
+      for (const resolve of drained) resolve();
+    };
+  }
   /** While a drain lasts, a failed write retries at the shortest delay. */
   let drainingUntil = 0;
   return {
+    preparing(id) { return hold({ id, preparing: true }); },
     submit(inputs) {
       let name: string, body: Uint8Array;
       try {
@@ -56,16 +70,7 @@ export function createRecordHandoff(deps: RecordHandoffDeps): RecordHandoff {
         log(`antwar record ${inputs.id} input not handed off: ${message(error)}`);
         return;
       }
-      const release = deps.activity?.hold(`record input ${inputs.id}`) ?? (() => {});
-      const stored = (): void => {
-        release();
-        pending.delete(entry);
-        if (pending.size > 0) return;
-        const waiting = allStored;
-        allStored = [];
-        for (const resolve of waiting) resolve();
-      };
-      const entry: Pending = {
+      const entry: Upload = {
         id: inputs.id, attempt: 0, error: null, retry: null,
         async write() {
           entry.attempt += 1;
@@ -82,22 +87,26 @@ export function createRecordHandoff(deps: RecordHandoffDeps): RecordHandoff {
           }
         },
       };
-      pending.add(entry);
+      const stored = hold(entry);
       void entry.write();
     },
     async drain(withinMs) {
       if (pending.size === 0) return;
       drainingUntil = Date.now() + withinMs;
       for (const entry of pending) {
-        if (entry.retry === null) continue;
+        if ("preparing" in entry || entry.retry === null) continue;
         clearTimeout(entry.retry);
         entry.retry = null;
         void entry.write();
       }
       let deadline: NodeJS.Timeout | undefined;
-      await Promise.race([new Promise<void>((resolve) => allStored.push(resolve)), new Promise<void>((resolve) => { deadline = setTimeout(resolve, withinMs); })]);
+      await Promise.race([new Promise<void>((resolve) => waiting.push(resolve)), new Promise<void>((resolve) => { deadline = setTimeout(resolve, withinMs); })]);
       clearTimeout(deadline);
       for (const entry of pending) {
+        if ("preparing" in entry) {
+          log(`antwar record ${entry.id} input still being prepared at shutdown`);
+          continue;
+        }
         log(`antwar record ${entry.id} input not stored before shutdown after ${entry.attempt} attempt(s), so its replay and public record will not appear: ${entry.error ?? "its first write had not finished"}`);
       }
     },
@@ -117,8 +126,10 @@ export function recordHandoffFromEnv(env: Readonly<Record<string, string | undef
   return createRecordHandoff({ store: createGcsReplayStore(bucket, request), codeVersion, activity });
 }
 
+type Pending = { readonly id: string; readonly preparing: true } | Upload;
+
 /** One submission awaiting storage: its attempts so far, the last failure and the retry waiting, if any. */
-interface Pending {
+interface Upload {
   readonly id: string;
   attempt: number;
   error: string | null;
