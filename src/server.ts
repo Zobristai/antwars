@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { randomInt } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -23,7 +24,6 @@ import { createOperatorHandler } from "./operator.js";
 import type { RecordHandoff } from "./records/handoff.js";
 import { rulesConfig, type MapDefinition, type SimConfig } from "./sim/config.js";
 import { newMatchConfig } from "./sim/gridScale.js";
-import { FoodLayoutError } from "./sim/foodLayout.js";
 import type { SimState, StepOutput } from "./sim/types.js";
 import { median, percentile, TickStretches, type TickStretch } from "./tickStats.js";
 import { selectMode, type MatchCore } from "./server/modes.js";
@@ -69,7 +69,7 @@ export interface MatchFeed {
 export interface TickTiming {
   readonly seq: number;
   readonly tick: number;
-  /** Full synchronous tick-loop work, including log writes and the public feed. */
+  /** Tick work including log writes and the public feed; for a sliced first tick, excludes waits between turns. */
   readonly workMs: number;
   readonly lateMs: number;
 }
@@ -288,7 +288,10 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
    */
   let stretches: { readonly ticks: TickStretches; readonly gc: GCProfiler } | null = null;
 
+  // A cancelled start cannot resume after handover, operator stop or close.
+  let generation = 0;
   const clearTimer = (): void => {
+    generation++;
     if (timer !== null) clearTimeout(timer);
     timer = null;
   };
@@ -417,17 +420,27 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     }
   }
 
-  function runMatch(seed = options.seed ?? randomInt(2 ** 31), finalizedLobby = false): void {
+  async function runMatch(seed = options.seed ?? randomInt(2 ** 31), finalizedLobby = false): Promise<void> {
     timer = null;
-    const seq = (game.match?.seq ?? 0) + 1;
-    const logName = openLog(seq);
+    const seq = (game.match?.seq ?? 0) + 1, run = ++generation;
+    const start = game.prepareStart(seed, finalizedLobby);
+    let logName: string;
+    let workMs = 0, ticking = false;
     try {
-      // Game builds the state before publishing it or writing the header. A
-      // layout failure therefore leaves the prior match and queued seats intact.
-      if (finalizedLobby) game.finishLobbyStart();
-      else game.startMatch(seed);
+      for (;;) {
+        if (run !== generation || closing) return;
+        const began = performance.now();
+        const step = start.next();
+        if (ticking) workMs += performance.now() - began;
+        if (step.done) {
+          logName = openLog(seq);
+          step.value();
+          break;
+        }
+        if (step.value === "tick") ticking = true;
+        await yieldTurn();
+      }
     } catch (err: unknown) {
-      if (!(err instanceof FoodLayoutError) && !finalizedLobby) throw err;
       console.error(`antwar match ${seq} start failed: seed ${seed}: ${cause(err)}`);
       logPath = null;
       mode.startFailed();
@@ -437,14 +450,14 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     startTickReport();
     options.feed?.matchStarted(seq, game.match!.state, game);
     console.log(`antwar match ${seq} started: seed ${seed}, log ${logName}`);
-    tickLoop(seq, finalizedLobby);
+    tickLoop(seq, finalizedLobby, workMs);
   }
 
   /**
    * Ticks the current match in real time until it ends: its first tick at once when
    * immediate, otherwise one tick period from now.
    */
-  function tickLoop(seq: number, immediate: boolean): void {
+  function tickLoop(seq: number, immediate: boolean, startWorkMs = 0): void {
     const tickMs = 1000 / game.simConfig.ticksPerSecond;
     const startedAt = Date.now() - (immediate ? tickMs : 0);
     let ticks = 0;
@@ -478,7 +491,7 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
       publish(out);
       if (result === null) timer = setTimeout(loop, Math.max(0, startedAt + (ticks + 1) * tickMs - Date.now()));
       if (timed) {
-        const workMs = performance.now() - measuredAt;
+        const workMs = performance.now() - measuredAt + (ticks === 1 ? startWorkMs : 0);
         options.onTickTiming?.({ seq, tick: ticks, workMs, lateMs: Math.max(0, lateMs) });
         reportTick(workMs);
       }

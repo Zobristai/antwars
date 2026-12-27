@@ -335,8 +335,9 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
             console.log(`antwar slot ${wiring.slot}: lobby ${lobbyId} seated; its match starts at ${new Date(startsAt).toISOString()}`);
             const draw = game.drawLobbyBoard(options.seed ?? randomInt(2 ** 31));
             try {
-              while (!retired && !core.isClosing()) {
+              for (;;) {
                 await yieldTurn();
+                if (retired || core.isClosing()) return;
                 const step = draw.next();
                 if (step.done) { openWindow = step.value; break; }
               }

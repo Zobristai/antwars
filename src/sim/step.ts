@@ -36,7 +36,7 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /** The original pre-input phase, shared with private match-start preparation. */
-function housePhase(state: SimState, gridOf: (state: SimState) => Grid = buildGrid) {
+function* housePhase(state: SimState, gridOf: (state: SimState) => Grid = buildGrid, sliced = false) {
   const { config } = state;
   // 1. Original house phase, before inputs change the world. Never reorder it
   // for active seats: roles, food targets and all later randomness stay stable.
@@ -49,7 +49,10 @@ function housePhase(state: SimState, gridOf: (state: SimState) => Grid = buildGr
   const local = state.colonies.map((colony) => localRulesSide(state, colony.id));
   const soldiers = local.some(Boolean) ? localSoldierAssignments(state) : null;
   rememberWorkerGuards(state, soldiers);
+  // A cold route may build a whole distance field. Do not plan the entire population in one turn.
+  let planned = 0;
   for (const ant of state.ants) {
+    if (sliced && planned++ % 8 === 0) yield;
     if (ant.squad !== null || ant.claim !== undefined) continue;
     // A free flyer holds its tile; one still in the air is the flight's to move.
     if (ant.flyer === true) {
@@ -93,7 +96,7 @@ export function prepareInitialPointRests(previous: SimState): PointRestPreparati
   if (ready !== undefined) return ready;
   const planning = cloneState(previous);
   beginLocalGoals(planning);
-  housePhase(planning);
+  finishSteps(housePhase(planning));
   const prepared = preparePointRests(planning, currentLocalGoals(planning));
   takeLocalGoals(planning);
   if (prepared !== undefined) initialPointRests.set(previous, prepared);
@@ -103,6 +106,11 @@ export function prepareInitialPointRests(previous: SimState): PointRestPreparati
 /** The same complete intent/arrival/forage/motion phase is used by step and probes. */
 /** detail false (the tick's own call, which reads only settledLocalGuards) skips the frame's copies, native positions and motion metrics; play is the same. */
 export function advanceSoftAnts(state: SimState, nativeDirections: ReadonlyMap<number, Vec>, foraging: ReadonlySet<number>, chains?: PatrolChains, prepared?: PointRestPreparation, detail = true) {
+  return finishSteps(softAntSteps(state, nativeDirections, foraging, chains, prepared, detail, false));
+}
+
+function* softAntSteps(state: SimState, nativeDirections: ReadonlyMap<number, Vec>, foraging: ReadonlySet<number>,
+  chains: PatrolChains | undefined, prepared: PointRestPreparation | undefined, detail: boolean, sliced: boolean) {
   const config = state.config, rules = config.softSeparation!;
   const patrol = config.patrolLinkTiles === undefined ? undefined : (chains ?? patrolChains(state));
   const ants = state.ants, n = ants.length;
@@ -222,6 +230,7 @@ export function advanceSoftAnts(state: SimState, nativeDirections: ReadonlyMap<n
   const terrain = state.terrain;
   const nativePositions = new Map<number, { x: number; y: number }>();
   for (let i = 0; i < n; i++) {
+    if (sliced && i % 16 === 0) yield;
     const ant = ants[i]!, id = ant.id, f = flags[i]!;
     if (ant.softFoodTarget !== undefined && ((f & notFoodGoal) !== 0 || ((f & foodGoal) === 0 && goals.get(id)?.kind !== 'food'))) ant.softFoodTarget = undefined;
     const rest = rests !== undefined ? rests[i] : undefined;
@@ -234,6 +243,7 @@ export function advanceSoftAnts(state: SimState, nativeDirections: ReadonlyMap<n
     }
     if (detail) nativePositions.set(id, { x: ant.x, y: ant.y });
   }
+  if (sliced) yield;
   const motion = applySoftSeparation(state, detail ? origins : originList, settledGuards, patrol, pointRests, settledLocalGuards, detail, true);
   return { pointRests, goals, decisionGoals, arrivals, decisionArrival, nativeDirections, directions, origins, nativePositions, retargeted, settledLocalGuards, motion };
 }
@@ -276,7 +286,7 @@ export function step(
   /** Logged server policy: live seats never lapse into command-idle takeover. */
   houseActive = false,
 ): StepOutput {
-  return tickInPlace(cloneState(previous), initialPointRests.get(previous), inputs, allocator, observeHouseFounding, observers, stopNow, houseActive);
+  return finishSteps(tickInPlace(cloneState(previous), initialPointRests.get(previous), inputs, allocator, observeHouseFounding, observers, stopNow, houseActive));
 }
 
 /**
@@ -296,10 +306,23 @@ export function advance(
 ): StepOutput {
   // Point rests are prepared only for a tick-0 state; the same object must not reuse them on a later tick.
   const prepared = state.tick === 0 ? initialPointRests.get(state) : undefined;
-  return tickInPlace(state, prepared, inputs, allocator, observeHouseFounding, observers, stopNow, houseActive);
+  return finishSteps(tickInPlace(state, prepared, inputs, allocator, observeHouseFounding, observers, stopNow, houseActive));
 }
 
-function tickInPlace(
+/** Offline, replay and running ticks never schedule a turn. */
+function finishSteps<T>(steps: Generator<unknown, T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Only the server's unpublished first tick can suspend. The caller owns the private copy. */
+export function firstTickSteps(state: SimState, inputs: readonly SimInput[]): Generator<void | "prepared", StepOutput> {
+  return tickInPlace(state, undefined, inputs, defaultAllocator, undefined, undefined, false, true, true);
+}
+
+function* tickInPlace(
   state: SimState,
   preparedPointRests: PointRestPreparation | undefined,
   inputs: readonly SimInput[],
@@ -308,7 +331,8 @@ function tickInPlace(
   observers: StepObservers | undefined,
   stopNow: ServerTerminal,
   houseActive: boolean,
-): StepOutput {
+  sliced = false,
+): Generator<void | "prepared", StepOutput> {
   const events: SimEvent[] = [];
   const { config } = state;
   const tick = state.tick;
@@ -336,7 +360,14 @@ function tickInPlace(
   // Waking commands apply below, so free-ant planning takes control back next tick.
   if (!houseActive && config.commandIdleTicks !== undefined) lapseSquads(state, tick, events);
 
-  const { startGrid, food, house, foraging, soldiers } = housePhase(state, liveGrid);
+  const { startGrid, food, house, foraging, soldiers } = yield* housePhase(state, liveGrid, sliced);
+  if (sliced) {
+    yield;
+    // Unlike a published tick zero, this private tick can prepare rests from its actual
+    // pre-input goals. The usual matches() check still guards reuse after inputs.
+    if (config.pointArrival && config.softSeparation) preparedPointRests = preparePointRests(state, currentLocalGoals(state));
+    yield "prepared"; // Later failures belong to the tick, not match setup.
+  }
 
   // 2-3. Agent inputs, squad timer, squad supply.
   const outcomes: InputOutcome[] = [];
@@ -435,12 +466,14 @@ function tickInPlace(
   }
 
   if (softMode) {
-    const frame = advanceSoftAnts(state, dirs, foraging, patrol, preparedPointRests, false);
+    if (sliced) yield;
+    const frame = yield* softAntSteps(state, dirs, foraging, patrol, preparedPointRests, false, sliced);
     observers?.settledLocalGuards?.({ tick, antIds: frame.settledLocalGuards });
   }
   keepOnHoldTiles(held);
   mergeAnts(state, flown);
 
+  if (sliced) yield;
   // 6. Combat on the moved positions.
   resolveCombat(state, liveGrid(state), tick, events);
   pruneSquads(state);
@@ -488,20 +521,26 @@ function tickInPlace(
     events.push({ type: "match_end", tick, result });
   }
 
+  if (sliced) yield;
   // 11. Fog, then each call's result with its view.
   const visibility = createVisibility(state);
   recordSightings(state, events, visibility);
   recordSeenFood(state, visibility);
   // Only the views read the end-of-tick grid: a tick without inputs syncs none.
   const endGrid = outcomes.length === 0 ? undefined : liveGrid(state);
-  const results: InputResult[] = outcomes.map((outcome) => {
+  const resultOf = (outcome: InputOutcome): InputResult => {
     const agent = state.agents.find((a) => a.id === outcome.agentId);
     const baseView = agent === undefined ? null : takeView(state, endGrid!, agent, visibility);
     const view = baseView === null || outcome.countMarkAcceptance === undefined ? baseView
       : { ...baseView, events: [...baseView.events, outcome.countMarkAcceptance] };
     if (outcome.error === null && view !== null) return outcome.broodSet === undefined ? { ok: true, view } : { ok: true, view, broodSet: outcome.broodSet };
     return { ok: false, error: outcome.error ?? { code: "unknown_agent", message: "No such agent." }, view };
-  });
+  };
+  const results: InputResult[] = [];
+  for (const outcome of outcomes) {
+    if (sliced) yield;
+    results.push(resultOf(outcome));
+  }
   return { state, events, results };
 }
 

@@ -10,7 +10,7 @@ import { newMatchConfig } from "../../src/sim/gridScale.js";
 import { START_PICK_WINDOW_MS, startBoxes, startPickWindowMsFor, type StartTile } from "../../src/sim/startPlacement.js";
 import { isRockTile, isWaterTile } from "../../src/sim/terrain.js";
 import { createFirestore } from "../../src/store/firestore.js";
-import { connect, matchLogs, tempDir, waitFor, type Agent } from "./helpers.js";
+import { connect, matchLogs, settle, tempDir, waitFor, type Agent } from "./helpers.js";
 
 const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
 const HOUSE = [[1, "house-1v1"], [2, "house-2v2"], [3, "house-3v3"], [4, "house-4v4"]] as const;
@@ -141,6 +141,7 @@ describe.skipIf(!emulatorHost)("house picks through the queue and match server",
       }
       expect(w.started).toEqual([]); expect(w.ticks).toEqual([]); expect(server!.game.match).toBeNull();
       w.finish();
+      await settle(() => w.started.length > 0);
       expect(w.started).toEqual([{ tick: 0, nests: w.tiles }]);
       expect((await w.readLobby()).outcome).toBeNull();
     } finally { w.cleanupTimers(); }
@@ -190,6 +191,7 @@ describe.skipIf(!emulatorHost)("house picks through the queue and match server",
     try {
       await w.joinSeat(w.seats[0]!);
       w.finish();
+      await settle(() => w.started.length > 0);
       expect(w.started).toHaveLength(1);
       expect(server!.game.match!.state.config.initialQueens!.map(team => team.length)).toEqual([size, size]);
     } finally { w.cleanupTimers(); }
@@ -200,6 +202,7 @@ describe.skipIf(!emulatorHost)("house picks through the queue and match server",
     try {
       await w.joinSeat(w.seats[0]!);
       w.finish();
+      await settle(() => w.started.length > 0);
       expect(w.started).toHaveLength(1);
       expect(server!.game.match!.state.config.initialQueens!.map(team => team.length)).toEqual([1, 1]);
     } finally { w.cleanupTimers(); }

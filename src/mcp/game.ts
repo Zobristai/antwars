@@ -10,7 +10,7 @@ import { newMatchConfig } from "../sim/gridScale.js";
 import { eliminationsAt, headerLine, tickLine } from "../sim/log.js";
 import { countMarkPool } from "../sim/marks.js";
 import { cloneState, createMatch, matchSteps } from "../sim/map.js";
-import { advance, prepareInitialPointRests, step, type ServerTerminal } from "../sim/step.js";
+import { advance, firstTickSteps, prepareInitialPointRests, step, type ServerTerminal } from "../sim/step.js";
 import type { Agent, BroodSet, ColonyId, EliminationReason, InputErrorCode, InputResult, MarkCaste, MatchResult, SimInput, SimState, StepOutput, VisibleEvent } from "../sim/types.js";
 import { asTwoColony } from "../sim/types.js";
 import type { AgentView } from "../sim/view.js";
@@ -279,6 +279,8 @@ interface Match {
   readonly seed: number;
   state: SimState;
   pending: Pending[];
+  /** The unpublished first advance, valid only for its exact queue of start joins. */
+  first?: { readonly joins: number } & ({ output: StepOutput } | { error: unknown; state: SimState });
   /** The lobby colonies whose seat never joined, set only when that ended the match abandoned. */
   absentColonies?: readonly ColonyId[];
 }
@@ -541,7 +543,7 @@ export class Game {
     const starting = this.starting, lobby = this.lobby;
     if (starting === null || lobby === null || lobby.notPlayed) throw new Error("No lobby pick window");
     const state = starting.window.finish(this.now());
-    lobby.start = starting.window;
+    lobby.start = finishedStart(starting.window.startingQueens());
     this.startMatch(starting.seed, { state });
     this.starting = null;
   }
@@ -823,13 +825,63 @@ export class Game {
    */
   startMatch(seed: number, options: { config?: SimConfig; state?: SimState } = {}): void {
     if (this.current !== null && this.current.state.result === null) throw new Error("a match is already running");
-    const seq = (this.current?.seq ?? 0) + 1;
     // The match advances in place; a supplied state is copied once so the caller's object is left unchanged.
     const state = options.state !== undefined ? cloneState(options.state) : createMatch(seed, options.config ?? this.simConfig);
     prepareInitialPointRests(state);
+    this.installMatch(seed, state);
+  }
+
+  /**
+   * Nothing is live between turns. A save still sees the closed pick window and queued seats;
+   * joining a new seat invalidates just the private advance, not the draw or the picks. Records
+   * for a pending match are append-only, with immutable join fields, in admission order.
+   */
+  *prepareStart(seed: number, finalizedLobby: boolean): Generator<void | "tick", () => void> {
+    const starting = this.starting, lobby = this.lobby, previous = this.current;
+    if (previous && previous.state.result === null) throw new Error("a match is already running");
+    if (finalizedLobby && (!starting || !lobby || lobby.notPlayed || starting.seed !== seed)) throw new Error("No lobby pick window");
+    const state = finalizedLobby ? starting!.window.finish(this.now()) : yield* matchSteps(seed, this.simConfig);
+    const seq = (previous?.seq ?? 0) + 1;
+    const queued = () => [...this.records.values()].filter(rec => this.joinsAt(rec, seq));
+    for (;;) {
+      yield "tick";
+      const seats = queued();
+      const inputs = seats.map(rec => this.seatJoinInput(rec, starting?.window));
+      const draft = cloneState(state);
+      const advance = firstTickSteps(draft, inputs);
+      let first: Match["first"], prepared = false;
+      try {
+        for (;;) {
+          const step = advance.next();
+          if (step.done) { first = { joins: inputs.length, output: step.value }; break; }
+          if (step.value === "prepared") prepared = true;
+          yield;
+        }
+      } catch (error) {
+        // Layout/planning failures still abort the start; a failed tick ends a started match abandoned.
+        if (!prepared) throw error;
+        first = { joins: inputs.length, error, state: draft };
+      }
+      yield;
+      if (this.current !== previous || this.lobby !== lobby || this.starting !== starting || lobby?.notPlayed) {
+        throw new Error("Match changed during start");
+      }
+      const current = queued();
+      if (current.length !== seats.length || current.some((rec, i) => rec !== seats[i])) continue;
+      // The server installs and publishes in this same turn. No speculative log, feed or join effects.
+      return () => {
+        if (starting && lobby) lobby.start = finishedStart(starting.window.startingQueens());
+        this.installMatch(seed, state, first);
+        this.starting = null;
+      };
+    }
+  }
+
+  private installMatch(seed: number, state: SimState, first?: Match["first"]): void {
+    const seq = (this.current?.seq ?? 0) + 1;
     this.retireRecordsBefore(seq);
     this.previous = this.current;
-    this.current = { seq, seed, state, pending: [] };
+    this.current = { seq, seed, state, pending: [], first };
     this.houseActivity.clear();
     // A seat already in the starting state (scripted test states) enters its match now; its idle clock starts here.
     for (const agent of state.agents) this.houseActivity.set(agent.id, state.tick);
@@ -1005,10 +1057,10 @@ export class Game {
    * queen its lobby's pick window gave that seat, which its agent owns. Every other join
    * is joinInput unchanged.
    */
-  private seatJoinInput(rec: AgentRecord): Extract<SimInput, { type: "join" }> {
+  private seatJoinInput(rec: AgentRecord, start = this.lobby?.start): Extract<SimInput, { type: "join" }> {
     const lobby = this.lobby;
     const queenId = rec.seat === null || lobby === null || rec.seatKey !== `${lobby.id}/${rec.seat.key}`
-      ? undefined : lobby.start?.queenIdOf(rec.seat.key);
+      ? undefined : start?.queenIdOf(rec.seat.key);
     return { ...joinInput(rec), ...(queenId === undefined ? {} : { queenId }) };
   }
 
@@ -1073,7 +1125,17 @@ export class Game {
       || (seated && this.lobbySeatMissing(m.state)))
       ? cloneState(m.state) : null;
     let terminal: ServerTerminal = stopNow;
-    let out = advance(m.state, inputs, undefined, undefined, undefined, terminal, true);
+    // A held comparison may receive more inputs before its first timer, or be stopped.
+    const first = m.first;
+    m.first = undefined;
+    let out: StepOutput;
+    if (first && !stopNow && pending.length === first.joins && pending.every(p => p.startJoin)) {
+      if ("error" in first) {
+        m.state = first.state;
+        throw first.error;
+      }
+      out = first.output;
+    } else out = advance(m.state, inputs, undefined, undefined, undefined, terminal, true);
     pending.forEach((call, index) => {
       if (call.countsAsHouseActivity !== false && out.results[index]?.ok) this.houseActivity.set(call.input.agentId, tick);
     });

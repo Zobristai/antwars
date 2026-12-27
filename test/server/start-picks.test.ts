@@ -8,7 +8,7 @@ import { createFirestore } from "../../src/store/firestore.js";
 import { startServer, type GameServer } from "../../src/server.js";
 import { PUBLIC_CONFIG as TEMPLATE_PUBLIC_CONFIG } from "../../src/sim/config.js";
 import { playable } from "../playable.js";
-import { connect, tempDir, type Agent } from "./helpers.js";
+import { connect, settle, tempDir, type Agent } from "./helpers.js";
 
 // Every match plays at grid scale 2: main's templates are built through the one constructor.
 const PUBLIC_CONFIG = playable(TEMPLATE_PUBLIC_CONFIG);
@@ -176,6 +176,7 @@ describe.skipIf(!emulatorHost)("lobby queen window on the slot server", () => {
     const tooLate = await agent.call("pick_nest", { tileX: 10, tileY: 24 });
     expect(tooLate.data.error.code).toBe("nest_window_closed");
     closeWindow!.fire();
+    await settle(() => starts.length > 0);
     expect(errors).not.toHaveBeenCalled();
     expect(starts).toEqual([{ tick: 0, queens: [4, 4] }]);
     expect(ticks).toEqual([1]);
