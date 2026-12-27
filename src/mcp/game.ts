@@ -406,7 +406,8 @@ export class Game {
   /** Slot servers: the identities of the last lobby whose match was not played here. */
   private notPlayed: { readonly lobbyId: string; readonly identities: ReadonlySet<string> } | null = null;
   readonly slot: SlotAccess | undefined;
-  private starting: { readonly seed: number; readonly window: LobbyStart } | null = null;
+  private starting: { readonly seed: number; readonly window: LobbyStart;
+    fence?: () => Promise<boolean>; ending?: Promise<boolean> } | null = null;
   /**
    * The pick time a restored start had left when saved, until activateResumedStart opens its
    * window again once this server has adopted it; null otherwise.
@@ -538,6 +539,18 @@ export class Game {
     return this.startPickWindowMs ?? startPickWindowMsFor(this.lobby?.mode?.startsWith("house-") === true);
   }
 
+  /** The slot binds its ownership check to this window only, including on adoption. */
+  fenceLobbyStart(fence: () => Promise<boolean>): void {
+    if (!this.starting) throw new Error("No lobby pick window");
+    this.starting.fence = fence;
+  }
+
+  /** Freeze the prepared join order only while the slot ends the resumable window. */
+  endLobbySaves(): Promise<boolean> | undefined {
+    const start = this.starting;
+    if (start?.fence) return start.ending ??= start.fence();
+  }
+
   /** Finalization is atomic; a premature call leaves every pick intact. */
   finishLobbyStart(): void {
     const starting = this.starting, lobby = this.lobby;
@@ -640,6 +653,12 @@ export class Game {
   async joinSeated(identityId: string, modelLabel?: string, seatNumber = 1, thinkingLevel?: string, serviceTier?: string,
     client: DeclaredClient = NO_CLIENT): Promise<JoinOutcome | null> {
     const lobby = this.lobby;
+    // The publication continuation was registered first. Joins during its final store
+    // transaction are served against the live match, or retry elsewhere if we lost it.
+    const ending = this.starting?.ending;
+    if (ending && (!await ending || lobby !== this.lobby)) {
+      return { agentId: null, token: null, config: this.simConfig, outcome: this.notApplied() };
+    }
     const key = seatKeyOf({ identityId, seat: seatNumber });
     const seat = lobby?.seats.get(key);
     if (lobby === null || seat === undefined) {

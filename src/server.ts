@@ -433,6 +433,10 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
         const step = start.next();
         if (ticking) workMs += performance.now() - began;
         if (step.done) {
+          // Keep the last pick save until every private turn is done. Once it is
+          // fenced, install, open the stream and publish tick one without yielding.
+          const fence = finalizedLobby ? game.endLobbySaves() : undefined;
+          if (fence && (!await fence || run !== generation || closing)) return;
           logName = openLog(seq);
           step.value();
           break;
@@ -441,6 +445,9 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
         await yieldTurn();
       }
     } catch (err: unknown) {
+      // A failed layout (including a missing required pick) also ends the window.
+      const fence = finalizedLobby ? game.endLobbySaves() : undefined;
+      if (fence && (!await fence || run !== generation || closing)) return;
       console.error(`antwar match ${seq} start failed: seed ${seed}: ${cause(err)}`);
       logPath = null;
       mode.startFailed();

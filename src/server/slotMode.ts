@@ -41,10 +41,10 @@ interface WindowSaver {
   /** The window opened, or holds another pick: save it as it is now. */
   changed(): void;
   /**
-   * The window is over: save it no more, and run start once no interim save of it can be resumed, so that no other
-   * server ever opens the window of a started match again.
+   * Private work is complete. Resolve true once no successor can resume this window,
+   * or false on cancellation. No more turns of preparation after this fence.
    */
-  over(start: () => void): void;
+  over(): Promise<boolean>;
   /** Starts nothing more. A step already under way finishes unreported. */
   stop(): void;
 }
@@ -56,6 +56,7 @@ interface WindowSaver {
 function windowSaver(steps: Record<"save" | "end", () => Promise<void>>, failed: (step: "save" | "end", err: unknown) => void): WindowSaver {
   let dirty = false;
   let saving = false;
+  const ended = Promise.withResolvers<boolean>();
   let isOver = false;
   let stopped = false;
   let retry: NodeJS.Timeout | undefined;
@@ -77,16 +78,16 @@ function windowSaver(steps: Record<"save" | "end", () => Promise<void>>, failed:
     }
     saving = false;
   }
-  async function end(start: () => void): Promise<void> {
+  async function end(): Promise<void> {
     try {
       await steps.end();
     } catch (err: unknown) {
       if (stopped) return;
       failed("end", err);
-      retry = setTimeout(() => void end(start), WINDOW_SAVE_RETRY_MS);
+      retry = setTimeout(() => void end(), WINDOW_SAVE_RETRY_MS);
       return;
     }
-    if (!stopped) start();
+    ended.resolve(!stopped);
   }
   return {
     changed() {
@@ -95,14 +96,17 @@ function windowSaver(steps: Record<"save" | "end", () => Promise<void>>, failed:
       clearTimeout(retry);
       if (!saving) void save();
     },
-    over(start) {
-      if (isOver || stopped) return;
-      isOver = true;
-      clearTimeout(retry);
-      void end(start);
+    over() {
+      if (!isOver && !stopped) {
+        isOver = true;
+        clearTimeout(retry);
+        void end();
+      }
+      return ended.promise;
     },
     stop() {
       stopped = true;
+      ended.resolve(false);
       clearTimeout(retry);
     },
   };
@@ -201,12 +205,13 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
         endFailing = true;
       }
     });
+    game.fenceLobbyStart(windowSaves.over);
     windowSaves.changed();
   }
 
   /**
-   * Finishes the open nest-pick window at closesAt, then runs its match, once no interim save of the window can be
-   * resumed: a match begun again from its window could end rated, an idle seat's colony losing, after it was already played.
+   * Picks close at closesAt. Keep the interim save recoverable through every turn of private
+   * preparation: runMatch ends it only when it can publish without another event-loop turn.
    */
   function finishStartAt(seed: number, closesAt: number): void {
     const finishWhenClosed = (): void => {
@@ -214,8 +219,7 @@ export function slotMode(wiring: SlotWiring, core: MatchCore): ServerMode {
       // Node timers can fire before the wall-clock deadline. Keep the
       // same window and picks, and leave the retry cancellable too.
       if (remaining > 0) core.setTimer(finishWhenClosed, remaining);
-      else if (windowSaves === null) core.runMatch(seed, true);
-      else windowSaves.over(() => core.runMatch(seed, true));
+      else core.runMatch(seed, true);
     };
     core.setTimer(finishWhenClosed, Math.max(0, closesAt - Date.now()));
   }
