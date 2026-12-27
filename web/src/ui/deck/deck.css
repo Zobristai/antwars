@@ -1252,7 +1252,7 @@ button.d1-member:focus-visible { outline: 2px solid var(--aw-ink-bright); outlin
 .rd-point { position: absolute; left: var(--rd-mark); transform: translate(-50%, -50%); width: 8px; height: 8px; border: 1px solid #141c21; border-radius: 50%; }
 .rd-times { display: flex; justify-content: space-between; margin-top: 10px; margin-right: 5px; }
 @media (max-width: 37.5em) {
-  .rd-story { --rd-inset: 4.75rem; margin-inline: 20px; padding: 10px 0 0; }
+  .rd-story { --rd-inset: 5.375rem; margin-inline: 20px; padding: 10px 0 0; }
   .rd-plot { position: relative; margin-top: 14px; }
   .rd-metric { position: absolute; left: 0; width: calc(var(--rd-inset) - 10px); text-align: right; top: 50%; transform: translateY(-50%); }
   .rd-grid { height: 2.5rem; margin-top: 0; }
