@@ -338,6 +338,45 @@ describe("a begun match handed over in its nest-pick window, through real slot s
 });
 
 describe("a server lost in the nest-pick window without a stop-time save, through real slot servers", { timeout: 90_000 }, () => {
+  it("a successor can take the real interim save while the owner prepares tick one", async () => {
+    const t = await world();
+    const owner = await slotServer(t, "owner", { heartbeatMs: 600_000 });
+    const run = await until(t.matchRunId);
+    const game = gameOf(owner.server);
+    await until(() => game.openStart !== null);
+    const call = await seatSession(owner.server);
+    const { agentId } = await call("join", { key: t.keys[0]! });
+    const tile = freeTile(owner.server, agentId);
+    expect((await call("pick_nest", tile)).error).toBeUndefined();
+    await until(async () => {
+      const save = await t.saves.read(t.lobby.id);
+      return save?.game.phase === "start" && save.game.start.picks.length === 1;
+    });
+    // Lose the owner on a real yield, past the deadline but before publication. No stop-time save.
+    const preparing = Promise.withResolvers<void>();
+    const prepare = game.prepareStart.bind(game);
+    game.prepareStart = function* (...args) {
+      const steps = prepare(...args);
+      const first = steps.next();
+      if (first.done) return first.value;
+      setImmediate(preparing.resolve);
+      yield first.value;
+      return yield* steps;
+    };
+    await preparing.promise;
+    await owner.server.close();
+    servers.splice(servers.indexOf(owner.server), 1);
+    expect(game.match).toBeNull();
+    expect(owner.told).toEqual(["lobbySeated"]);
+    const successor = await slotServer(t, "successor", { staleMs: 300 });
+    await until(() => gameOf(successor.server).openStart !== null, HANDOVER_SAVE_WAIT_MS + 10_000);
+    expect(await t.matchRunId()).not.toBe(run);
+    expect(gameOf(successor.server).nestSelection(agentId)!.picks).toEqual([expect.objectContaining({ ...tile, mine: true })]);
+    await until(() => successor.server.game.match !== null, WINDOW_MS + 5000);
+    expect(successor.told).toEqual(["lobbySeated", "matchStarted@0"]);
+    expect(await t.saves.read(t.lobby.id)).toBeNull();
+  });
+
   it("a rated index match whose seats both picked is resumed by the next same-release server with those picks, played and rated once", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const t = await world("house-1v1");

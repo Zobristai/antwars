@@ -9,7 +9,7 @@ import { tileCentre, withinTiles } from "./geometry.js";
 import { gridScaleOf, scaledFoodPatch } from "./gridScale.js";
 import { checkInitialQueens, newAnt, newColony, newStats, startingQueens } from "./map.js";
 import { OWN_VALUE_GRID_SCALE } from "./mapBoard.js";
-import { generateQuadrantBoard, type QuadrantBoard } from "./quadrantMap.js";
+import { quadrantAreas, quadrantBoardSteps, type QuadrantBoard } from "./quadrantMap.js";
 import { nextUint32 } from "./rng.js";
 import type { StartBox } from "./startPlacement.js";
 import { isBlockedTile, selectMap } from "./terrain.js";
@@ -37,15 +37,19 @@ function refuseUnplayable(config: SimConfig): void {
  * not apply: the board carries its own food.
  */
 export function quadrantConfigForMap(seed: number, config: SimConfig): SimConfig {
-  return drawn(seed, config).config;
+  const steps = drawn(seed, config);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value.config;
+  }
 }
 
-function drawn(seed: number, config: SimConfig): { config: SimConfig; board: QuadrantBoard } {
+function* drawn(seed: number, config: SimConfig): Generator<void, { config: SimConfig; board: QuadrantBoard }> {
   refuseUnplayable(config);
   const scale = gridScaleOf(config);
   if (scale !== OWN_VALUE_GRID_SCALE) throw new RangeError(`a quadrant map plays only at grid scale ${OWN_VALUE_GRID_SCALE}`);
   const map = selectMap(seed, config.terrain!);
-  const board = generateQuadrantBoard(map, seed);
+  const board = yield* quadrantBoardSteps(map, seed);
   const { foodLayout: _seededLayout, ...rest } = config;
   return { board, config: { ...rest,
     colonyCap: map.colonyCap ?? config.colonyCap, matchTicks: map.matchTicks ?? config.matchTicks,
@@ -62,8 +66,9 @@ function fine(r: { x: number; y: number; width: number; height: number }, scale:
 
 /** Each colony's nest-pick box for a seed: the drawn board's start areas in fine tiles, in quadrant order. */
 export function quadrantStartBoxes(seed: number, config: SimConfig): StartBox[] {
-  const { config: drawnConfig, board } = drawn(seed, config);
-  return board.startAreas.map(area => fine(area, gridScaleOf(drawnConfig)));
+  const map = selectMap(seed, config.terrain!);
+  if (!map.quadrant) throw new RangeError(`${map.id}: not a quadrant map`);
+  return quadrantAreas(map.quadrant).map(area => fine(area, gridScaleOf(config)));
 }
 
 /** The sub-tile position of a reference tile's centre, nudged one sub-tile into the fine tile on its own side of
@@ -137,7 +142,16 @@ function startTiles(config: SimConfig, box: StartBox, centres: readonly { x: num
 
 /** A four-colony match at tick 0. Queued agents join through inputs on the first step. */
 export function createQuadrantMatch(seed: number, base: SimConfig): SimState {
-  const { config, board } = drawn(seed, base);
+  const steps = quadrantMatchSteps(seed, base);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+export function* quadrantMatchSteps(seed: number, base: SimConfig): Generator<void, SimState> {
+  const { config, board } = yield* drawn(seed, base);
+  yield;
   const scale = gridScaleOf(config), width = config.mapWidth, height = config.mapHeight;
   const terrain: Terrain = Object.freeze({ mapId: board.mapId, mapName: board.mapName,
     // Native water is laid exactly; reference water is doubled into fine tiles.
@@ -166,7 +180,7 @@ export function createQuadrantMatch(seed: number, base: SimConfig): SimState {
   const perColony = picks === undefined
     ? startTiles(config, boxes[0]!, [{ x: (nest.tx + 0.5) * scale - 0.5, y: (nest.ty + 0.5) * scale - 0.5 }], terrain).map(({ tx, ty }) =>
       [{ tx, ty }, { tx: width - 1 - tx, ty }, { tx, ty: height - 1 - ty }, { tx: width - 1 - tx, ty: height - 1 - ty }])
-    : transpose(boxes.map((box, colony) => startTiles(config, box, picks[colony]!.map(q => ({ x: q.tileX, y: q.tileY })), terrain)));
+    : pickedStartTiles(config, boxes, terrain);
   const ants: Ant[] = [];
   let nextAntId = 1;
   for (const images of perColony) images.forEach((tile, colony) => {
@@ -195,6 +209,12 @@ export function createQuadrantMatch(seed: number, base: SimConfig): SimState {
     nextMarkId: 1,
     earlyWinProgress: { leader: null, ticks: 0 },
   };
+}
+
+/** Picked nests replace only the initial positions; use the very same ordering on a reused board. */
+export function pickedStartTiles(config: SimConfig, boxes: readonly StartBox[], terrain: Terrain) {
+  return transpose(boxes.map((box, colony) => startTiles(config, box,
+    config.initialQueens![colony]!.map(q => ({ x: q.tileX, y: q.tileY })), terrain)));
 }
 
 /** Rows of columns: [colony][ant] becomes [ant][colony]. */

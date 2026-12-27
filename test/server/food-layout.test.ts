@@ -1,4 +1,5 @@
-import { readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readdirSync, rmSync } from "node:fs";
 import { get as httpGet } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Game } from "../../src/mcp/game.js";
@@ -78,6 +79,27 @@ describe("food-placement failures cannot escape the server's match-start boundar
     vi.advanceTimersByTime(100);
     expect(server.game.match?.result).not.toBeNull();
   });
+
+  it("propagates an unexpected held comparison error instead of retrying it as a food failure", () => {
+    // The deferred start has no caller to catch the error. Let it escape in a separate process.
+    const dataDir = tempDir();
+    try {
+      const result = spawnSync(process.execPath, ["--import", "./src/ts-resolve.mjs", "--input-type=module", "-e", `
+        import { startServer } from "./src/server.ts";
+        import { PUBLIC_CONFIG } from "./src/sim/config.ts";
+        import { playable } from "./test/playable.ts";
+        import { comparison, startComparisonMatch } from "./test/server/helpers.ts";
+        const server = await startServer({ port: 0, host: "127.0.0.1", dataDir: process.argv[1], ...comparison(0),
+          seed: 7001, simConfig: { ...playable(PUBLIC_CONFIG), initialQueens: [] } });
+        await startComparisonMatch(server, 0);
+      `, dataDir], { encoding: "utf8", timeout: 20_000 });
+      expect(result.stderr).not.toContain("start failed");
+      expect(result.stderr).toContain("Error: Initial queen layout requires queen rules and two nonempty teams");
+      expect(result.status).toBe(1);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it("retains the completed match when the next food layout is impossible", () => {
     const config = playable({ ...PUBLIC_CONFIG, matchTicks: 1, foodLayout: { ...PUBLIC_CONFIG.foodLayout! } });

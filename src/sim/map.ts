@@ -5,7 +5,7 @@ import { startBoxes, type StartBox } from "./startPlacement.js";
 import { generateFoodLayout, referenceFoodConfig } from "./foodLayout.js";
 import { gridScaleOf, scaledFoodPatch, scaledTileCentre, withGridScale } from "./gridScale.js";
 import { isQuadrantRotation, validateMapBoards } from "./mapBoard.js";
-import { createQuadrantMatch, quadrantConfigForMap } from "./quadrantMatch.js";
+import { pickedStartTiles, quadrantMatchSteps, quadrantConfigForMap, quadrantStartBoxes } from "./quadrantMatch.js";
 import { nextUint32 } from "./rng.js";
 import type { Ant, Caste, ColonyId, ColonyState, MatchStats, QueenState, SimState, Terrain, TileOwner } from "./types.js";
 
@@ -217,12 +217,22 @@ export function newStats(colonyCount: number): MatchStats {
 
 /** Create a match at tick 0. Queued agents join through inputs on the first step. */
 export function createMatch(seed: number, config: SimConfig = withGridScale(DEFAULT_CONFIG)): SimState {
+  const steps = matchSteps(seed, config);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** A server can give the event loop a turn between the independent parts of the draw. */
+export function* matchSteps(seed: number, config: SimConfig): Generator<void, SimState> {
   checkRulesGeneration(config);
-  if (isQuadrantRotation(config)) return createQuadrantMatch(seed, config);
+  if (isQuadrantRotation(config)) return yield* quadrantMatchSteps(seed, config);
   config = matchConfigForMap(seed, config);
   let terrain = createTerrain(seed, config);
   if (config.foodLayout !== undefined) config = { ...config,
     foodPatches: generateFoodLayout(config, seed, terrain === undefined ? undefined : passableMask(config, terrain)) };
+  yield;
   const tiles = config.mapWidth * config.mapHeight;
   const colonies = [0, 1].map((id): ColonyState => {
     const { tx, ty } = nestTile(config, id);
@@ -255,6 +265,7 @@ export function createMatch(seed: number, config: SimConfig = withGridScale(DEFA
   }
 
   // Keep the existing food and start layout intact; obstacles avoid both footprints.
+  yield;
   terrain = addRocks(seed, config, terrain, laid.food, ants);
   const state: SimState = {
     config,
@@ -308,17 +319,34 @@ export function startingQueens(template: QueenState, nests: readonly InitialQuee
   }));
 }
 
+/** Pick on a private copy of the window's unpicked board. No map or food draw depends on the picks. */
+export function withStartingQueens(board: SimState, config: SimConfig): SimState {
+  const state = { ...cloneState(board), config };
+  // Recreate the template with the finalized founding rules, just as in createMatch.
+  state.colonies = board.colonies.map(c => ({ ...c, ...newColony(config, c.id, c.queenX, c.queenY) }));
+  installInitialQueens(state);
+  return state;
+}
+
 /** Apply only after map generation: picks must never change the board they were made on. */
 function installInitialQueens(state: SimState): void {
   const { config } = state, layout = config.initialQueens!;
-  checkInitialQueens(config, state.terrain, state.food, startBoxes(config));
-  for (const colony of [0, 1] as const) {
+  const four = state.colonies.length === 4;
+  const boxes = four ? quadrantStartBoxes(state.seed, config) : startBoxes(config);
+  checkInitialQueens(config, state.terrain, state.food, boxes);
+  const positions = four ? pickedStartTiles(config, boxes, state.terrain!) : undefined;
+  for (const { id: colony } of state.colonies) {
     const before = state.colonies[colony], queens = startingQueens(before.queens![0], layout[colony]);
     state.colonies[colony] = { ...before, queens, queenX: queens[0].queenX, queenY: queens[0].queenY };
     // Preserve population, identities and offset pattern. Distribute the same ants
     // across starting nests; unlike map generation this consumes no random draws.
     let index = 0;
     for (const ant of state.ants) if (ant.colony === colony) {
+      if (positions) {
+        const tile = positions[index++]![colony]!;
+        ant.x = tileCentre(tile.tx); ant.y = tileCentre(tile.ty);
+        continue;
+      }
       const queen = queens[index++ % queens.length];
       const x = Math.max(0, Math.min(config.mapWidth * SUB - 1, queen.queenX + ant.x - before.queenX));
       const y = Math.max(0, Math.min(config.mapHeight * SUB - 1, queen.queenY + ant.y - before.queenY));

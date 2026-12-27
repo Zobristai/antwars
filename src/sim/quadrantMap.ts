@@ -154,7 +154,7 @@ function ground(q: Layout): Ground {
   for (const patch of q.foodPatches) for (const { tx, ty } of tileImages(q, patch.tileX, patch.tileY)) {
     for (const tile of diskTiles({ ...patch, tileX: tx, tileY: ty })) food[tile.ty * width + tile.tx] = 1;
   }
-  return { q, width, centre: centreOf(q), nests: tileImages(q, q.nestTileX, q.nestTileY), startAreas: rectImages(q, q.startArea), land, food,
+  return { q, width, centre: centreOf(q), nests: tileImages(q, q.nestTileX, q.nestTileY), startAreas: quadrantAreas(q), land, food,
     ...(q.nativeTemplates === undefined ? {} : { native: nativeGround(q, q.nativeTemplates) }) };
 }
 
@@ -327,14 +327,29 @@ function checkedLayout(map: MapDefinition): Layout {
   return q;
 }
 
+/** The four areas depend only on the selected map, never on its seeded rocks or centre food. */
+export function quadrantAreas(layout: QuadrantLayout): WaterRect[] {
+  return rectImages(layout, layout.startArea);
+}
+
 /** The board a quadrant map generates for a match seed. The same seed always gives the same board. */
 export function generateQuadrantBoard(map: MapDefinition, seed: number): QuadrantBoard {
+  const steps = quadrantBoardSteps(map, seed);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Leave the scheduler outside the sim. Validation and each group run in draw order. */
+export function* quadrantBoardSteps(map: MapDefinition, seed: number): Generator<void, QuadrantBoard> {
   const q = checkedLayout(map), g = ground(q);
   let rng = (seed ^ ROCK_SEED) >>> 0;
   const draw = (range: number): number => { const next = nextUint32(rng); rng = next.state; return next.value % range; };
   const rocks: Rock[] = [];
   const groups = ROCK_GROUPS.min + draw(ROCK_GROUPS.max - ROCK_GROUPS.min + 1);
   for (let group = 0; group < groups; group++) {
+    yield;
     const tiles = ROCK_RULES.minClusterTiles + draw(ROCK_RULES.maxClusterTiles - ROCK_RULES.minClusterTiles + 1);
     const horizontal = draw(2) === 0, appearance = draw(128);
     // The first group falls back to one tile, which validation proved fits; a later group that fits nowhere is left out.
@@ -360,7 +375,7 @@ export function generateQuadrantBoard(map: MapDefinition, seed: number): Quadran
     tileY: centre.y + radius + drawCentre(centre.height - 2 * radius), radius, perTile }));
   return {
     mapId: map.id, mapName: map.name, width: q.referenceWidth, height: q.referenceHeight, centre,
-    nests: g.nests, startAreas: rectImages(q, q.startArea),
+    nests: g.nests, startAreas: quadrantAreas(q),
     water: q.waterTemplates.flatMap(r => rectImages(q, r)),
     ...(q.nativeTemplates === undefined ? {} : { nativeWater: q.nativeTemplates.flatMap(r => nativeImages(q, r)) }),
     quadrantFood: q.foodPatches.flatMap(p => tileImages(q, p.tileX, p.tileY).map(({ tx, ty }) => ({ ...p, tileX: tx, tileY: ty }))),
