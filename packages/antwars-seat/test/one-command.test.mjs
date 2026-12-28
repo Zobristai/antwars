@@ -182,6 +182,8 @@ describe.runIf(linux)("no game command from a shell command that runs a sleep (r
     { name: "a loop", script: `for i in 1 2; do ${ORDER("$i")}; sleep 0.1; done`, refused: 2 },
     { name: "a background job", script: `(sleep 0.1; ${ORDER(1)}) & wait`, refused: 1 },
     { name: "bash -c", script: `bash -c "sleep 0.1; ${ORDER(1)}"`, refused: 1 },
+    { name: "timeout with a signal", script: `timeout -s TERM 5 sleep 0.1; ${ORDER(1)}`, refused: 1 },
+    { name: "a substitution in an unquoted heredoc", script: `cat <<E\n$(sleep 0.1)\nE\n${ORDER(1)}`, refused: 1 },
     { name: "observe and a sleep first", script: `$S observe > o.txt; sleep 0.1; ${ORDER(1)}`, refused: 1 },
   ])("$name: nothing is sent, and the seat is told why; the same game command on its own is then sent", async ({ script, refused }) => {
     const s = await joinedSeat();
@@ -213,10 +215,11 @@ describe.runIf(linux)("no game command from a shell command that runs a sleep (r
     expect(s.fake.orders()).toEqual([{ ants: [1] }]);
   }, 30_000);
 
-  it("a game command beside the word sleep in its intent, an echo, a comment and a notes heredoc is sent", async () => {
+  it("a game command beside the word sleep in its intent, an echo, a comment, a notes heredoc and printed code is sent", async () => {
     const s = await joinedSeat();
     const run = await s.shell(whole(`$S order --json '{"ants":[1],"intent":"hold; sleep 5"}' # sleep 5
 echo "sent; sleep 5 next" >> notes.md
+node -e 'console.log("sleep(5)")'
 cat >> notes.md <<'E'
 sleep 5 isn't allowed
 E`));

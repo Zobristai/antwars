@@ -358,15 +358,16 @@ command are part of that command.
 
 A game command started by a shell command that also runs a `sleep`, before or
 after it, is refused the same way, and the reason says to send it on its own.
-That covers a `sleep` in a chain, loop, group or `$(...)`, behind a command such
-as `nohup` or `timeout`, in the text of a `bash -c`, and a `sleep(` in code given
-to `python -c` or `node -e`. The word alone does not count: an order's intent, a
-comment, an `echo` or a heredoc written to a notes file may say "sleep". A
-`sleep` in a shell command that sends no game command is not affected, and nor
-is `observe --wait`. The rule on `sleep` applies whether or not the harness
-refuses: it reads only the text its shell was started with, so it does not see a
-`sleep` inside a script file, one typed into a long-lived shell, or one before a
-game command that is the last command of a plain `bash -c`, which bash replaces
+That covers a `sleep` in a chain, loop, group or `$(...)`, behind a command
+such as `nohup` or `timeout`, in the text of a `bash -c`, and a `sleep(` in
+code given to `python -c` or `node -e`. The word alone does not count: an
+order's intent, a comment, an `echo`, a string printed by code or a heredoc
+written to a notes file may say "sleep". A `sleep` in a shell command that
+sends no game command is not affected, and nor is `observe --wait`. The rule on
+`sleep` applies whether or not the harness refuses: it reads only the text its
+shell was started with, so it does not see a `sleep` inside a script file or
+text piped to a shell, one typed into a long-lived shell, or one before a game
+command that is the last command of a plain `bash -c`, which bash replaces
 itself with.
 
 The harness tells shell commands apart by their process session, read from

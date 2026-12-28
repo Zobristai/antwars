@@ -20,7 +20,7 @@
 // A shell command that runs a sleep, before or after its game command, gets no
 // game command: it is refused before any record is made. The text comes from
 // the session leader's own command line (see shell-sleep.mjs for what counts).
-// A sleep that is not in that text is not seen: one inside a script file, one
+// A sleep that is not in that text is not seen: one inside a script file or text piped to a shell, one
 // typed into a long-lived shell, or one in a shell that has since replaced
 // itself with the last command of its text (bash -c 'sleep 5; <command>').
 //

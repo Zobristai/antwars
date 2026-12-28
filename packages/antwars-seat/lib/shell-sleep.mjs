@@ -5,18 +5,37 @@
 //
 // This reads the text far enough to find each simple command's words. It
 // expands nothing, so a command name held in a variable is not seen, and
-// neither is what a script file runs.
+// neither is what a script file, or text piped to a shell, runs.
 
 /** Words that may stand before a command's name. */
-const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "{", "!"]);
-/** Commands that run the command given as their arguments. */
-const RUNNERS = new Set(["builtin", "command", "env", "exec", "nice", "nohup", "setsid", "stdbuf", "sudo", "time", "timeout", "xargs"]);
+const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "coproc", "{", "!"]);
+/** Commands that run the command given as their arguments, each with its options whose value is the next word. */
+const NO_VALUES = /^$/;
+const RUNNERS = new Map([
+  ["builtin", NO_VALUES],
+  ["command", NO_VALUES],
+  ["env", /^(?:-\w*[uC]|--unset|--chdir)$/],
+  ["exec", /^-\w*a$/],
+  ["nice", /^(?:-n|--adjustment)$/],
+  ["nohup", NO_VALUES],
+  ["setsid", NO_VALUES],
+  ["stdbuf", /^(?:-[ioe]|--input|--output|--error)$/],
+  ["sudo", /^(?:-\w*[CDghpRTUu]|--(?:chdir|chroot|close-from|command-timeout|group|host|other-user|prompt|user))$/],
+  ["time", /^(?:-\w*[fo]|--format|--output)$/],
+  ["timeout", /^(?:-\w*[ks]|--kill-after|--signal)$/],
+  ["xargs", /^(?:-\w*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-chars|max-procs))$/],
+]);
 const SHELL = /^(?:ba|da|k|z)?sh$/;
 const SCRIPTING = /^(?:node|perl|python[\d.]*|ruby)$/;
 const ASSIGNMENT = /^\w+\+?=/;
+/** The strings and comments of scripting code, which only hold text. Node comments start with //, the others' with #. */
+const STRING = /"""[^]*?"""|'''[^]*?'''|"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'/.source;
+const NODE_TEXT = new RegExp(`${STRING}|\`(?:[^\`\\\\]|\\\\[^])*\`|//[^\\n]*|/\\*[^]*?\\*/`, "g");
+const OTHER_TEXT = new RegExp(`${STRING}|#[^\\n]*`, "g");
 
-/** Whether one simple command, given as its words and any heredoc it reads, runs a sleep. */
+/** Whether one simple command, given as its words and any heredoc or here-string it reads, runs a sleep. */
 export function commandSleeps(words, heredoc = "") {
+  if (words[0] === "function") return commandSleeps(words.slice(2));
   const at = words.findIndex((word) => !KEYWORDS.has(word) && !ASSIGNMENT.test(word));
   if (at < 0) return false;
   const name = words[at].slice(words[at].lastIndexOf("/") + 1);
@@ -27,18 +46,25 @@ export function commandSleeps(words, heredoc = "") {
     if (i >= 0) return args[i + 1] ?? "";
     return args.every((arg) => arg.startsWith("-")) ? heredoc : "";
   };
-  if (name === "sleep") return true;
-  if (name === "eval") return textSleeps(args.join(" "));
+  if (name === "sleep") return args.length > 0;
+  if (name === "eval" || name === "trap") return textSleeps(args.join(" "));
   if (SHELL.test(name)) return textSleeps(code(/^-\w*c$/));
-  if (SCRIPTING.test(name)) return /\bsleep\s*\(/.test(code(/^-\w*[ce]$/));
-  if (!RUNNERS.has(name)) return false;
-  // Skip the runner's own options and numbers (timeout 5, nice -n 5) to the command it runs.
-  const run = args.findIndex((arg) => !/^[-\d]/.test(arg));
-  return run >= 0 && commandSleeps(args.slice(run), heredoc);
+  if (SCRIPTING.test(name)) return /\bsleep\s*\(/.test(code(/^-\w*[ce]$/).replace(name === "node" ? NODE_TEXT : OTHER_TEXT, '""'));
+  const takesValue = RUNNERS.get(name);
+  if (!takesValue) return false;
+  // Skip the runner's own options, and timeout's duration, to the command it runs.
+  let run = 0;
+  while (args[run]?.startsWith("-")) run += takesValue.test(args[run]) ? 2 : 1;
+  if (name === "timeout") run += 1;
+  // xargs adds the arguments it reads.
+  return commandSleeps(name === "xargs" ? [...args.slice(run), "-"] : args.slice(run), heredoc);
 }
 
-/** Whether shell text runs a sleep, anywhere in it. */
-export function textSleeps(text) {
+/**
+ * Whether shell text runs a sleep, anywhere in it. With expandOnly the text is an unquoted
+ * heredoc's: only its $(...) and `...` run.
+ */
+export function textSleeps(text, { expandOnly = false } = {}) {
   let pos = 0;
   let found = false;
   const heredocs = []; // Opened on the current line; their bodies start on the next.
@@ -52,9 +78,12 @@ export function textSleeps(text) {
   };
 
   /** One character of a word, or one escape, $(...) or `...`, which are read as commands. */
-  const character = () => {
+  const character = (quoted = false) => {
     let match = take(/\\([^])/y);
-    if (match) return match[1] === "\n" ? "" : match[1];
+    if (match) {
+      if (match[1] === "\n") return "";
+      return quoted && !/["\\$`]/.test(match[1]) ? match[0] : match[1];
+    }
     if (take(/\$\(\([^]*?\)\)/y)) return "0"; // Arithmetic.
     if (take(/\$\(/y)) {
       commands(")");
@@ -74,20 +103,21 @@ export function textSleeps(text) {
     if (single) return single[1];
     if (!take(/"/y)) return character();
     let quoted = "";
-    while (pos < text.length && text[pos] !== '"') quoted += character();
+    while (pos < text.length && text[pos] !== '"') quoted += character(true);
     pos += 1;
     return quoted;
   };
 
   const readHeredocs = () => {
-    for (const { words, end, tabs } of heredocs.splice(0)) {
+    for (const { words, end, tabs, literal } of heredocs.splice(0)) {
       const body = [];
       while (pos < text.length) {
         const line = take(/([^\n]*)\n?/y)[1];
         if ((tabs ? line.replace(/^\t+/, "") : line) === end) break;
         body.push(line);
       }
-      found ||= commandSleeps(words, body.join("\n"));
+      const heredoc = body.join("\n");
+      found ||= commandSleeps(words, heredoc) || (!literal && textSleeps(heredoc, { expandOnly: true }));
     }
   };
 
@@ -95,18 +125,21 @@ export function textSleeps(text) {
   const commands = (close) => {
     let words = [];
     let word = null;
-    let redirect = false; // The next word is a redirection's target, not one of the command's words.
+    let input = ""; // A here-string.
+    let redirect = null; // The redirection whose target is the next word, which is not one of the command's words.
     const endWord = () => {
       if (word === null) return;
-      if (!redirect) words.push(word);
-      redirect = false;
+      if (redirect === null) words.push(word);
+      else if (redirect === "<<<") input = word;
+      redirect = null;
       word = null;
     };
     const endCommand = () => {
       endWord();
-      redirect = false;
-      found ||= commandSleeps(words);
+      redirect = null;
+      found ||= commandSleeps(words, input);
       words = [];
+      input = "";
     };
     while (pos < text.length && text[pos] !== close) {
       let match;
@@ -116,13 +149,13 @@ export function textSleeps(text) {
         endCommand();
         readHeredocs();
       } else if (word === null && take(/#[^\n]*/y)) continue;
-      else if ((match = take(/<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"]+))/y))) {
+      else if ((match = take(/<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([^\s;&|<>()'"]+))/y))) {
         endWord();
-        heredocs.push({ words, end: match[2] ?? match[3] ?? match[4], tabs: match[1] !== "" });
-      } else if (take(/&>>?|[<>]+[&|]?/y)) {
+        heredocs.push({ words, end: match[2] ?? match[3] ?? match[5], tabs: match[1] !== "", literal: match[4] !== "" });
+      } else if ((match = take(/&>>?|[<>]+[&|]?/y))) {
         if (/^\d+$/.test(word ?? "")) word = null; // The 2 of 2>file.
         endWord();
-        redirect = true;
+        redirect = match[0];
       } else if (take(/\(\([^]*?\)\)/y)) endWord(); // Arithmetic.
       else if (take(/\(/y)) {
         endCommand();
@@ -134,6 +167,7 @@ export function textSleeps(text) {
     endCommand();
   };
 
-  commands(null);
+  if (expandOnly) while (pos < text.length) character(true);
+  else commands(null);
   return found;
 }
