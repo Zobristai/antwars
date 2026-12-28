@@ -59,6 +59,9 @@ const RUNS = [
   ["after a comment with an apostrophe", `# don't wait\nsleep 5; ${ORDER}`],
   ["after a notes heredoc with an apostrophe", `cat >> notes.md <<'E'\ndon't attack\nE\nsleep 5; ${ORDER}`],
   ["a substitution in arithmetic", `n=$(( $(sleep 5; echo 2) + 1 )); ${ORDER}`],
+  ["a substitution in a default value", `x=\${n:-$(sleep 5)}; ${ORDER}`],
+  ["a substitution in a test", `[[ -n $x && -n $(sleep 5) ]]; ${ORDER}`],
+  ["after a test, and a braced duration", `if [[ -n $n ]]; then sleep \${n}; fi; ${ORDER}`],
   ["after arithmetic", `n=$((1<<2)); sleep $n; ${ORDER}`],
 ];
 
@@ -77,6 +80,9 @@ const DOES_NOT_RUN = [
   ["a here-string that is only data", `cat <<< 'sleep 5' >> notes.md; ${ORDER}`],
   ["code in another language, which is not read", `python3 -c 'print("sleep(5)")'; node -e 'console.log(/sleep(5)/)'; ${ORDER}`],
   ["a lookup of the command", `command -v sleep; ${ORDER}`],
+  ["a lookup of several commands", `command -v sleep bash; command -pV sleep bash; ${ORDER}`],
+  ["a test", `[[ $x =~ (sleep 5) || sleep ]]; ${ORDER}`],
+  ["a default value", `echo \${x:-;sleep 5}; ${ORDER}`],
   ["an array's items", `steps=(sleep 5); ${ORDER}`],
   ["a case pattern", `case $x in wait) :;; sleep) :;; esac; ${ORDER}`],
   ["a comment", `${ORDER} # then sleep 5`],

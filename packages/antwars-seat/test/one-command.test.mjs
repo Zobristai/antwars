@@ -216,11 +216,12 @@ describe.runIf(linux)("no game command from a shell command that runs a sleep (r
     expect(s.fake.orders()).toEqual([{ ants: [1] }]);
   }, 30_000);
 
-  it("a game command beside the word sleep in its intent, an echo, a comment, a notes heredoc and printed code is sent", async () => {
+  it("a game command beside the word sleep in its intent, an echo, a comment, a notes heredoc, printed code and a lookup is sent", async () => {
     const s = await joinedSeat();
     const run = await s.shell(whole(`$S order --json '{"ants":[1],"intent":"hold; sleep 5"}' # sleep 5
 echo "sent; sleep 5 next" >> notes.md
 node -e 'console.log("sleep(5)")'
+command -v sleep bash
 cat >> notes.md <<'E'
 sleep 5 isn't allowed
 E`));

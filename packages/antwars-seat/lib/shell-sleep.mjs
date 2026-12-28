@@ -72,6 +72,7 @@ export function commandSleeps(words, heredoc = "") {
   if (!takesValue) return false;
   // Skip the runner's own options, and timeout's duration, to the command it runs.
   let run = countOptions(args, takesValue);
+  if (name === "command" && args.slice(0, run).some((arg) => /^-\w*[vV]/.test(arg))) return false; // Only looks names up.
   const split = name === "env" ? args.slice(0, run).findIndex((arg) => SPLIT_STRING.test(arg)) : -1;
   if (split >= 0) {
     const [, joined] = SPLIT_STRING.exec(args[split]);
@@ -85,7 +86,7 @@ export function commandSleeps(words, heredoc = "") {
 
 /**
  * Whether shell text runs a sleep, anywhere in it. With expandOnly the text is an unquoted
- * heredoc's or arithmetic: only its $(...) and `...` run.
+ * heredoc's, arithmetic, a ${...} or a [[ test ]]: only its $(...) and `...` run.
  */
 export function textSleeps(text, { expandOnly = false } = {}) {
   let pos = 0;
@@ -100,7 +101,8 @@ export function textSleeps(text, { expandOnly = false } = {}) {
     return match;
   };
 
-  const arithmetic = (pattern) => {
+  /** Moves past text that is not commands, such as arithmetic, whose substitutions still run. */
+  const expansion = (pattern) => {
     const match = take(pattern);
     if (match) found ||= textSleeps(match[1], { expandOnly: true });
     return match;
@@ -113,7 +115,7 @@ export function textSleeps(text, { expandOnly = false } = {}) {
       if (match[1] === "\n") return "";
       return quoted && !/["\\$`]/.test(match[1]) ? match[0] : match[1];
     }
-    if (arithmetic(/\$\(\(([^]*?)\)\)/y)) return "0";
+    if (expansion(/\$\(\(([^]*?)\)\)/y) || expansion(/\$\{([^{}]*)\}/y)) return "$";
     if (take(/\$\(/y)) {
       commands(")");
       return "$";
@@ -178,6 +180,7 @@ export function textSleeps(text, { expandOnly = false } = {}) {
         endCommand();
         readHeredocs();
       } else if (word === null && take(/#[^\n]*/y)) continue;
+      else if (word === null && expansion(/\[\[\s([^]*?)\s\]\]/y)) continue;
       else if ((match = take(/<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([^\s;&|<>()'"]+))/y))) {
         endWord();
         heredocs.push({ words, end: match[2] ?? match[3] ?? match[5], tabs: match[1] !== "", literal: match[4] !== "" });
@@ -185,7 +188,7 @@ export function textSleeps(text, { expandOnly = false } = {}) {
         if (/^\d+$/.test(word ?? "")) word = null; // The 2 of 2>file.
         endWord();
         redirect = match[0];
-      } else if (arithmetic(/\(\(([^]*?)\)\)/y)) endWord();
+      } else if (expansion(/\(\(([^]*?)\)\)/y)) endWord();
       else if (take(/\(/y)) {
         const items = /^\w+\+?=$/.test(word ?? "");
         endCommand();
