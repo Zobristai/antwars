@@ -1,7 +1,10 @@
-// Says whether a shell command runs a sleep. Only a sleep that would run
-// counts: seats write free text beside their game commands (an order's intent,
-// a line added to a notes file), so the word alone, in quoted text, a comment,
-// an argument or a heredoc written to a file, is not a sleep.
+// Says whether a shell command runs a sleep. Only a sleep in a command
+// position counts: seats write free text beside their game commands (an
+// order's intent, a line added to a notes file), so the word alone, in quoted
+// text, a comment, an argument or a heredoc written to a file, is not a sleep.
+// A sleep in a branch (after if, || or &&) counts whether or not the branch is
+// taken: the text does not say, and one after the game command is not yet
+// decided.
 //
 // This reads the text far enough to find each simple command's words. It
 // expands nothing, so a command name held in a variable is not seen, and
@@ -26,6 +29,8 @@ const RUNNERS = new Map([
   ["timeout", /^(?:-\w*[ks]|--kill-after|--signal)$/],
   ["xargs", /^(?:-\w*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-chars|max-procs))$/],
 ]);
+/** env's option whose value is itself split into options and a command. */
+const SPLIT_STRING = /^(?:-[0iv]*S|--split-string(?:=|$))([^]*)$/;
 const SHELL = /^(?:ba|da|k|z)?sh$/;
 const ASSIGNMENT = /^\w+\+?=/;
 
@@ -48,7 +53,11 @@ export function commandSleeps(words, heredoc = "") {
   if (!takesValue) return false;
   // Skip the runner's own options, and timeout's duration, to the command it runs.
   let run = 0;
-  while (args[run]?.startsWith("-")) run += takesValue.test(args[run]) ? 2 : 1;
+  while (args[run]?.startsWith("-")) {
+    const split = name === "env" && SPLIT_STRING.exec(args[run]);
+    if (split) return commandSleeps(["env", ...`${split[1]} ${args.slice(run + 1).join(" ")}`.trim().split(/\s+/)], heredoc);
+    run += takesValue.test(args[run]) ? 2 : 1;
+  }
   if (name === "timeout") run += 1;
   // xargs adds the arguments it reads.
   return commandSleeps(name === "xargs" ? [...args.slice(run), "-"] : args.slice(run), heredoc);

@@ -1,5 +1,5 @@
-// Which shell texts run a sleep. Only a sleep that would run counts, never the
-// word in free text a seat writes beside its game command.
+// Which shell texts run a sleep. Only a sleep in a command position counts,
+// never the word in free text a seat writes beside its game command.
 import { describe, expect, it } from "vitest";
 import { commandSleeps, textSleeps } from "../lib/shell-sleep.mjs";
 
@@ -11,6 +11,7 @@ const RUNS = [
   ["before, ;, with a pipe", `sleep 6; $S found_queen --json '{"tileX":124,"tileY":50}' 2>&1 | head -c 500`],
   ["on its own line", `${ORDER}\nsleep 5\n`],
   ["after ||", `${ORDER} || sleep 5`],
+  ["in a branch that may not be taken", `if [ -f x ]; then sleep 5; fi; ${ORDER}`],
   ["in the background", `sleep 5 & ${ORDER}`],
   ["no spaces", `${ORDER};sleep 5`],
   ["by path", `/bin/sleep 5; ${ORDER}`],
@@ -38,6 +39,9 @@ const RUNS = [
   ["timeout with long options and a variable", `timeout --kill-after 1 --signal=TERM "$t" sleep 5; ${ORDER}`],
   ["xargs", `echo 5 | xargs -n 1 sleep; ${ORDER}`],
   ["nohup, env and nice", `nohup env A=1 nice -n 5 sleep 5; ${ORDER}`],
+  ["env with a split string", `env -S 'sleep 5'; ${ORDER}`],
+  ["env with a joined split string of options", `env -iS'-u X A=1 sleep' 5; ${ORDER}`],
+  ["env with a long split string", `env --split-string='sleep 5'; ${ORDER}`],
   ["time", `time sleep 5; ${ORDER}`],
   ["bash -c", `bash -c "sleep 5; $S order"`],
   ["sh -lc, nested quotes", `sh -lc 'bash -c "sleep 5"'; ${ORDER}`],
@@ -73,6 +77,7 @@ const DOES_NOT_RUN = [
   ["a search for the word", `grep sleep notes.md; ${ORDER}`],
   ["a file named sleep", `cat < sleep; ${ORDER} > sleep`],
   ["other names that hold the word", `sleepy 5; nosleep 5; sleep.sh; ${ORDER}`],
+  ["env with a split string on a game command", `env -S 'A=1 $S' order --intent sleep; ${ORDER}`],
   ["timeout on a game command", `timeout 20 ${ORDER}`],
   ["timeout on a game command whose intent is the word", `timeout 20 $S order --intent sleep`],
   ["wait", `$S observe & wait; ${ORDER}`],

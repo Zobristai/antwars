@@ -359,9 +359,11 @@ command are part of that command.
 A game command started by a shell command that also runs a `sleep`, before or
 after it, is refused the same way, and the reason says to send it on its own.
 That covers a `sleep` in a chain, loop, group or `$(...)`, behind a command
-such as `nohup` or `timeout`, and in the text of a `bash -c`. The word alone
-does not count: an order's intent, a comment, an `echo` or a heredoc written to
-a notes file may say "sleep". A `sleep` in a shell command that sends no game
+such as `nohup`, `env` or `timeout`, and in the text of a `bash -c`. A `sleep`
+in a branch, such as after `||` or `then`, counts whether or not the shell
+takes that branch: the harness cannot tell from the text. The word alone does
+not count: an order's intent, a comment, an `echo` or a heredoc written to a
+notes file may say "sleep". A `sleep` in a shell command that sends no game
 command is not affected, and nor is `observe --wait`. The rule on `sleep`
 applies whether or not the harness refuses: it reads only the text its shell
 was started with, so it does not see a `sleep` inside a script file, in Python,
