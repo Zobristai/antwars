@@ -183,7 +183,7 @@ describe.runIf(linux)("no game command from a shell command that runs a sleep (r
     { name: "a background job", script: `(sleep 0.1; ${ORDER(1)}) & wait`, refused: 1 },
     { name: "bash -c", script: `bash -c "sleep 0.1; ${ORDER(1)}"`, refused: 1 },
     { name: "timeout with a signal", script: `timeout -s TERM 5 sleep 0.1; ${ORDER(1)}`, refused: 1 },
-    { name: "env with a split string", script: `env -S 'sleep 0.1'; ${ORDER(1)}`, refused: 1 },
+    { name: "env with a split string", script: `env -S 'bash -c "sleep 0.1"'; ${ORDER(1)}`, refused: 1 },
     { name: "a substitution in an unquoted heredoc", script: `cat <<E\n$(sleep 0.1)\nE\n${ORDER(1)}`, refused: 1 },
     { name: "observe and a sleep first", script: `$S observe > o.txt; sleep 0.1; ${ORDER(1)}`, refused: 1 },
   ])("$name: nothing is sent, and the seat is told why; the same game command on its own is then sent", async ({ script, refused }) => {

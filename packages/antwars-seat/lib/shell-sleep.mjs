@@ -18,7 +18,7 @@ const NO_VALUES = /^$/;
 const RUNNERS = new Map([
   ["builtin", NO_VALUES],
   ["command", NO_VALUES],
-  ["env", /^(?:-\w*[uC]|--unset|--chdir)$/],
+  ["env", /^(?:-\w*[auC]|--argv0|--unset|--chdir)$/],
   ["exec", /^-\w*a$/],
   ["nice", /^(?:-n|--adjustment)$/],
   ["nohup", NO_VALUES],
@@ -31,8 +31,26 @@ const RUNNERS = new Map([
 ]);
 /** env's option whose value is itself split into options and a command. */
 const SPLIT_STRING = /^(?:-[0iv]*S|--split-string(?:=|$))([^]*)$/;
+const SPLIT_ESCAPES = { _: " ", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
 const SHELL = /^(?:ba|da|k|z)?sh$/;
+const SHELL_VALUES = /^(?:[-+]\w*[oO]|--rcfile|--init-file)$/;
 const ASSIGNMENT = /^\w+\+?=/;
+
+/** How many words of args are options, or values of the options takesValue matches. */
+function countOptions(args, takesValue) {
+  let count = 0;
+  while (/^[-+]/.test(args[count] ?? "")) count += takesValue.test(args[count]) ? 2 : 1;
+  return count;
+}
+
+/** The words env splits a string into: it has quotes, escapes and a comment, but no shell operators. */
+function splitString(text) {
+  const pieces = text.match(/\\_|#[^]*|(?:'(?:\\[^]|[^'\\])*'|"(?:\\[^]|[^"\\])*"|\\[^_]|[^\s'"\\])+/g) ?? [];
+  const words = pieces.filter((piece) => !/^(?:\\_|#)/.test(piece)); // Not a separator or the comment.
+  const unescape = (part) => part.replace(/\\([^])/g, (_, char) => SPLIT_ESCAPES[char] ?? char);
+  return words.map((word) => word.replace(/'((?:\\[^]|[^'\\])*)'|"((?:\\[^]|[^"\\])*)"|\\[^]/g, (part, single, double) =>
+    single?.replace(/\\(['\\])/g, "$1") ?? unescape(double ?? part)));
+}
 
 /** Whether one simple command, given as its words and any heredoc or here-string it reads, runs a sleep. */
 export function commandSleeps(words, heredoc = "") {
@@ -42,21 +60,23 @@ export function commandSleeps(words, heredoc = "") {
   const name = words[at].slice(words[at].lastIndexOf("/") + 1);
   const args = words.slice(at + 1);
   if (name === "sleep") return args.length > 0;
-  if (name === "eval" || name === "trap") return textSleeps(args.join(" "));
+  if (name === "eval" || name === "trap") return textSleeps(args.slice(args[0] === "--" ? 1 : 0).join(" "));
   if (SHELL.test(name)) {
-    const flag = args.findIndex((arg) => /^-\w*c$/.test(arg));
-    if (flag >= 0) return textSleeps(args[flag + 1] ?? "");
-    // With no script file named, a shell runs what it reads.
-    return args.every((arg) => arg.startsWith("-")) && textSleeps(heredoc);
+    const operand = countOptions(args, SHELL_VALUES);
+    const has = (option) => args.slice(0, operand).some((arg) => option.test(arg));
+    if (has(/^-\w*c/)) return textSleeps(args[operand] ?? "");
+    // With no script file named, or with -s, a shell runs what it reads.
+    return (operand >= args.length || has(/^-\w*s/)) && textSleeps(heredoc);
   }
   const takesValue = RUNNERS.get(name);
   if (!takesValue) return false;
   // Skip the runner's own options, and timeout's duration, to the command it runs.
-  let run = 0;
-  while (args[run]?.startsWith("-")) {
-    const split = name === "env" && SPLIT_STRING.exec(args[run]);
-    if (split) return commandSleeps(["env", ...`${split[1]} ${args.slice(run + 1).join(" ")}`.trim().split(/\s+/)], heredoc);
-    run += takesValue.test(args[run]) ? 2 : 1;
+  let run = countOptions(args, takesValue);
+  const split = name === "env" ? args.slice(0, run).findIndex((arg) => SPLIT_STRING.test(arg)) : -1;
+  if (split >= 0) {
+    const [, joined] = SPLIT_STRING.exec(args[split]);
+    const rest = args.slice(split + 1);
+    return commandSleeps(["env", ...splitString(joined || (rest.shift() ?? "")), ...rest], heredoc);
   }
   if (name === "timeout") run += 1;
   // xargs adds the arguments it reads.
