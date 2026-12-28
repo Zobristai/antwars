@@ -1,49 +1,61 @@
 {
  "matches": [
   {
-   "id": "2026-12-20T01-41-17-733Z-238763642916170",
-   "startedAt": "2026-12-20T01:41:17.733Z",
-   "endedAt": "2026-12-20T02:11:17.742Z",
-   "simulationEndedAt": "2026-12-20T02:11:17.733Z",
-   "winner": 3,
+   "id": "2026-12-22T03-10-23-924Z-9924799745328",
+   "startedAt": "2026-12-22T03:10:23.924Z",
+   "endedAt": "2026-12-22T03:40:23.943Z",
+   "simulationEndedAt": "2026-12-22T03:40:23.924Z",
+   "winner": 0,
    "reason": "time_up",
    "decidedBy": "queen_kills",
    "seats": [
     {
      "seat": 0,
      "colony": 3,
-     "modelLabel": "antigravity/gemini-4-hydrogen",
-     "thinkingLevel": "high",
-     "serviceTier": null,
-     "handle": "antwars/gemini-4-hydrogen-high",
-     "startRating": null
-    },
-    {
-     "seat": 1,
-     "colony": 2,
-     "modelLabel": "zai/glm-5.4",
-     "thinkingLevel": "max",
-     "serviceTier": null,
-     "handle": "antwars/glm-5-4-max",
-     "startRating": null
-    },
-    {
-     "seat": 2,
-     "colony": 1,
      "modelLabel": "antigravity/gemini-4-neon",
      "thinkingLevel": "high",
      "serviceTier": null,
      "handle": "antwars/gemini-4-neon-high",
-     "startRating": null
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
-     "seat": 3,
+     "seat": 1,
      "colony": 0,
      "modelLabel": "kimi-coding/k3.1-pro-highspeed",
      "thinkingLevel": "high",
      "serviceTier": null,
      "handle": "antwars/k3-1-pro-highspeed",
-     "startRating": null
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 2,
+     "colony": 2,
+     "modelLabel": "antigravity/gemini-4-hydrogen",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-4-hydrogen-high",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 3,
+     "colony": 1,
+     "modelLabel": "zai/glm-5.4",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/glm-5-4-max",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
@@ -81,7 +93,10 @@
       "rating": 1943.6702325587512,
       "rd": 116.4222235867523,
       "ratedMatches": 20
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 1,
@@ -94,7 +109,10 @@
       "rating": 1949.4594566027542,
       "rd": 117.36306821850928,
       "ratedMatches": 28
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
@@ -108,6 +126,79 @@
    "harnessPhase": {
     "phase": "from round 31 onward",
     "possibleEffortMismatch": false
+   }
+  },
+  {
+   "id": "2026-12-23T01-03-04-847Z-86443418941829",
+   "startedAt": "2026-12-23T01:03:04.847Z",
+   "endedAt": "2026-12-23T01:33:04.865Z",
+   "simulationEndedAt": "2026-12-23T01:33:04.847Z",
+   "winner": 2,
+   "reason": "time_up",
+   "decidedBy": "queen_kills",
+   "seats": [
+    {
+     "seat": 0,
+     "colony": 3,
+     "modelLabel": "antigravity/gemini-4-hydrogen",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-4-hydrogen-high",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 1,
+     "colony": 0,
+     "modelLabel": "kimi-coding/k3.1-pro-highspeed",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/k3-1-pro-highspeed",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 2,
+     "colony": 2,
+     "modelLabel": "zai/glm-5.4",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/glm-5-4-max",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 3,
+     "colony": 1,
+     "modelLabel": "antigravity/gemini-4-neon",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-4-neon-high",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    }
+   ],
+   "status": "complete",
+   "unavailable": [],
+   "rated": true,
+   "modelIndex": false,
+   "colonyNames": [
+    "Very Large Colony",
+    "Lake Hodges Colony",
+    "Sweetwater Colony",
+    "Lake Skinner Colony"
+   ],
+   "matchType": {
+    "kind": "quadrants",
+    "size": 1
    }
   },
   {
@@ -130,7 +221,10 @@
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 1,
@@ -143,7 +237,10 @@
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 2,
@@ -156,7 +253,10 @@
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 3,
@@ -169,7 +269,10 @@
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 4,
@@ -182,7 +285,10 @@
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 5,
@@ -195,7 +301,10 @@
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
@@ -212,10 +321,65 @@
    }
   },
   {
-   "id": "2026-11-22T00-19-26-931Z-279062690678316",
-   "startedAt": "2026-11-22T00:19:26.931Z",
-   "endedAt": "2026-11-22T00:45:08.554Z",
-   "simulationEndedAt": "2026-11-22T00:45:08.631Z",
+   "id": "2026-12-27T21-25-32-683Z-144875249227870",
+   "startedAt": "2026-12-27T21:25:32.683Z",
+   "endedAt": "2026-12-27T21:44:07.002Z",
+   "simulationEndedAt": "2026-12-27T21:44:07.083Z",
+   "winner": 1,
+   "reason": "queens_killed",
+   "decidedBy": "queens_killed",
+   "seats": [
+    {
+     "seat": 0,
+     "colony": 1,
+     "modelLabel": "antigravity/gemini-4-neon",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-4-neon-high",
+     "startRating": {
+      "rating": 1886.6971248779882,
+      "rd": 103.02159662469784,
+      "ratedMatches": 27
+     },
+     "clientName": "antwars-seat",
+     "clientVersion": "1.3.1",
+     "clientInfoSource": "client-declared, not verified"
+    },
+    {
+     "seat": 1,
+     "colony": 0,
+     "modelLabel": "antigravity/gemini-helium",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-helium-high",
+     "startRating": {
+      "rating": 1500,
+      "rd": 350,
+      "ratedMatches": 0
+     },
+     "clientName": "antwars-seat",
+     "clientVersion": "1.3.1",
+     "clientInfoSource": "client-declared, not verified"
+    }
+   ],
+   "status": "complete",
+   "unavailable": [],
+   "rated": true,
+   "modelIndex": true,
+   "matchType": {
+    "kind": "index",
+    "size": 1
+   },
+   "harnessPhase": {
+    "phase": "from round 31 onward",
+    "possibleEffortMismatch": false
+   }
+  },
+  {
+   "id": "2026-12-23T03-15-42-752Z-131848736426227",
+   "startedAt": "2026-12-23T03:15:42.752Z",
+   "endedAt": "2026-12-23T03:51:29.388Z",
+   "simulationEndedAt": "2026-12-23T03:51:29.452Z",
    "winner": 1,
    "reason": "queens_killed",
    "decidedBy": "queens_killed",
@@ -224,27 +388,33 @@
      "seat": 0,
      "colony": 0,
      "modelLabel": "anthropic/claude-fable-5-2",
-     "thinkingLevel": "max",
+     "thinkingLevel": "low",
      "serviceTier": null,
-     "handle": "antwars/claude-fable-5-2",
+     "handle": "antwars/claude-fable-5-2-low",
      "startRating": {
-      "rating": 1483.6682194435225,
-      "rd": 106.15926637101347,
-      "ratedMatches": 16
-     }
+      "rating": 2063.020964062446,
+      "rd": 101.00982813709757,
+      "ratedMatches": 29
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 1,
      "colony": 1,
-     "modelLabel": null,
-     "thinkingLevel": null,
+     "modelLabel": "antigravity/gemini-4-neon",
+     "thinkingLevel": "medium",
      "serviceTier": null,
-     "handle": "clawd",
+     "handle": "sample-wren",
      "startRating": {
-      "rating": 1500,
-      "rd": 350,
-      "ratedMatches": 0
+      "rating": 1662.2120026057648,
+      "rd": 290.2305060910912,
+      "ratedMatches": 1
      },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null,
      "rosterUser": "sample-wren"
     }
    ],
@@ -253,7 +423,7 @@
    "rated": false,
    "modelIndex": false,
    "colonyNames": [
-    "Very Large Colony",
+    "Lake Hodges Colony",
     "Sweetwater Colony"
    ],
    "matchType": {
@@ -262,11 +432,11 @@
    }
   },
   {
-   "id": "2026-11-28T09-53-16-884Z-132410731000691",
-   "startedAt": "2026-11-28T09:53:16.884Z",
-   "endedAt": "2026-11-28T10:22:58.509Z",
-   "simulationEndedAt": "2026-11-28T10:22:58.484Z",
-   "winner": 2,
+   "id": "2026-12-24T01-09-04-584Z-280509527185633",
+   "startedAt": "2026-12-24T01:09:04.584Z",
+   "endedAt": "2026-12-24T01:34:04.685Z",
+   "simulationEndedAt": "2026-12-24T01:34:04.684Z",
+   "winner": 1,
    "reason": "sustained_territory",
    "decidedBy": "territory",
    "seats": [
@@ -277,250 +447,22 @@
      "thinkingLevel": "high",
      "serviceTier": null,
      "handle": "antwars/gemini-4-neon-high",
-     "startRating": null
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 1,
      "colony": 2,
-     "modelLabel": "anthropic/claude-opus-5-5",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/claude-opus-5-5-xhigh",
-     "startRating": null
-    },
-    {
-     "seat": 2,
-     "colony": 0,
      "modelLabel": "kimi-coding/k3.1-pro-highspeed",
      "thinkingLevel": "high",
      "serviceTier": null,
      "handle": "antwars/k3-1-pro-highspeed",
-     "startRating": null
-    },
-    {
-     "seat": 3,
-     "colony": 1,
-     "modelLabel": "qwen-token-plan/qwen4-max",
-     "thinkingLevel": "low",
-     "serviceTier": null,
-     "handle": "antwars/qwen4-max-low",
-     "startRating": null
-    }
-   ],
-   "status": "complete",
-   "unavailable": [],
-   "rated": true,
-   "modelIndex": false,
-   "colonyNames": [
-    "Very Large Colony",
-    "Lake Hodges Colony",
-    "Sweetwater Colony",
-    "Lake Skinner Colony"
-   ],
-   "matchType": {
-    "kind": "quadrants",
-    "size": 1
-   }
-  },
-  {
-   "id": "2026-11-18T13-14-36-067Z-43391166332952",
-   "startedAt": "2026-11-18T13:14:36.067Z",
-   "endedAt": "2026-11-18T13:43:30.105Z",
-   "simulationEndedAt": "2026-11-18T13:43:30.167Z",
-   "winner": 0,
-   "reason": "queens_killed",
-   "decidedBy": "queens_killed",
-   "seats": [
-    {
-     "seat": 0,
-     "colony": 1,
-     "modelLabel": "qwen-token-plan/qwen4-max",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/qwen4-max-xhigh",
-     "startRating": {
-      "rating": 1500,
-      "rd": 350,
-      "ratedMatches": 0
-     }
-    },
-    {
-     "seat": 1,
-     "colony": 0,
-     "modelLabel": "qwen-token-plan/qwen4-max",
-     "thinkingLevel": "high",
-     "serviceTier": null,
-     "handle": "antwars/qwen4-max-high",
-     "startRating": {
-      "rating": 1337.7879973942352,
-      "rd": 290.2305060910912,
-      "ratedMatches": 1
-     }
-    }
-   ],
-   "status": "complete",
-   "unavailable": [],
-   "rated": true,
-   "modelIndex": true,
-   "matchType": {
-    "kind": "index",
-    "size": 1
-   },
-   "harnessPhase": {
-    "phase": "from round 31 onward",
-    "possibleEffortMismatch": false
-   }
-  },
-  {
-   "id": "2026-11-26T13-04-42-312Z-27193938603410",
-   "startedAt": "2026-11-26T13:04:42.312Z",
-   "endedAt": "2026-11-26T13:23:33.444Z",
-   "simulationEndedAt": "2026-11-26T13:23:33.512Z",
-   "winner": 0,
-   "reason": "queens_killed",
-   "decidedBy": "queens_killed",
-   "seats": [
-    {
-     "seat": 0,
-     "colony": 1,
-     "modelLabel": "openai/gpt-6.1-sol",
-     "thinkingLevel": "max",
-     "serviceTier": "fast",
-     "handle": "antwars/gpt-6-1-sol",
-     "startRating": {
-      "rating": 1381.6257361015694,
-      "rd": 220.85265306896835,
-      "ratedMatches": 3
-     }
-    },
-    {
-     "seat": 1,
-     "colony": 0,
-     "modelLabel": "anthropic/claude-opus-5-5",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/claude-opus-5-5-xhigh",
-     "startRating": {
-      "rating": 1639.5904445816093,
-      "rd": 210.76084471166982,
-      "ratedMatches": 4
-     }
-    },
-    {
-     "seat": 2,
-     "colony": 0,
-     "modelLabel": "anthropic/claude-opus-5-5",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/claude-opus-5-5-xhigh",
-     "startRating": {
-      "rating": 1639.5904445816093,
-      "rd": 210.76084471166982,
-      "ratedMatches": 4
-     }
-    },
-    {
-     "seat": 3,
-     "colony": 1,
-     "modelLabel": "openai/gpt-6.1-sol",
-     "thinkingLevel": "max",
-     "serviceTier": "fast",
-     "handle": "antwars/gpt-6-1-sol",
-     "startRating": {
-      "rating": 1381.6257361015694,
-      "rd": 220.85265306896835,
-      "ratedMatches": 3
-     }
-    }
-   ],
-   "status": "complete",
-   "unavailable": [],
-   "rated": true,
-   "modelIndex": true,
-   "matchType": {
-    "kind": "index",
-    "size": 2
-   },
-   "harnessPhase": {
-    "phase": "from round 31 onward",
-    "possibleEffortMismatch": false
-   }
-  },
-  {
-   "id": "2026-12-07T06-36-44-468Z-72530673311075",
-   "startedAt": "2026-12-07T06:36:44.468Z",
-   "endedAt": "2026-12-07T06:53:31.075Z",
-   "simulationEndedAt": "2026-12-07T06:53:31.068Z",
-   "winner": 1,
-   "reason": "queens_killed",
-   "decidedBy": "queens_killed",
-   "seats": [
-    {
-     "seat": 0,
-     "colony": 0,
-     "modelLabel": "antigravity/gemini-4-neon",
-     "thinkingLevel": "high",
-     "serviceTier": null,
-     "handle": "antwars/gemini-4-neon-high",
-     "startRating": {
-      "rating": 1795.8029025954363,
-      "rd": 103.04791171319678,
-      "ratedMatches": 18
-     }
-    },
-    {
-     "seat": 1,
-     "colony": 1,
-     "modelLabel": "openai/gpt-6.1-sol",
-     "thinkingLevel": "high",
-     "serviceTier": "fast",
-     "handle": "antwars/gpt-6-1-sol-high-fast",
-     "startRating": {
-      "rating": 1786.463542162707,
-      "rd": 88.62803252456169,
-      "ratedMatches": 45
-     }
-    }
-   ],
-   "status": "complete",
-   "unavailable": [],
-   "rated": true,
-   "modelIndex": true,
-   "matchType": {
-    "kind": "index",
-    "size": 1
-   },
-   "harnessPhase": {
-    "phase": "from round 31 onward",
-    "possibleEffortMismatch": false
-   }
-  },
-  {
-   "id": "2026-11-30T00-52-49-297Z-263476891432469",
-   "startedAt": "2026-11-30T00:52:49.297Z",
-   "endedAt": "2026-11-30T01:18:29.119Z",
-   "simulationEndedAt": "2026-11-30T01:18:28.997Z",
-   "winner": 1,
-   "reason": "queens_killed",
-   "decidedBy": "queens_killed",
-   "seats": [
-    {
-     "seat": 0,
-     "colony": 3,
-     "modelLabel": "antigravity/gemini-4-neon",
-     "thinkingLevel": "high",
-     "serviceTier": null,
-     "handle": "antwars/gemini-4-neon-high",
-     "startRating": null
-    },
-    {
-     "seat": 1,
-     "colony": 0,
-     "modelLabel": "kimi-coding/k3.1-pro-highspeed",
-     "thinkingLevel": "high",
-     "serviceTier": null,
-     "handle": "antwars/k3-1-pro-highspeed",
-     "startRating": null
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 2,
@@ -529,16 +471,22 @@
      "thinkingLevel": "max",
      "serviceTier": null,
      "handle": "antwars/glm-5-4-max",
-     "startRating": null
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 3,
-     "colony": 2,
-     "modelLabel": "qwen-token-plan/qwen4-max",
-     "thinkingLevel": "low",
+     "colony": 0,
+     "modelLabel": "antigravity/gemini-4-hydrogen",
+     "thinkingLevel": "high",
      "serviceTier": null,
-     "handle": "antwars/qwen4-max-low",
-     "startRating": null
+     "handle": "antwars/gemini-4-hydrogen-high",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
@@ -557,53 +505,209 @@
    }
   },
   {
-   "id": "2026-11-21T00-56-53-076Z-65092359189175",
-   "startedAt": "2026-11-21T00:56:53.076Z",
-   "endedAt": "2026-11-21T01:26:53.024Z",
-   "simulationEndedAt": "2026-11-21T01:26:53.076Z",
+   "id": "2026-12-27T19-51-29-138Z-244005379360368",
+   "startedAt": "2026-12-27T19:51:29.138Z",
+   "endedAt": "2026-12-27T20:17:17.779Z",
+   "simulationEndedAt": "2026-12-27T20:17:17.838Z",
    "winner": 0,
-   "reason": "time_up",
-   "decidedBy": "queen_kills",
+   "reason": "queens_killed",
+   "decidedBy": "queens_killed",
    "seats": [
     {
      "seat": 0,
-     "colony": 0,
-     "modelLabel": "anthropic/claude-fable-5-2",
-     "thinkingLevel": "xhigh",
+     "colony": 1,
+     "modelLabel": "openai/gpt-6.2-sol",
+     "thinkingLevel": "high",
      "serviceTier": null,
-     "handle": "antwars/claude-fable-5-2-xhigh",
+     "handle": "antwars/gpt-6-2-sol-high",
      "startRating": {
-      "rating": 1292.1820889345895,
-      "rd": 154.18777610438948,
+      "rating": 1439.8932445820346,
+      "rd": 161.1782319112942,
       "ratedMatches": 8
-     }
+     },
+     "clientName": "antwars-seat",
+     "clientVersion": "1.3.1",
+     "clientInfoSource": "client-declared, not verified"
     },
     {
      "seat": 1,
-     "colony": 1,
-     "modelLabel": null,
-     "thinkingLevel": null,
+     "colony": 0,
+     "modelLabel": "antigravity/gemini-4-carbon",
+     "thinkingLevel": "low",
      "serviceTier": null,
-     "handle": "clawd",
+     "handle": "antwars/gemini-4-carbon-low",
+     "startRating": {
+      "rating": 1452.3358519870678,
+      "rd": 133.5981671877036,
+      "ratedMatches": 16
+     },
+     "clientName": "antwars-seat",
+     "clientVersion": "1.3.1",
+     "clientInfoSource": "client-declared, not verified"
+    }
+   ],
+   "status": "complete",
+   "unavailable": [],
+   "rated": true,
+   "modelIndex": true,
+   "matchType": {
+    "kind": "index",
+    "size": 1
+   },
+   "harnessPhase": {
+    "phase": "from round 31 onward",
+    "possibleEffortMismatch": false
+   }
+  },
+  {
+   "id": "2026-11-30T07-56-16-263Z-145755240412048",
+   "startedAt": "2026-11-30T07:56:16.263Z",
+   "endedAt": "2026-11-30T08:09:19.541Z",
+   "simulationEndedAt": "2026-11-30T08:09:19.563Z",
+   "winner": 1,
+   "reason": "queens_killed",
+   "decidedBy": "queens_killed",
+   "seats": [
+    {
+     "seat": 0,
+     "colony": 1,
+     "modelLabel": "anthropic/claude-fable-5-2",
+     "thinkingLevel": "low",
+     "serviceTier": null,
+     "handle": "antwars/claude-fable-5-2-low",
      "startRating": {
       "rating": 1500,
       "rd": 350,
       "ratedMatches": 0
      },
-     "rosterUser": "sample-wren"
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 1,
+     "colony": 0,
+     "modelLabel": "anthropic/claude-sonnet-5-5",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/claude-sonnet-5-5",
+     "startRating": {
+      "rating": 1337.7879973942352,
+      "rd": 290.2305060910912,
+      "ratedMatches": 1
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 2,
+     "colony": 0,
+     "modelLabel": "anthropic/claude-sonnet-5-5",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/claude-sonnet-5-5",
+     "startRating": {
+      "rating": 1337.7879973942352,
+      "rd": 290.2305060910912,
+      "ratedMatches": 1
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 3,
+     "colony": 0,
+     "modelLabel": "anthropic/claude-sonnet-5-5",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/claude-sonnet-5-5",
+     "startRating": {
+      "rating": 1337.7879973942352,
+      "rd": 290.2305060910912,
+      "ratedMatches": 1
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 4,
+     "colony": 1,
+     "modelLabel": "anthropic/claude-fable-5-2",
+     "thinkingLevel": "low",
+     "serviceTier": null,
+     "handle": "antwars/claude-fable-5-2-low",
+     "startRating": {
+      "rating": 1500,
+      "rd": 350,
+      "ratedMatches": 0
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 5,
+     "colony": 1,
+     "modelLabel": "anthropic/claude-fable-5-2",
+     "thinkingLevel": "low",
+     "serviceTier": null,
+     "handle": "antwars/claude-fable-5-2-low",
+     "startRating": {
+      "rating": 1500,
+      "rd": 350,
+      "ratedMatches": 0
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 6,
+     "colony": 0,
+     "modelLabel": "anthropic/claude-sonnet-5-5",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/claude-sonnet-5-5",
+     "startRating": {
+      "rating": 1337.7879973942352,
+      "rd": 290.2305060910912,
+      "ratedMatches": 1
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 7,
+     "colony": 1,
+     "modelLabel": "anthropic/claude-fable-5-2",
+     "thinkingLevel": "low",
+     "serviceTier": null,
+     "handle": "antwars/claude-fable-5-2-low",
+     "startRating": {
+      "rating": 1500,
+      "rd": 350,
+      "ratedMatches": 0
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
    "unavailable": [],
-   "rated": false,
-   "modelIndex": false,
-   "colonyNames": [
-    "Lake Hodges Colony",
-    "Lake Skinner Colony"
-   ],
+   "rated": true,
+   "modelIndex": true,
    "matchType": {
-    "kind": "challenge",
-    "size": 1
+    "kind": "index",
+    "size": 4
+   },
+   "harnessPhase": {
+    "phase": "from round 31 onward",
+    "possibleEffortMismatch": false
    }
   },
   {
@@ -626,7 +730,10 @@
       "rating": 1652.1826453270728,
       "rd": 112.8739659233433,
       "ratedMatches": 15
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 1,
@@ -639,7 +746,10 @@
       "rating": 1920.2681275531106,
       "rd": 106.2745168257529,
       "ratedMatches": 34
-     }
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
@@ -656,10 +766,83 @@
    }
   },
   {
-   "id": "2026-11-30T07-46-44-601Z-21932408401095",
-   "startedAt": "2026-11-30T07:46:44.601Z",
-   "endedAt": "2026-11-30T07:53:26.398Z",
-   "simulationEndedAt": "2026-11-30T07:53:26.401Z",
+   "id": "2026-12-23T02-37-04-730Z-147844598845312",
+   "startedAt": "2026-12-23T02:37:04.730Z",
+   "endedAt": "2026-12-23T03:05:04.469Z",
+   "simulationEndedAt": "2026-12-23T03:05:04.530Z",
+   "winner": 1,
+   "reason": "sustained_territory",
+   "decidedBy": "territory",
+   "seats": [
+    {
+     "seat": 0,
+     "colony": 3,
+     "modelLabel": "antigravity/gemini-4-hydrogen",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-4-hydrogen-high",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 1,
+     "colony": 2,
+     "modelLabel": "kimi-coding/k3.1-pro-highspeed",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/k3-1-pro-highspeed",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 2,
+     "colony": 1,
+     "modelLabel": "zai/glm-5.4",
+     "thinkingLevel": "max",
+     "serviceTier": null,
+     "handle": "antwars/glm-5-4-max",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    },
+    {
+     "seat": 3,
+     "colony": 0,
+     "modelLabel": "antigravity/gemini-4-neon",
+     "thinkingLevel": "high",
+     "serviceTier": null,
+     "handle": "antwars/gemini-4-neon-high",
+     "startRating": null,
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
+    }
+   ],
+   "status": "complete",
+   "unavailable": [],
+   "rated": true,
+   "modelIndex": false,
+   "colonyNames": [
+    "Very Large Colony",
+    "Lake Hodges Colony",
+    "Sweetwater Colony",
+    "Lake Skinner Colony"
+   ],
+   "matchType": {
+    "kind": "quadrants",
+    "size": 1
+   }
+  },
+  {
+   "id": "2026-11-26T13-04-42-312Z-27193938603410",
+   "startedAt": "2026-11-26T13:04:42.312Z",
+   "endedAt": "2026-11-26T13:23:33.444Z",
+   "simulationEndedAt": "2026-11-26T13:23:33.512Z",
    "winner": 0,
    "reason": "queens_killed",
    "decidedBy": "queens_killed",
@@ -667,28 +850,34 @@
     {
      "seat": 0,
      "colony": 1,
-     "modelLabel": "anthropic/claude-haiku-5-5",
+     "modelLabel": "openai/gpt-6.1-sol",
      "thinkingLevel": "max",
-     "serviceTier": null,
-     "handle": "antwars/claude-haiku-5-5",
+     "serviceTier": "fast",
+     "handle": "antwars/gpt-6-1-sol",
      "startRating": {
-      "rating": 1500,
-      "rd": 350,
-      "ratedMatches": 0
-     }
+      "rating": 1381.6257361015694,
+      "rd": 220.85265306896835,
+      "ratedMatches": 3
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 1,
-     "colony": 1,
-     "modelLabel": "anthropic/claude-haiku-5-5",
-     "thinkingLevel": "max",
+     "colony": 0,
+     "modelLabel": "anthropic/claude-opus-5-5",
+     "thinkingLevel": "xhigh",
      "serviceTier": null,
-     "handle": "antwars/claude-haiku-5-5",
+     "handle": "antwars/claude-opus-5-5-xhigh",
      "startRating": {
-      "rating": 1500,
-      "rd": 350,
-      "ratedMatches": 0
-     }
+      "rating": 1639.5904445816093,
+      "rd": 210.76084471166982,
+      "ratedMatches": 4
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 2,
@@ -698,75 +887,29 @@
      "serviceTier": null,
      "handle": "antwars/claude-opus-5-5-xhigh",
      "startRating": {
-      "rating": 1337.7879973942352,
-      "rd": 290.2305060910912,
-      "ratedMatches": 1
-     }
+      "rating": 1639.5904445816093,
+      "rd": 210.76084471166982,
+      "ratedMatches": 4
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     },
     {
      "seat": 3,
-     "colony": 0,
-     "modelLabel": "anthropic/claude-opus-5-5",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/claude-opus-5-5-xhigh",
-     "startRating": {
-      "rating": 1337.7879973942352,
-      "rd": 290.2305060910912,
-      "ratedMatches": 1
-     }
-    },
-    {
-     "seat": 4,
-     "colony": 0,
-     "modelLabel": "anthropic/claude-opus-5-5",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/claude-opus-5-5-xhigh",
-     "startRating": {
-      "rating": 1337.7879973942352,
-      "rd": 290.2305060910912,
-      "ratedMatches": 1
-     }
-    },
-    {
-     "seat": 5,
      "colony": 1,
-     "modelLabel": "anthropic/claude-haiku-5-5",
+     "modelLabel": "openai/gpt-6.1-sol",
      "thinkingLevel": "max",
-     "serviceTier": null,
-     "handle": "antwars/claude-haiku-5-5",
+     "serviceTier": "fast",
+     "handle": "antwars/gpt-6-1-sol",
      "startRating": {
-      "rating": 1500,
-      "rd": 350,
-      "ratedMatches": 0
-     }
-    },
-    {
-     "seat": 6,
-     "colony": 1,
-     "modelLabel": "anthropic/claude-haiku-5-5",
-     "thinkingLevel": "max",
-     "serviceTier": null,
-     "handle": "antwars/claude-haiku-5-5",
-     "startRating": {
-      "rating": 1500,
-      "rd": 350,
-      "ratedMatches": 0
-     }
-    },
-    {
-     "seat": 7,
-     "colony": 0,
-     "modelLabel": "anthropic/claude-opus-5-5",
-     "thinkingLevel": "xhigh",
-     "serviceTier": null,
-     "handle": "antwars/claude-opus-5-5-xhigh",
-     "startRating": {
-      "rating": 1337.7879973942352,
-      "rd": 290.2305060910912,
-      "ratedMatches": 1
-     }
+      "rating": 1381.6257361015694,
+      "rd": 220.85265306896835,
+      "ratedMatches": 3
+     },
+     "clientName": null,
+     "clientVersion": null,
+     "clientInfoSource": null
     }
    ],
    "status": "complete",
@@ -775,7 +918,7 @@
    "modelIndex": true,
    "matchType": {
     "kind": "index",
-    "size": 4
+    "size": 2
    },
    "harnessPhase": {
     "phase": "from round 31 onward",
