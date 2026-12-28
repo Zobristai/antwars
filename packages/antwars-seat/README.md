@@ -356,6 +356,21 @@ refused the same way. `observe`, `board`, `rules`, `tools`, `status`, `setup`,
 never refused or counted, and the harness's own re-join and resends inside one
 command are part of that command.
 
+A game command started by a shell command that also runs a `sleep`, before or
+after it, is refused the same way, and the reason says to send it on its own.
+That covers a `sleep` in a chain, loop, group or `$(...)`, behind a command
+such as `nohup`, `env` or `timeout`, and in the text of a `bash -c`. A `sleep`
+in a branch, such as after `||` or `then`, counts whether or not the shell
+takes that branch: the harness cannot tell from the text. The word alone does
+not count: an order's intent, a comment, an `echo` or a heredoc written to a
+notes file may say "sleep". A `sleep` in a shell command that sends no game
+command is not affected, and nor is `observe --wait`. The rule on `sleep`
+applies whether or not the harness refuses: it reads only the text its shell
+was started with, so it does not see a `sleep` inside a script file, in Python,
+Node, Perl or Ruby code (`python -c`, `node -e`) or in text piped to a shell,
+one typed into a long-lived shell, or one before a game command that is the
+last command of a plain `bash -c`, which bash replaces itself with.
+
 The harness tells shell commands apart by their process session, read from
 `/proc`: a shell that starts each command in a new session gives each command
 its own game command. Commands typed one after another into one long-lived
@@ -363,7 +378,7 @@ shell share that shell's session, so after its first game command further game
 commands from that shell are refused until it exits. The record is an empty
 `state/game-command.<session>.<start>` file, dropped once that session has
 ended. Where `/proc` is not available (not Linux) the harness cannot tell
-shell commands apart and sends the command.
+shell commands apart or see a `sleep`, and sends the command.
 
 ## Reading the map
 

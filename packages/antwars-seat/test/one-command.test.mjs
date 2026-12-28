@@ -1,7 +1,7 @@
 // One game command per shell command: a game command (any match tool other
 // than observe and rules) started by the same shell command as an earlier one
-// is refused without being sent; a game command in its own shell command is
-// sent. Each shell command here is a real `bash -c` started in a new process
+// is refused without being sent, and so is one whose shell command runs a
+// sleep; a game command in its own shell command is sent. Each shell command here is a real `bash -c` started in a new process
 // session, as a seat's shell runs each command; the harness is the real bin.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -63,7 +63,7 @@ describe.runIf(linux)("one game command per shell command (real shells)", () => 
   const FORMS = [
     { name: "a ; chain", script: `${ORDER(1)}; ${ORDER(2)}`, refused: 1 },
     { name: "an && chain (order then pick_nest)", script: `${ORDER(1)} && $S pick_nest --tileX 3 --tileY 1`, refused: 1 },
-    { name: "a for loop with sleep", script: `for i in 1 2 3; do ${ORDER("$i")}; sleep 0.2; done`, refused: 2 },
+    { name: "a for loop", script: `for i in 1 2 3; do ${ORDER("$i")}; done`, refused: 2 },
     { name: "a while loop", script: `i=0; while [ $i -lt 3 ]; do i=$((i+1)); ${ORDER("$i")}; done`, refused: 2 },
     { name: "background jobs started together", script: `${ORDER(1)} & ${ORDER(2)} & ${ORDER(3)} & wait`, refused: 2 },
     { name: "nohup background jobs", script: `nohup ${ORDER(1)} > n1.out 2>&1 & nohup ${ORDER(2)} > n2.out 2>&1 & wait; cat n1.out n2.out`, refused: 1 },
@@ -170,6 +170,66 @@ for (const n of [4, 5]) {
   }, 30_000);
 });
 
+describe.runIf(linux)("no game command from a shell command that runs a sleep (real shells)", () => {
+  const SLEEP_REFUSED = "order refused, not sent: the shell command that started it contains a sleep. Send this game command on its own";
+  /** The exit trap keeps bash running to the end of its text; without one it replaces itself with the last command. */
+  const whole = (script) => `trap : EXIT\n${script}`;
+
+  it.each([
+    { name: "sleep && order", script: `sleep 0.1 && ${ORDER(1)}`, refused: 1 },
+    { name: "sleep ; order | head", script: `sleep 0.1; ${ORDER(1)} 2>&1 | head -c 500`, refused: 1 },
+    { name: "order ; sleep", script: `${ORDER(1)}; sleep 0.1`, refused: 1 },
+    { name: "a loop", script: `for i in 1 2; do ${ORDER("$i")}; sleep 0.1; done`, refused: 2 },
+    { name: "a background job", script: `(sleep 0.1; ${ORDER(1)}) & wait`, refused: 1 },
+    { name: "bash -c", script: `bash -c "sleep 0.1; ${ORDER(1)}"`, refused: 1 },
+    { name: "timeout with a signal", script: `timeout -s TERM 5 sleep 0.1; ${ORDER(1)}`, refused: 1 },
+    { name: "env with a split string", script: `env -S 'bash -c "sleep 0.1"'; ${ORDER(1)}`, refused: 1 },
+    { name: "a substitution in an unquoted heredoc", script: `cat <<E\n$(sleep 0.1)\nE\n${ORDER(1)}`, refused: 1 },
+    { name: "observe and a sleep first", script: `$S observe > o.txt; sleep 0.1; ${ORDER(1)}`, refused: 1 },
+  ])("$name: nothing is sent, and the seat is told why; the same game command on its own is then sent", async ({ script, refused }) => {
+    const s = await joinedSeat();
+    const run = await s.shell(whole(script));
+    expect(s.fake.orders()).toEqual([]);
+    expect(run.output.split(SLEEP_REFUSED).length - 1).toBe(refused);
+    expect(s.state("progress.log")).toContain('"reason":"sleep_in_shell_command"');
+    expect((await s.shell(whole(ORDER(1)))).code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  }, 30_000);
+
+  it("a sleep in a shell command with no game command works, and so does the game command in the next one", async () => {
+    const s = await joinedSeat();
+    const slept = await s.shell(whole("sleep 0.1; echo done"));
+    expect(slept).toEqual({ code: 0, output: "done\n" });
+    expect((await s.shell(whole(ORDER(1)))).code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  }, 30_000);
+
+  it("observe and rules beside a sleep, and observe with its own wait, alone, chained or beside a game command, all work", async () => {
+    const s = await joinedSeat();
+    const observes = () => s.fake.toolCalls("observe").filter((c) => c.server === "match");
+    const slept = await s.shell(whole(`$S observe; echo "x:$?"; sleep 0.1; $S observe --wait 1; echo "x:$?"; $S rules; echo "x:$?"`));
+    expect(slept.output.match(/x:\d+/g)).toEqual(["x:0", "x:0", "x:0"]);
+    expect((await s.shell(whole("$S observe --wait 1"))).code).toBe(0);
+    expect((await s.shell(whole("$S observe --wait 1 && $S observe --wait 1"))).code).toBe(0);
+    expect((await s.shell(whole(`$S observe --wait 1 && ${ORDER(1)}`))).code).toBe(0);
+    expect(observes()).toHaveLength(6);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  }, 30_000);
+
+  it("a game command beside the word sleep in its intent, an echo, a comment, a notes heredoc, printed code and a lookup is sent", async () => {
+    const s = await joinedSeat();
+    const run = await s.shell(whole(`$S order --json '{"ants":[1],"intent":"hold; sleep 5"}' # sleep 5
+echo "sent; sleep 5 next" >> notes.md
+node -e 'console.log("sleep(5)")'
+command -v sleep bash
+cat >> notes.md <<'E'
+sleep 5 isn't allowed
+E`));
+    expect(run.code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1], intent: "hold; sleep 5" }]);
+  }, 30_000);
+});
+
 describe("guard keys and records", () => {
   const dirs = [];
   afterEach(() => { while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true }); });
@@ -178,6 +238,8 @@ describe("guard keys and records", () => {
     dirs.push(dir);
     return { env: { ANTWARS_SEAT_STATE: dir }, dir };
   };
+  /** A claim whose made-up pids are never looked up among this machine's real processes. */
+  const claim = (env, readStat) => claimGameCommand(env, readStat, () => []);
   /** readStat over a table pid -> stat line; "self" names the calling process's pid. */
   const procTable = (self, table) => (pid) => {
     const line = table[pid === "self" ? self : pid];
@@ -204,8 +266,8 @@ describe("guard keys and records", () => {
   it("no /proc: the guard cannot key the command and allows it, writing no record", () => {
     const { env, dir } = stateEnv();
     const noProc = () => { throw new Error("ENOENT"); };
-    expect(claimGameCommand(env, noProc)).toEqual({ allowed: true });
-    expect(claimGameCommand(env, noProc)).toEqual({ allowed: true });
+    expect(claim(env, noProc)).toEqual({ allowed: true });
+    expect(claim(env, noProc)).toEqual({ allowed: true });
     expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -216,45 +278,45 @@ describe("guard keys and records", () => {
     const reused = { ...gone, 600: statLine({ pid: 600, sid: 1, start: 99 }) };
     for (const table of [gone, zombie, reused]) {
       expect(shellCommandKey(procTable(601, table))).toEqual({ status: "leader_gone" });
-      expect(claimGameCommand(env, procTable(601, table))).toEqual({ allowed: false, reason: "shell_command_ended" });
+      expect(claim(env, procTable(601, table))).toEqual({ allowed: false, reason: "shell_command_ended" });
     }
   });
 
   it("one claim per key; a record left by an ended session whose leader pid is reused does not refuse the new session", () => {
     const { env, dir } = stateEnv();
     const first = procTable(700, { 700: statLine({ pid: 700, sid: 700, start: 1 }) });
-    expect(claimGameCommand(env, first)).toEqual({ allowed: true });
-    expect(claimGameCommand(env, first)).toEqual({ allowed: false, reason: "second_in_shell_command" });
+    expect(claim(env, first)).toEqual({ allowed: true });
+    expect(claim(env, first)).toEqual({ allowed: false, reason: "second_in_shell_command" });
     const reusedPid = procTable(700, { 700: statLine({ pid: 700, sid: 700, start: 2 }) });
-    expect(claimGameCommand(env, reusedPid)).toEqual({ allowed: true });
+    expect(claim(env, reusedPid)).toEqual({ allowed: true });
     expect(readdirSync(dir)).toEqual(["game-command.700.2"]);
-    expect(claimGameCommand(env, reusedPid)).toEqual({ allowed: false, reason: "second_in_shell_command" });
+    expect(claim(env, reusedPid)).toEqual({ allowed: false, reason: "second_in_shell_command" });
   });
 
   it("a live session's record refuses by its name alone, whatever its content, even while its creator has not finished with it", () => {
     const { env, dir } = stateEnv();
     const table = { 710: statLine({ pid: 710, sid: 710, start: 3 }) };
     writeFileSync(join(dir, "game-command.710.3"), ""); // made by the exclusive create, nothing written yet
-    expect(claimGameCommand(env, procTable(710, table))).toEqual({ allowed: false, reason: "second_in_shell_command" });
+    expect(claim(env, procTable(710, table))).toEqual({ allowed: false, reason: "second_in_shell_command" });
     writeFileSync(join(dir, "game-command.710.3"), "anything");
-    expect(claimGameCommand(env, procTable(710, table))).toEqual({ allowed: false, reason: "second_in_shell_command" });
+    expect(claim(env, procTable(710, table))).toEqual({ allowed: false, reason: "second_in_shell_command" });
     expect(readdirSync(dir)).toEqual(["game-command.710.3"]);
   });
 
   it("another session's claim never drops a live session's record, so that session's next game command is still refused", () => {
     const { env, dir } = stateEnv();
     const table = { 720: statLine({ pid: 720, sid: 720, start: 4 }), 721: statLine({ pid: 721, sid: 721, start: 5 }) };
-    expect(claimGameCommand(env, procTable(720, table))).toEqual({ allowed: true });
-    expect(claimGameCommand(env, procTable(721, table))).toEqual({ allowed: true });
+    expect(claim(env, procTable(720, table))).toEqual({ allowed: true });
+    expect(claim(env, procTable(721, table))).toEqual({ allowed: true });
     expect(readdirSync(dir).sort()).toEqual(["game-command.720.4", "game-command.721.5"]);
-    expect(claimGameCommand(env, procTable(720, table))).toEqual({ allowed: false, reason: "second_in_shell_command" });
+    expect(claim(env, procTable(720, table))).toEqual({ allowed: false, reason: "second_in_shell_command" });
   });
 
   it("a leader that exits after the key is read: the earlier claim is pruned, and the new claim is refused as ended", () => {
     const { env, dir } = stateEnv();
     const leader = statLine({ pid: 730, sid: 730, start: 8 });
     const first = procTable(731, { 730: leader, 731: statLine({ pid: 731, sid: 730, start: 9 }) });
-    expect(claimGameCommand(env, first)).toEqual({ allowed: true });
+    expect(claim(env, first)).toEqual({ allowed: true });
     expect(readdirSync(dir)).toEqual(["game-command.730.8"]);
     // The second process of the same shell command sees the leader live when it reads its key,
     // and gone on every later read (the prune and the check after its record is made).
@@ -264,7 +326,7 @@ describe("guard keys and records", () => {
       if (pid === 730 && leaderReads++ === 0) return leader;
       throw new Error("no such process");
     };
-    expect(claimGameCommand(env, second)).toEqual({ allowed: false, reason: "shell_command_ended" });
+    expect(claim(env, second)).toEqual({ allowed: false, reason: "shell_command_ended" });
     expect(leaderReads).toBe(3);
   });
 
@@ -276,12 +338,24 @@ describe("guard keys and records", () => {
     writeFileSync(join(dir, "last-call"), "0");
     const table = { 802: statLine({ pid: 802, sid: 802, start: 60 }), 803: statLine({ pid: 803, sid: 803, start: 7 }),
       900: statLine({ pid: 900, sid: 900, start: 1 }) };
-    expect(claimGameCommand(env, procTable(900, table))).toEqual({ allowed: true });
+    expect(claim(env, procTable(900, table))).toEqual({ allowed: true });
     expect(readdirSync(dir).sort()).toEqual(["game-command.803.7", "game-command.900.1", "last-call"]);
+  });
+
+  it("a shell command that runs a sleep is refused and leaves no record; an ended one is still refused as ended", () => {
+    const { env, dir } = stateEnv();
+    const live = procTable(740, { 740: statLine({ pid: 740, sid: 740, start: 6 }) });
+    const command = () => ["bash", "-c", "sleep 5; antwars-seat order", ""];
+    expect(claimGameCommand(env, live, command)).toEqual({ allowed: false, reason: "sleep_in_shell_command" });
+    expect(readdirSync(dir)).toEqual([]);
+    const gone = procTable(751, { 751: statLine({ pid: 751, sid: 750, start: 7 }) });
+    expect(claimGameCommand(env, gone, command)).toEqual({ allowed: false, reason: "shell_command_ended" });
   });
 
   it("the refusal says what was refused and why", () => {
     expect(refusalMessage("order", "second_in_shell_command")).toBe("order refused, not sent: this shell command has already sent a game command. "
       + "The harness sends at most one game command (any match tool other than observe and rules) per shell command; send the next game command in its own shell command.");
+    expect(refusalMessage("order", "sleep_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a sleep. "
+      + "Send this game command on its own, in a shell command with no sleep.");
   });
 });
