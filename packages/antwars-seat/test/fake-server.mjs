@@ -413,7 +413,7 @@ export function statLine({ pid, sid, start }) {
   return `${pid} (node) ${fields.join(" ")}\n`;
 }
 
-let shells = 1_000_000;
+let shells = 5_000_000; // Above the largest pid Linux gives, so no real process is ever read for one.
 /**
  * A readStat for main() that puts the command in a shell command of its own: a fresh
  * live session whose leader is itself. The in-process tests pass one per cli() call.

@@ -17,6 +17,13 @@
 // first game command that shell's further game commands are refused until it
 // exits.
 //
+// A shell command that runs a sleep, before or after its game command, gets no
+// game command: it is refused before any record is made. The text comes from
+// the session leader's own command line (see shell-sleep.mjs for what counts).
+// A sleep that is not in that text is not seen: one inside a script file, one
+// typed into a long-lived shell, or one in a shell that has since replaced
+// itself with the last command of its text (bash -c 'sleep 5; <command>').
+//
 // Where the key cannot be read:
 // - no /proc (not Linux): the harness cannot tell shell commands apart and
 //   sends the command;
@@ -24,6 +31,7 @@
 //   has already ended): the command is refused.
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { commandSleeps } from "./shell-sleep.mjs";
 import { stateDir } from "./state.mjs";
 
 const RECORD = /^game-command\.(\d+)\.(\d+)$/;
@@ -38,6 +46,15 @@ export function isGameCommand(tool) {
 /** Reads /proc/<pid>/stat ("self" for this process). Throws when it cannot. */
 export function procStat(pid) {
   return readFileSync(`/proc/${pid}/stat`, "utf8");
+}
+
+/** The words process pid was started with; none when they cannot be read. */
+export function procCommand(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+  } catch {
+    return [];
+  }
 }
 
 /** The fields after the command name: index 0 is field 3 (state), 3 is field 6 (session), 19 is field 22 (starttime). */
@@ -90,16 +107,18 @@ function pruneEnded(dir, readStat) {
 
 /**
  * Claims this shell command's one game command. Returns { allowed: true } or
- * { allowed: false, reason: "second_in_shell_command" | "shell_command_ended" }.
+ * { allowed: false, reason: "second_in_shell_command" | "shell_command_ended" |
+ * "sleep_in_shell_command" }.
  * The whole key is the record's name and the record is made by one exclusive create,
  * so exactly one process of a shell command can make it, and no other process ever
  * reads, rewrites or replaces a record of a live session. A claim whose session leader
  * is no longer the same live process once its record exists is refused as ended.
  */
-export function claimGameCommand(env, readStat = procStat) {
+export function claimGameCommand(env, readStat = procStat, readCommand = procCommand) {
   const key = shellCommandKey(readStat);
   if (key.status === "no_proc") return { allowed: true };
   if (key.status === "leader_gone") return { allowed: false, reason: "shell_command_ended" };
+  if (commandSleeps(readCommand(key.sid))) return { allowed: false, reason: "sleep_in_shell_command" };
   const dir = stateDir(env);
   mkdirSync(dir, { recursive: true });
   pruneEnded(dir, readStat);
@@ -116,13 +135,17 @@ export function claimGameCommand(env, readStat = procStat) {
   return { allowed: true };
 }
 
+const ONE_PER_SHELL_COMMAND = "The harness sends at most one game command (any match tool other than observe and rules) "
+  + "per shell command; send the next game command in its own shell command.";
+
 const WHY = {
-  second_in_shell_command: "this shell command has already sent a game command",
-  shell_command_ended: "the shell command that started it has already ended",
+  second_in_shell_command: `this shell command has already sent a game command. ${ONE_PER_SHELL_COMMAND}`,
+  shell_command_ended: `the shell command that started it has already ended. ${ONE_PER_SHELL_COMMAND}`,
+  sleep_in_shell_command: "the shell command that started it contains a sleep. "
+    + "Send this game command on its own, in a shell command with no sleep.",
 };
 
 /** The refusal printed to the seat. */
 export function refusalMessage(tool, reason) {
-  return `${tool} refused, not sent: ${WHY[reason]}. The harness sends at most one game command `
-    + "(any match tool other than observe and rules) per shell command; send the next game command in its own shell command.";
+  return `${tool} refused, not sent: ${WHY[reason]}`;
 }
