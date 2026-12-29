@@ -171,6 +171,7 @@ function textContains(kind, text, { expandOnly = false } = {}) {
     let quoted = false;
     let commandStart = true;
     let loopHeader = false;
+    let caseDepth = 0;
     let input = ""; // A here-string.
     let redirect = null; // The redirection whose target is the next word, which is not one of the command's words.
     const endWord = () => {
@@ -179,9 +180,13 @@ function textContains(kind, text, { expandOnly = false } = {}) {
         // Unlike a command name, a reserved word cannot be quoted or escaped.
         // Require a header and a body opener. A word followed by | or )
         // can be a case pattern, not a loop keyword.
-        if (kind === "loop" && !items && commandStart && !quoted && !/[|)]/.test(text[pos])) {
-          if (loopHeader && (word === "do" || word === "{")) found = true;
-          if (word === "for" || word === "while" || word === "until") loopHeader = true;
+        if (kind === "loop" && !items && commandStart && !quoted) {
+          if (word === "esac" && caseDepth) caseDepth -= 1;
+          else if (!/[|)]/.test(text[pos])) {
+            if (word === "case") caseDepth += 1;
+            if (loopHeader && (word === "do" || word === "{")) found = true;
+            if (word === "for" || word === "while" || word === "until") loopHeader = true;
+          }
         }
         // A function or coprocess name and time's -p may precede a compound command.
         const previous = words.at(-1);
@@ -201,7 +206,13 @@ function textContains(kind, text, { expandOnly = false } = {}) {
       commandStart = true;
       input = "";
     };
-    while (pos < text.length && text[pos] !== close) {
+    while (pos < text.length) {
+      if (text[pos] === close) {
+        // Finish a possible esac before deciding whether this ) ends a
+        // pattern inside the substitution or the substitution itself.
+        endWord();
+        if (!caseDepth) break;
+      }
       let match;
       if (take(/\\\n/y)) continue;
       if (take(/[ \t]+/y)) endWord();

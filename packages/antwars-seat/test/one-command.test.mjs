@@ -179,6 +179,7 @@ describe.runIf(linux)("no game command from a shell command containing a loop (r
     { name: "while around", script: `i=0; while [ $i -lt 3 ]; do i=$((i+1)); ${ORDER("$i")}; done`, refused: 3 },
     { name: "until around", script: `until false; do ${ORDER(1)}; break; done`, refused: 1 },
     { name: "builtin loop before a final order with shell text retained", script: `for i in 1 2; do :; done; ${ORDER(1)}`, refused: 1 },
+    { name: "after a case arm inside a substitution", script: `echo "$(case x in x) :;; esac; for i in 1 2; do :; done)"; ${ORDER(1)}`, refused: 1 },
     { name: "observe waits before", script: `for i in 1 2; do $S observe --wait 1; done; ${ORDER(1)}`, refused: 1 },
     { name: "read saved output after", script: `$S call order '{"ants":[1]}'; while read line; do :; done <<< saved`, refused: 1 },
     { name: "until before", script: `until true; do :; done; ${ORDER(1)}`, refused: 1 },
