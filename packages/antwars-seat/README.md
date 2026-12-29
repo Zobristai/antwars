@@ -389,6 +389,10 @@ by a final `order` in `bash -c` with no exit trap), the harness cannot
 distinguish it from a plain command.
 The other limits on reading shell text above also apply to loops.
 
+Inside a command substitution (`$(...)`), the harness can miss a loop after
+a `case` statement if a pattern uses ANSI-C quoting (such as `$'esac'`) or
+an extended glob (such as `@(x)`).
+
 Only calls that share the seat's state directory can share a loop marker.
 A loop seen only by a call using a different state directory is missed.
 If you change working directories, set `ANTWARS_SEAT_STATE` to the absolute
