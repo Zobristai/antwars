@@ -228,13 +228,26 @@ describe.runIf(linux)("no game command from a shell command containing a loop (r
     expect(s.fake.orders()).toEqual([{ ants: [1] }]);
   }, 30_000);
 
-  it("entry-read in a loop writes nothing even with an existing seat state directory", async () => {
+  it("entry-read in a loop adds only an empty marker to an existing seat state directory", async () => {
     const s = await joinedSeat();
     const state = join(s.dir, ".antwars-seat", "state");
     const before = readdirSync(state);
     const run = await s.shell(`for i in 1 2; do $S entry-read queue_status --key-name ${KEY_NAME} || exit 1; done`);
     expect(run.code).toBe(0);
-    expect(readdirSync(state)).toEqual(before);
+    const added = readdirSync(state).filter((name) => !before.includes(name));
+    expect(added).toEqual([expect.stringMatching(/^shell-loop\.\d+\.\d+$/)]);
+    expect(s.state(added[0])).toBe("");
+  }, 30_000);
+
+  it("refuses a final order after a loop of entry reads even without an exit trap", async () => {
+    const s = await joinedSeat();
+    const run = await s.shell(`for i in 1 2; do $S entry-read queue_status --key-name ${KEY_NAME} || exit 1; done; ${ORDER(1)}`);
+    expect(run.code).toBe(1);
+    expect(s.fake.orders()).toEqual([]);
+    expect(run.output).toContain("contains a loop. Send this game command on its own");
+    expect(s.state("progress.log")).toContain('"reason":"loop_in_shell_command"');
+    expect((await s.shell(ORDER(1))).code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
   }, 30_000);
 
   it("sends an order beside loop words in notes, a comment and JSON", async () => {

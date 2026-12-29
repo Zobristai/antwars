@@ -31,8 +31,9 @@ export const HELP = `antwars-seat — Antwars seat harness (state in ./.antwars-
   leave                                     leave the queue only if this seat is waiting
   entry-read <read_lobby|queue_status> --key-name <KEY_NAME> ['<json args>']
                                             one read-only entry call with the named key; needs no setup,
-                                            writes nothing, never prints the key; fails, without naming
-                                            it, when the named key is absent (a key presence check)
+                                            never prints the key; fails without naming it when absent
+                                            (a key presence check). A loop may create an empty marker
+                                            in the seat state directory; writes nothing else
   create-lobby [--test [--quadrants [--map <id>]]]
                                             create an unrated public lobby, 1 per colony; prints lobbyId.
                                             --test: a test match, left out of every public list.
@@ -277,7 +278,7 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
   const [command, ...rest] = argv;
   const { flags, positional } = parseArgs(rest);
   try {
-    if (command !== "entry-read") rememberShellLoop(env, readStat);
+    rememberShellLoop(env, readStat);
     switch (command) {
       case undefined:
       case "help":
