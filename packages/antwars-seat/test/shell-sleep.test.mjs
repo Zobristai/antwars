@@ -1,7 +1,7 @@
-// Which shell texts run a sleep. Only a sleep in a command position counts,
-// never the word in free text a seat writes beside its game command.
+// Sleeps and loops count in command positions, not in free text
+// a seat writes beside its game command.
 import { describe, expect, it } from "vitest";
-import { commandSleeps, textSleeps } from "../lib/shell-sleep.mjs";
+import { commandLoops, commandSleeps, textSleeps } from "../lib/shell-sleep.mjs";
 
 const ORDER = `$S order --json '{"kind":"attack","tileX":10,"tileY":4}'`;
 
@@ -117,4 +117,51 @@ describe("commandSleeps on a process's own words", () => {
     expect(commandSleeps(["bash", "-s", ""])).toBe(false);
     expect(commandSleeps([])).toBe(false);
   });
+});
+
+describe("commandLoops", () => {
+  const loops = (text) => commandLoops(["/bin/bash", "-lc", text, ""]);
+
+  it.each([
+    ["an observe loop before a game command", `for i in 1 2; do $S observe --wait 10; done; ${ORDER}`],
+    ["a multiline loop after the command", `${ORDER}\nwhile read -r line\ndo\n echo "$line"\ndone < notes`],
+    ["an until loop around the command", `until false; do ${ORDER}; break; done`],
+    ["an implicit list", `for x; do :; done`],
+    ["an arithmetic for", `for ((i=0;i<2;i++)) do :; done`],
+    ["a braced for body", `for i in a; { echo "$i"; }`],
+    ["a line continuation", `whi\\\nle false; do :; done`],
+    ["a branch", `if true; then for i in a; do :; done; fi`],
+    ["a pipeline", `cat notes | while read x; do :; done`],
+    ["a function", `f() { until [[ -e x ]]; do :; done; }; f`],
+    ["a named function", `function f { for x in a; do :; done; }; f`],
+    ["a named coprocess", `coproc worker while true; do break; done`],
+    ["a timed loop", `time -p until false; do break; done`],
+    ["a subshell", `(while ((i++ < 1)); do :; done)`],
+    ["a substitution", `echo "$(for i in a; do echo "$i"; done)"`],
+    ["esac as a pattern alternative", `echo "$(case x in x|esac) :;; esac; for i in 1 2; do :; done)"`],
+    ["nested case arms", `echo "$(case x in x) case y in y) :;; esac; while false; do :; done;; esac)"`],
+    ["an expanded heredoc", `cat <<E\n$(while false; do :; done)\nE`],
+    ["a shell heredoc", `sh <<'E'\nuntil true; do :; done\nE`],
+    ["a nested shell", `env bash -c 'for i in a; do :; done'`],
+    ["eval", `eval 'while false; do :; done'`],
+  ])("finds %s", (_name, text) => expect(loops(text)).toBe(true));
+
+  it.each([
+    ["arguments", `echo for while until do done`],
+    ["a comment", `: # until false; do :; done`],
+    ["an intent", `$S order --json '{"intent":"for i in 1; do :; done"}'`],
+    ["a note", `cat <<'END'\nwhile true; do :; done\nEND`],
+    ["an unquoted heredoc", `cat <<END\nfor i in a; do :; done\nEND`],
+    ["escaped or quoted words", `\\for i; 'while' true; "until" false; { :; }`],
+    ["a printed script", `printf '%s' 'while true; do :; done'`],
+    ["an array", `words=(for while until do done)`],
+    ["a test", `[[ $x == for || $x == while ]]`],
+    ["a case pattern", `case $x in a) :;; for|while|until) :;; do) :;; esac`],
+    ["patterns with spaces before the close", `case x in for ) :;; do ) :;; esac`],
+    ["quoted text after an empty case", `echo "$(case x in esac) :;; esac; for i in 1 2; do :; done)"`],
+    ["text after a substitution", `echo "$(case x in x) :;; esac); for i in a; do :; done"`],
+    ["a filename", `echo test > for; cat < while; { :; }`],
+    ["a lookup", `command -v for while until`],
+    ["another language", `node -e 'for (;;) { break; }'`],
+  ])("ignores loop words in %s", (_name, text) => expect(loops(`${text}\n${ORDER}`)).toBe(false));
 });

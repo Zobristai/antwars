@@ -371,6 +371,33 @@ Node, Perl or Ruby code (`python -c`, `node -e`) or in text piped to a shell,
 one typed into a long-lived shell, or one before a game command that is the
 last command of a plain `bash -c`, which bash replaces itself with.
 
+A `for`, `while` or `until` loop before, after or around a game command also
+causes the harness to refuse it, even the first time through the loop. Send
+that game command on its own. A loop that only reads saved output beside a
+game command still causes a refusal, but is not itself scripted play. A loop
+with no game command is unaffected. Loop words in notes, JSON or comments do
+not count. If the harness sees both a sleep and a loop, it reports the sleep.
+
+The harness reads the same shell text as for `sleep`, but remembers a loop
+seen by an earlier call in the same shell command. For example, if Bash
+replaces itself with a final `order` after a loop of `observe` calls, those
+calls have already seen the loop. Only an empty `state/shell-loop.<session>.<start>`
+file is kept, never the shell text. It expires with that shell command and
+is cleaned up like a game command record. If no harness call sees the loop
+before Bash replaces itself (for example, a loop of shell builtins followed
+by a final `order` in `bash -c` with no exit trap), the harness cannot
+distinguish it from a plain command.
+The other limits on reading shell text above also apply to loops.
+
+Inside a command substitution (`$(...)`), the harness can miss a loop after
+a `case` statement if a pattern uses ANSI-C quoting (such as `$'esac'`) or
+an extended glob (such as `@(x)`).
+
+Only calls that share the seat's state directory can share a loop marker.
+A loop seen only by a call using a different state directory is missed.
+If you change working directories, set `ANTWARS_SEAT_STATE` to the absolute
+path of the seat's state directory before the first call and keep it set.
+
 The harness tells shell commands apart by their process session, read from
 `/proc`: a shell that starts each command in a new session gives each command
 its own game command. Commands typed one after another into one long-lived
@@ -378,7 +405,7 @@ shell share that shell's session, so after its first game command further game
 commands from that shell are refused until it exits. The record is an empty
 `state/game-command.<session>.<start>` file, dropped once that session has
 ended. Where `/proc` is not available (not Linux) the harness cannot tell
-shell commands apart or see a `sleep`, and sends the command.
+shell commands apart or see a `sleep` or loop, and sends the command.
 
 ## Reading the map
 
@@ -431,7 +458,7 @@ called. It exits 0 in both cases and 1 on a refusal or transport failure.
 ## Reading lobby or queue status by key name
 
 `entry-read` makes one read-only entry call for the key a name in the house key
-file holds, with no `setup` and no seat state:
+file holds. It requires neither `setup` nor seat state:
 
 ```sh
 $S entry-read queue_status --key-name ANTWARS_HOUSE_KEY_NAME
@@ -452,8 +479,11 @@ is not a JSON string, or whose value is shorter than four characters, the
 shortest value output redaction covers.
 Comment lines (starting with `#`) and lines without `=` are not key lines, and
 an empty value has nothing to keep out. JSON arguments that contain any value from the key file are refused
-unsent, since a reply may echo them. It writes no file, exits 0 on the server's
-reply, 2 on a server refusal and 1 on a local error.
+unsent, since a reply may echo them. If `entry-read` sees a loop, the harness
+may create an empty loop marker in the existing seat state directory so a
+later game command in the same shell command is refused. It writes nothing
+else. It exits 0 on the server's reply, 2 on a server refusal and 1 on a
+local error.
 
 ## Background observer
 
