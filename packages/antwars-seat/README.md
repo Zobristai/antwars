@@ -385,7 +385,8 @@ calls have already seen the loop. Only an empty `state/shell-loop.<session>.<sta
 file is kept, never the shell text. It expires with that shell command and
 is cleaned up like a game command record. If no harness call sees the loop
 before Bash replaces itself (for example, a loop of shell builtins followed
-by a final `order`), the harness cannot distinguish it from a plain command.
+by a final `order` in `bash -c` with no exit trap), the harness cannot
+distinguish it from a plain command.
 The other limits on reading shell text above also apply to loops.
 
 The harness tells shell commands apart by their process session, read from
