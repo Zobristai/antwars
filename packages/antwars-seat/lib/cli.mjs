@@ -4,7 +4,7 @@ import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { fileURLToPath } from "node:url";
 import { renderView } from "./board.mjs";
 import { entryRead } from "./entry-read.mjs";
-import { claimGameCommand, isGameCommand, procStat, refusalMessage } from "./guard.mjs";
+import { claimGameCommand, isGameCommand, procStat, refusalMessage, rememberShellLoop } from "./guard.mjs";
 import { matchClient, noteMatchReply, savedMatch, seatContext } from "./match.mjs";
 import { observerSettings, observerStatus, runObserver } from "./observer.mjs";
 import { err, out, redact } from "./redact.mjs";
@@ -277,6 +277,7 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
   const [command, ...rest] = argv;
   const { flags, positional } = parseArgs(rest);
   try {
+    rememberShellLoop(env, readStat);
     switch (command) {
       case undefined:
       case "help":

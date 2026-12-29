@@ -17,25 +17,26 @@
 // first game command that shell's further game commands are refused until it
 // exits.
 //
-// A shell command containing a sleep or a loop gets no
-// game command: it is refused before any record is made. The text comes from
+// A shell command containing a sleep or a loop gets no game command: it is
+// refused before any game command is claimed. The text comes from
 // the session leader's own command line (see shell-sleep.mjs for what counts).
-// A sleep or loop that is not in that text is not seen: one inside a script file, text
+// A sleep or loop outside that text is not seen: one inside a script file, text
 // piped to a shell or code in another language, one typed into a long-lived
 // shell, or one in a shell that has since replaced itself with the last
-// command of its text (bash -c 'sleep 5; <command>').
+// command of its text. An earlier invocation can remember a loop before
+// that replacement, but never a sleep.
 //
 // Where the key cannot be read:
 // - no /proc (not Linux): the harness cannot tell shell commands apart and
 //   sends the command;
 // - the session leader is gone (the shell command that started this process
 //   has already ended): the command is refused.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commandLoops, commandSleeps } from "./shell-sleep.mjs";
 import { stateDir } from "./state.mjs";
 
-const RECORD = /^game-command\.(\d+)\.(\d+)$/;
+const RECORD = /^(?:game-command|shell-loop)\.(\d+)\.(\d+)$/;
 
 /** Match tools that are never counted and never refused by this guard. */
 export const UNCOUNTED_TOOLS = Object.freeze(new Set(["observe", "rules"]));
@@ -106,6 +107,27 @@ function pruneEnded(dir, readStat) {
   }
 }
 
+function loopMarker(dir, key) {
+  return join(dir, `shell-loop.${key.sid}.${key.start}`);
+}
+
+/** Bash can replace itself with the final command. Earlier calls (e.g. observe)
+ * can still see the loop. Save only that fact, never the shell text or a claim. */
+export function rememberShellLoop(env, readStat = procStat, readCommand = procCommand) {
+  const key = shellCommandKey(readStat);
+  if (key.status !== "ok") return;
+  const dir = stateDir(env);
+  const marker = loopMarker(dir, key);
+  try {
+    if (existsSync(marker) || !commandLoops(readCommand(key.sid))) return;
+    writeFileSync(marker, "", { flag: "wx" });
+    pruneEnded(dir, readStat);
+  } catch {
+    // Another caller may have marked it, or state may be unavailable. Never
+    // block a read-only call; the claim still checks the shell text itself.
+  }
+}
+
 /**
  * Claims this shell command's one game command. Returns { allowed: true } or
  * { allowed: false, reason: "second_in_shell_command" | "shell_command_ended" |
@@ -121,8 +143,8 @@ export function claimGameCommand(env, readStat = procStat, readCommand = procCom
   if (key.status === "leader_gone") return { allowed: false, reason: "shell_command_ended" };
   const command = readCommand(key.sid);
   if (commandSleeps(command)) return { allowed: false, reason: "sleep_in_shell_command" };
-  if (commandLoops(command)) return { allowed: false, reason: "loop_in_shell_command" };
   const dir = stateDir(env);
+  if (existsSync(loopMarker(dir, key)) || commandLoops(command)) return { allowed: false, reason: "loop_in_shell_command" };
   mkdirSync(dir, { recursive: true });
   pruneEnded(dir, readStat);
   try {

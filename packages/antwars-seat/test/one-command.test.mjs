@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { claimGameCommand, isGameCommand, refusalMessage, shellCommandKey } from "../lib/guard.mjs";
+import { claimGameCommand, isGameCommand, refusalMessage, rememberShellLoop, shellCommandKey } from "../lib/guard.mjs";
 import { startFake, statLine } from "./fake-server.mjs";
 
 const KEY = "a".repeat(24); // a stand-in seat key
@@ -191,6 +191,19 @@ describe.runIf(linux)("no game command from a shell command containing a loop (r
     expect(logs).toHaveLength(refused);
     for (const log of logs) expect(log).toMatchObject({ tool: "order", reason: "loop_in_shell_command" });
     expect((await s.shell(whole(ORDER(1)))).code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  }, 30_000);
+
+  it("remembers a loop of observes when bash replaces itself with the final order, but not in a new shell", async () => {
+    const s = await joinedSeat();
+    // No exit trap or trailing command: the last process may no longer see the shell text.
+    const run = await s.shell(`for i in 1 2; do $S observe --wait 1 > /dev/null; done; $S order --ants "[1]"`);
+    expect(s.fake.toolCalls("observe").filter((c) => c.server === "match")).toHaveLength(2);
+    expect(s.fake.orders()).toEqual([]);
+    expect(run.code).toBe(1);
+    expect(run.output).toContain("order refused, not sent: the shell command that started it contains a loop. Send this game command on its own");
+    expect(s.state("progress.log")).toContain('"reason":"loop_in_shell_command"');
+    expect((await s.shell(ORDER(1))).code).toBe(0);
     expect(s.fake.orders()).toEqual([{ ants: [1] }]);
   }, 30_000);
 
@@ -382,6 +395,20 @@ describe("guard keys and records", () => {
       900: statLine({ pid: 900, sid: 900, start: 1 }) };
     expect(claim(env, procTable(900, table))).toEqual({ allowed: true });
     expect(readdirSync(dir).sort()).toEqual(["game-command.803.7", "game-command.900.1", "last-call"]);
+  });
+
+  it("remembers only a loop, not a sleep, and drops the marker on session id reuse", () => {
+    const { env, dir } = stateEnv();
+    const session = (start) => procTable(741, { 741: statLine({ pid: 741, sid: 741, start }) });
+    const live = session(6);
+    rememberShellLoop(env, live, () => ["bash", "-c", "sleep 1; antwars-seat observe"]);
+    expect(readdirSync(dir)).toEqual([]);
+    rememberShellLoop(env, live, () => ["bash", "-c", "while true; do antwars-seat rules; break; done"]);
+    expect(readdirSync(dir)).toEqual(["shell-loop.741.6"]);
+    expect(readFileSync(join(dir, "shell-loop.741.6"), "utf8")).toBe("");
+    expect(claim(env, live)).toEqual({ allowed: false, reason: "loop_in_shell_command" });
+    expect(claim(env, session(7))).toEqual({ allowed: true });
+    expect(readdirSync(dir)).toEqual(["game-command.741.7"]);
   });
 
   it("a loop leaves no claim and a sleep in the same shell command still takes precedence", () => {

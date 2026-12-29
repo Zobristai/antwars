@@ -376,8 +376,17 @@ causes the harness to refuse it, even the first time through the loop. Send
 that game command on its own. A loop that only reads saved output beside a
 game command still causes a refusal, but is not itself scripted play. A loop
 with no game command is unaffected. Loop words in notes, JSON or comments do
-not count. The harness reads the same shell text as for `sleep`, with the
-same limits. If it sees both a sleep and a loop, it reports the sleep.
+not count. If the harness sees both a sleep and a loop, it reports the sleep.
+
+The harness reads the same shell text as for `sleep`, but remembers a loop
+seen by an earlier call in the same shell command. For example, if Bash
+replaces itself with a final `order` after a loop of `observe` calls, those
+calls have already seen the loop. Only an empty `state/shell-loop.<session>.<start>`
+file is kept, never the shell text. It expires with that shell command and
+is cleaned up like a game command record. If no harness call sees the loop
+before Bash replaces itself (for example, a loop of shell builtins followed
+by a final `order`), the harness cannot distinguish it from a plain command.
+The other limits on reading shell text above also apply to loops.
 
 The harness tells shell commands apart by their process session, read from
 `/proc`: a shell that starts each command in a new session gives each command
