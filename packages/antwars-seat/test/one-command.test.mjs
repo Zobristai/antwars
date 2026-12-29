@@ -239,9 +239,15 @@ describe.runIf(linux)("no game command from a shell command containing a loop (r
     expect(s.state(added[0])).toBe("");
   }, 30_000);
 
-  it("refuses a final order after a loop of entry reads even without an exit trap", async () => {
+  it.each([
+    { name: "in the seat directory", before: "", after: "" },
+    { name: "across directories with shared seat state",
+      before: `export ANTWARS_SEAT_STATE="$PWD/.antwars-seat/state"; mkdir other && cd other || exit 1; `,
+      after: "cd .. || exit 1; " },
+  ])("refuses a final order after a loop of entry reads without an exit trap: $name", async ({ before, after }) => {
     const s = await joinedSeat();
-    const run = await s.shell(`for i in 1 2; do $S entry-read queue_status --key-name ${KEY_NAME} || exit 1; done; ${ORDER(1)}`);
+    const reads = `for i in 1 2; do $S entry-read queue_status --key-name ${KEY_NAME} || exit 1; done`;
+    const run = await s.shell(`${before}${reads}; ${after}${ORDER(1)}`);
     expect(run.code).toBe(1);
     expect(s.fake.orders()).toEqual([]);
     expect(run.output).toContain("contains a loop. Send this game command on its own");

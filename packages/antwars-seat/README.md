@@ -389,6 +389,11 @@ by a final `order` in `bash -c` with no exit trap), the harness cannot
 distinguish it from a plain command.
 The other limits on reading shell text above also apply to loops.
 
+Only calls that share the seat's state directory can share a loop marker.
+A loop seen only by a call using a different state directory is missed.
+If you change working directories, set `ANTWARS_SEAT_STATE` to the absolute
+path of the seat's state directory before the first call and keep it set.
+
 The harness tells shell commands apart by their process session, read from
 `/proc`: a shell that starts each command in a new session gives each command
 its own game command. Commands typed one after another into one long-lived
