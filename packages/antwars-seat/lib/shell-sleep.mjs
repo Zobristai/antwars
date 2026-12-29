@@ -1,8 +1,8 @@
-// Says whether a shell command runs a sleep. Only a sleep in a command
-// position counts: seats write free text beside their game commands (an
+// Detects sleeps and loops in shell commands. Only command positions
+// count: seats write free text beside their game commands (an
 // order's intent, a line added to a notes file), so the word alone, in quoted
-// text, a comment, an argument or a heredoc written to a file, is not a sleep.
-// A sleep in a branch (after if, || or &&) counts whether or not the branch is
+// text, a comment, an argument or a heredoc written to a file, does not count.
+// A sleep or loop in a branch (after if, || or &&) counts whether or not the branch is
 // taken: the text does not say, and one after the game command is not yet
 // decided.
 //
@@ -52,21 +52,33 @@ function splitString(text) {
     single?.replace(/\\(['\\])/g, "$1") ?? unescape(double ?? part)));
 }
 
-/** Whether one simple command, given as its words and any heredoc or here-string it reads, runs a sleep. */
 export function commandSleeps(words, heredoc = "") {
-  if (words[0] === "function") return commandSleeps(words.slice(2));
+  return commandContains("sleep", words, heredoc);
+}
+
+export function textSleeps(text, options) {
+  return textContains("sleep", text, options);
+}
+
+export function commandLoops(words) {
+  return commandContains("loop", words);
+}
+
+/** Follow shell text run by a simple command, including through wrappers. */
+function commandContains(kind, words, heredoc = "") {
+  if (words[0] === "function") return commandContains(kind, words.slice(2));
   const at = words.findIndex((word) => !KEYWORDS.has(word) && !ASSIGNMENT.test(word));
   if (at < 0) return false;
   const name = words[at].slice(words[at].lastIndexOf("/") + 1);
   const args = words.slice(at + 1);
-  if (name === "sleep") return args.length > 0;
-  if (name === "eval" || name === "trap") return textSleeps(args.slice(args[0] === "--" ? 1 : 0).join(" "));
+  if (name === "sleep") return kind === "sleep" && args.length > 0;
+  if (name === "eval" || name === "trap") return textContains(kind, args.slice(args[0] === "--" ? 1 : 0).join(" "));
   if (SHELL.test(name)) {
     const operand = countOptions(args, SHELL_VALUES);
     const has = (option) => args.slice(0, operand).some((arg) => option.test(arg));
-    if (has(/^-\w*c/)) return textSleeps(args[operand] ?? "");
+    if (has(/^-\w*c/)) return textContains(kind, args[operand] ?? "");
     // With no script file named, or with -s, a shell runs what it reads.
-    return (operand >= args.length || has(/^-\w*s/)) && textSleeps(heredoc);
+    return (operand >= args.length || has(/^-\w*s/)) && textContains(kind, heredoc);
   }
   const takesValue = RUNNERS.get(name);
   if (!takesValue) return false;
@@ -77,18 +89,18 @@ export function commandSleeps(words, heredoc = "") {
   if (split >= 0) {
     const [, joined] = SPLIT_STRING.exec(args[split]);
     const rest = args.slice(split + 1);
-    return commandSleeps(["env", ...splitString(joined || (rest.shift() ?? "")), ...rest], heredoc);
+    return commandContains(kind, ["env", ...splitString(joined || (rest.shift() ?? "")), ...rest], heredoc);
   }
   if (name === "timeout") run += 1;
   // xargs adds the arguments it reads.
-  return commandSleeps(name === "xargs" ? [...args.slice(run), "-"] : args.slice(run), heredoc);
+  return commandContains(kind, name === "xargs" ? [...args.slice(run), "-"] : args.slice(run), heredoc);
 }
 
 /**
- * Whether shell text runs a sleep, anywhere in it. With expandOnly the text is an unquoted
+ * Look for a sleep or a loop anywhere in shell text. With expandOnly the text is an unquoted
  * heredoc's, arithmetic, a ${...} or a [[ test ]]: only its $(...) and `...` run.
  */
-export function textSleeps(text, { expandOnly = false } = {}) {
+function textContains(kind, text, { expandOnly = false } = {}) {
   let pos = 0;
   let found = false;
   const heredocs = []; // Opened on the current line; their bodies start on the next.
@@ -104,7 +116,7 @@ export function textSleeps(text, { expandOnly = false } = {}) {
   /** Moves past text that is not commands, such as arithmetic, whose substitutions still run. */
   const expansion = (pattern) => {
     const match = take(pattern);
-    if (match) found ||= textSleeps(match[1], { expandOnly: true });
+    if (match) found ||= textContains(kind, match[1], { expandOnly: true });
     return match;
   };
 
@@ -122,7 +134,7 @@ export function textSleeps(text, { expandOnly = false } = {}) {
     }
     match = take(/`((?:[^`\\]|\\[^])*)`?/y);
     if (match) {
-      found ||= textSleeps(match[1].replace(/\\([`\\$])/g, "$1"));
+      found ||= textContains(kind, match[1].replace(/\\([`\\$])/g, "$1"));
       return "$";
     }
     return text[pos++];
@@ -148,7 +160,7 @@ export function textSleeps(text, { expandOnly = false } = {}) {
         body.push(line);
       }
       const heredoc = body.join("\n");
-      found ||= commandSleeps(words, heredoc) || (!literal && textSleeps(heredoc, { expandOnly: true }));
+      found ||= commandContains(kind, words, heredoc) || (!literal && textContains(kind, heredoc, { expandOnly: true }));
     }
   };
 
@@ -156,20 +168,37 @@ export function textSleeps(text, { expandOnly = false } = {}) {
   const commands = (close, { items = false } = {}) => {
     let words = [];
     let word = null;
+    let quoted = false;
+    let commandStart = true;
+    let loopHeader = false;
     let input = ""; // A here-string.
     let redirect = null; // The redirection whose target is the next word, which is not one of the command's words.
     const endWord = () => {
       if (word === null) return;
-      if (redirect === null) words.push(word);
-      else if (redirect === "<<<") input = word;
+      if (redirect === null) {
+        // Unlike a command name, a reserved word cannot be quoted or escaped.
+        // Require a header and a body opener. A word followed by | or )
+        // can be a case pattern, not a loop keyword.
+        if (kind === "loop" && !items && commandStart && !quoted && !/[|)]/.test(text[pos])) {
+          if (loopHeader && (word === "do" || word === "{")) found = true;
+          if (word === "for" || word === "while" || word === "until") loopHeader = true;
+        }
+        // A function or coprocess name and time's -p may precede a compound command.
+        const previous = words.at(-1);
+        commandStart &&= !quoted && (KEYWORDS.has(word) || word === "time" || word === "function"
+          || previous === "function" || previous === "coproc" || (previous === "time" && word === "-p"));
+        words.push(word);
+      } else if (redirect === "<<<") input = word;
+      quoted = false;
       redirect = null;
       word = null;
     };
     const endCommand = () => {
       endWord();
       redirect = null;
-      if (!items) found ||= commandSleeps(words, input);
+      if (!items) found ||= commandContains(kind, words, input);
       words = [];
+      commandStart = true;
       input = "";
     };
     while (pos < text.length && text[pos] !== close) {
@@ -188,16 +217,24 @@ export function textSleeps(text, { expandOnly = false } = {}) {
         if (/^\d+$/.test(word ?? "")) word = null; // The 2 of 2>file.
         endWord();
         redirect = match[0];
-      } else if (expansion(/\(\(([^]*?)\)\)/y)) endWord();
-      else if (take(/\(/y)) {
+      } else if (expansion(/\(\(([^]*?)\)\)/y)) {
+        endWord();
+        // An arithmetic for can put do directly after the closing )).
+        if (words.at(-1) === "for") commandStart = true;
+      } else if (take(/\(/y)) {
         const items = /^\w+\+?=$/.test(word ?? "");
         endCommand();
         commands(")", { items });
-      } else if (take(/[;&|)]/y)) endCommand();
-      else word = (word ?? "") + piece();
+      } else if (/[;&|)]/.test(text[pos])) {
+        endCommand();
+        pos += 1;
+      } else {
+        quoted ||= /['"\\]/.test(text[pos]);
+        word = (word ?? "") + piece();
+      }
     }
-    pos += 1;
     endCommand();
+    pos += 1;
   };
 
   if (expandOnly) while (pos < text.length) character(true);

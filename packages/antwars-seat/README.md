@@ -371,6 +371,14 @@ Node, Perl or Ruby code (`python -c`, `node -e`) or in text piped to a shell,
 one typed into a long-lived shell, or one before a game command that is the
 last command of a plain `bash -c`, which bash replaces itself with.
 
+A `for`, `while` or `until` loop before, after or around a game command also
+causes the harness to refuse it, even the first time through the loop. Send
+that game command on its own. A loop that only reads saved output beside a
+game command still causes a refusal, but is not itself scripted play. A loop
+with no game command is unaffected. Loop words in notes, JSON or comments do
+not count. The harness reads the same shell text as for `sleep`, with the
+same limits. If it sees both a sleep and a loop, it reports the sleep.
+
 The harness tells shell commands apart by their process session, read from
 `/proc`: a shell that starts each command in a new session gives each command
 its own game command. Commands typed one after another into one long-lived
@@ -378,7 +386,7 @@ shell share that shell's session, so after its first game command further game
 commands from that shell are refused until it exits. The record is an empty
 `state/game-command.<session>.<start>` file, dropped once that session has
 ended. Where `/proc` is not available (not Linux) the harness cannot tell
-shell commands apart or see a `sleep`, and sends the command.
+shell commands apart or see a `sleep` or loop, and sends the command.
 
 ## Reading the map
 

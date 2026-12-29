@@ -17,10 +17,10 @@
 // first game command that shell's further game commands are refused until it
 // exits.
 //
-// A shell command that runs a sleep, before or after its game command, gets no
+// A shell command containing a sleep or a loop gets no
 // game command: it is refused before any record is made. The text comes from
 // the session leader's own command line (see shell-sleep.mjs for what counts).
-// A sleep that is not in that text is not seen: one inside a script file, text
+// A sleep or loop that is not in that text is not seen: one inside a script file, text
 // piped to a shell or code in another language, one typed into a long-lived
 // shell, or one in a shell that has since replaced itself with the last
 // command of its text (bash -c 'sleep 5; <command>').
@@ -32,7 +32,7 @@
 //   has already ended): the command is refused.
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commandSleeps } from "./shell-sleep.mjs";
+import { commandLoops, commandSleeps } from "./shell-sleep.mjs";
 import { stateDir } from "./state.mjs";
 
 const RECORD = /^game-command\.(\d+)\.(\d+)$/;
@@ -109,7 +109,7 @@ function pruneEnded(dir, readStat) {
 /**
  * Claims this shell command's one game command. Returns { allowed: true } or
  * { allowed: false, reason: "second_in_shell_command" | "shell_command_ended" |
- * "sleep_in_shell_command" }.
+ * "sleep_in_shell_command" | "loop_in_shell_command" }.
  * The whole key is the record's name and the record is made by one exclusive create,
  * so exactly one process of a shell command can make it, and no other process ever
  * reads, rewrites or replaces a record of a live session. A claim whose session leader
@@ -119,7 +119,9 @@ export function claimGameCommand(env, readStat = procStat, readCommand = procCom
   const key = shellCommandKey(readStat);
   if (key.status === "no_proc") return { allowed: true };
   if (key.status === "leader_gone") return { allowed: false, reason: "shell_command_ended" };
-  if (commandSleeps(readCommand(key.sid))) return { allowed: false, reason: "sleep_in_shell_command" };
+  const command = readCommand(key.sid);
+  if (commandSleeps(command)) return { allowed: false, reason: "sleep_in_shell_command" };
+  if (commandLoops(command)) return { allowed: false, reason: "loop_in_shell_command" };
   const dir = stateDir(env);
   mkdirSync(dir, { recursive: true });
   pruneEnded(dir, readStat);
@@ -144,6 +146,8 @@ const WHY = {
   shell_command_ended: `the shell command that started it has already ended. ${ONE_PER_SHELL_COMMAND}`,
   sleep_in_shell_command: "the shell command that started it contains a sleep. "
     + "Send this game command on its own, in a shell command with no sleep.",
+  loop_in_shell_command: "the shell command that started it contains a loop. "
+    + "Send this game command on its own, in a shell command with no loop.",
 };
 
 /** The refusal printed to the seat. */
