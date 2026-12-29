@@ -171,23 +171,29 @@ function textContains(kind, text, { expandOnly = false } = {}) {
     let quoted = false;
     let commandStart = true;
     let loopHeader = false;
-    let caseDepth = 0;
+    // Each case has a subject, in, then patterns separated from bodies by ).
+    // An unquoted esac can end the case at the start of an arm, not after |.
+    const cases = [];
+    const inPattern = () => cases.at(-1) === "arm" || cases.at(-1) === "pattern";
+    const loopWord = () => {
+      const last = cases.length - 1;
+      if (cases[last] === "subject") cases[last] = "in";
+      else if (cases[last] === "in") cases[last] = "arm";
+      else if (cases[last] === "arm" && !quoted && word === "esac") cases.pop();
+      else if (inPattern()) cases[last] = "pattern";
+      else if (commandStart && !quoted) {
+        if (word === "case") cases.push("subject");
+        if (word === "esac") cases.pop();
+        if (loopHeader && (word === "do" || word === "{")) found = true;
+        if (word === "for" || word === "while" || word === "until") loopHeader = true;
+      }
+    };
     let input = ""; // A here-string.
     let redirect = null; // The redirection whose target is the next word, which is not one of the command's words.
     const endWord = () => {
       if (word === null) return;
       if (redirect === null) {
-        // Unlike a command name, a reserved word cannot be quoted or escaped.
-        // Require a header and a body opener. A word followed by | or )
-        // can be a case pattern, not a loop keyword.
-        if (kind === "loop" && !items && commandStart && !quoted) {
-          if (word === "esac" && caseDepth) caseDepth -= 1;
-          else if (!/[|)]/.test(text[pos])) {
-            if (word === "case") caseDepth += 1;
-            if (loopHeader && (word === "do" || word === "{")) found = true;
-            if (word === "for" || word === "while" || word === "until") loopHeader = true;
-          }
-        }
+        if (kind === "loop" && !items) loopWord();
         // A function or coprocess name and time's -p may precede a compound command.
         const previous = words.at(-1);
         commandStart &&= !quoted && (KEYWORDS.has(word) || word === "time" || word === "function"
@@ -211,7 +217,7 @@ function textContains(kind, text, { expandOnly = false } = {}) {
         // Finish a possible esac before deciding whether this ) ends a
         // pattern inside the substitution or the substitution itself.
         endWord();
-        if (!caseDepth) break;
+        if (!inPattern()) break;
       }
       let match;
       if (take(/\\\n/y)) continue;
@@ -232,13 +238,17 @@ function textContains(kind, text, { expandOnly = false } = {}) {
         endWord();
         // An arithmetic for can put do directly after the closing )).
         if (words.at(-1) === "for") commandStart = true;
+      } else if (cases.at(-1) === "arm" && take(/\(/y)) {
+        cases[cases.length - 1] = "pattern"; // Optional opening parenthesis.
       } else if (take(/\(/y)) {
         const items = /^\w+\+?=$/.test(word ?? "");
         endCommand();
         commands(")", { items });
       } else if (/[;&|)]/.test(text[pos])) {
         endCommand();
-        pos += 1;
+        if (inPattern() && text[pos] === ")") cases[cases.length - 1] = "body";
+        if (cases.at(-1) === "body" && take(/;;?&|;;/y)) cases[cases.length - 1] = "arm";
+        else pos += 1;
       } else {
         quoted ||= /['"\\]/.test(text[pos]);
         word = (word ?? "") + piece();

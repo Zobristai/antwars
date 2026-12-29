@@ -277,7 +277,7 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
   const [command, ...rest] = argv;
   const { flags, positional } = parseArgs(rest);
   try {
-    rememberShellLoop(env, readStat);
+    if (command !== "entry-read") rememberShellLoop(env, readStat);
     switch (command) {
       case undefined:
       case "help":

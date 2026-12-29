@@ -180,6 +180,7 @@ describe.runIf(linux)("no game command from a shell command containing a loop (r
     { name: "until around", script: `until false; do ${ORDER(1)}; break; done`, refused: 1 },
     { name: "builtin loop before a final order with shell text retained", script: `for i in 1 2; do :; done; ${ORDER(1)}`, refused: 1 },
     { name: "after a case arm inside a substitution", script: `echo "$(case x in x) :;; esac; for i in 1 2; do :; done)"; ${ORDER(1)}`, refused: 1 },
+    { name: "after esac as a pattern alternative", script: `echo "$(case x in x|esac) :;; esac; for i in 1 2; do :; done)"; ${ORDER(1)}`, refused: 1 },
     { name: "observe waits before", script: `for i in 1 2; do $S observe --wait 1; done; ${ORDER(1)}`, refused: 1 },
     { name: "read saved output after", script: `$S call order '{"ants":[1]}'; while read line; do :; done <<< saved`, refused: 1 },
     { name: "until before", script: `until true; do :; done; ${ORDER(1)}`, refused: 1 },
@@ -216,6 +217,24 @@ describe.runIf(linux)("no game command from a shell command containing a loop (r
     expect(s.fake.toolCalls("observe").filter((c) => c.server === "match")).toHaveLength(2);
     expect(s.fake.toolCalls("rules")).toHaveLength(2);
     expect(s.state("progress.log")).not.toContain("game_command_refused");
+  }, 30_000);
+
+  it.each([
+    `case x in for ) :;; do ) :;; esac`,
+    `echo "$(case x in esac) :;; esac; for i in 1 2; do :; done)"`,
+  ])("sends an order after a case containing only patterns or quoted text: %s", async (script) => {
+    const s = await joinedSeat();
+    expect((await s.shell(whole(`${script}; ${ORDER(1)}`))).code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  }, 30_000);
+
+  it("entry-read in a loop writes nothing even with an existing seat state directory", async () => {
+    const s = await joinedSeat();
+    const state = join(s.dir, ".antwars-seat", "state");
+    const before = readdirSync(state);
+    const run = await s.shell(`for i in 1 2; do $S entry-read queue_status --key-name ${KEY_NAME} || exit 1; done`);
+    expect(run.code).toBe(0);
+    expect(readdirSync(state)).toEqual(before);
   }, 30_000);
 
   it("sends an order beside loop words in notes, a comment and JSON", async () => {
