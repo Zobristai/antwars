@@ -402,6 +402,8 @@ It reads only the text its shell was started with, so it does not see one:
   replaces itself with that command, and the text is gone;
 - under a name it cannot follow, such as a command held in a variable or
   `from time import sleep as s`;
+- made in a less usual way, such as Python's `threading.Timer`, a queue's
+  timeout, or a clock checked inside an endless loop;
 - in a language, program or shell setting it does not know, such as `TMOUT`.
 
 A `for`, `while` or `until` loop before, after or around a game command also

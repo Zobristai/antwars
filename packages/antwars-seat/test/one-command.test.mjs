@@ -354,6 +354,7 @@ describe.runIf(linux)("no game command from a shell command containing another t
     { name: "Node reading a saved reply", script: `$S observe --raw > o.json; ${ORDER(1)}; node -e 'console.log(typeof JSON.parse(require("fs").readFileSync("o.json","utf8")))'` },
     { name: "a Node promise timer that is imported but not called", script: `node -e 'const {setTimeout: delay} = require("timers/promises"); console.log("ready")'; ${ORDER(1)}` },
     { name: "a zero Node timer and the promise module's name in text", script: `node -e 'const t=require("node:timers"); t.setTimeout(()=>{},0); console.log("timers/promises")'; ${ORDER(1)}` },
+    { name: "a Python event checked without waiting", script: `python3 -c 'from threading import Event; e=Event(); print(e.wait(timeout=0))'; ${ORDER(1)}` },
     { name: "Python reading saved JSON", script: `echo '{"tick":1}' > o.json; python3 -c 'import json; print(json.load(open("o.json"))["tick"])'; ${ORDER(1)}` },
     { name: "wait words in an echo, a comment and a notes heredoc", script: `echo "setTimeout(f, 5000); read -t 5" >> n.md # time.sleep(5)\ncat >> n.md <<'E'\nnode -e 'setTimeout(f, 5000)'\nE\n${ORDER(1)}` },
   ])("sends a game command beside $name", async ({ script }) => {

@@ -50,9 +50,10 @@ const LANGUAGES = {
   },
 };
 
-/** Whether an argument is there and is not a zero delay. */
-export function isDelay(argument) {
-  return Boolean(argument) && !/^(?:0*\.?0*|undefined|null|None)$/.test(argument);
+/** Whether an argument, given by place or by keyword, is there and is not a zero delay. */
+export function isDelay(argument = "") {
+  const value = argument.replace(/^\w+\s*=\s*/, "");
+  return !/^(?:undefined|null|None)$/.test(value) && !(Number(value) <= 0);
 }
 
 /** The code without its text: a string leaves its index in strings, in quotes. Code inside a string stays code. */
@@ -147,13 +148,14 @@ function moduleCalls(bare, strings, module, functions) {
     .replace(/\bfrom\s*"(\d+)"/g, (whole, at) => (module.test(strings[at]) ? "from @" : whole))
     .replace(/\(\s*await\s+@\s*\)|\bawait\s+@/g, "@");
   const names = [...text.matchAll(new RegExp(String.raw`(?<![\w$])([\w$]+)\s*=\s*@\s*\.\s*${functions}\b(?!\s*\()`, "g"))].map(([, name]) => name);
-  for (const [, items] of text.matchAll(/\{([^{}]*)\}\s*(?:=|\bfrom)\s*@(?!\s*\.)/g)) {
-    for (const item of items.split(",")) {
+  for (const [, items, thenItems] of text.matchAll(/\{([^{}]*)\}\s*(?:=|\bfrom)\s*@(?!\s*\.)|@\s*\.\s*then\s*\((?:\s*async\b)?[\s(]*\{([^{}]*)\}/g)) {
+    for (const item of (items ?? thenItems).split(",")) {
       const match = new RegExp(String.raw`^\s*(${functions})\s*(?:(?:\bas\b|:)\s*([\w$]+)\s*)?$`).exec(item);
       if (match) names.push(match[2] ?? match[1]);
     }
   }
-  const modules = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*@(?!\s*\.)|\bimport\s+(?:\*\s*as\s+)?([\w$]+)\s*(?:,\s*\{[^{}]*\}\s*)?from\s*@/g)].map((match) => match[1] ?? match[2]);
+  const modules = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*@(?!\s*\.)|\bimport\s+(?:\*\s*as\s+)?([\w$]+)\s*(?:,\s*\{[^{}]*\}\s*)?from\s*@|@\s*\.\s*then\s*\((?:\s*async\b)?[\s(]*([\w$]+)/g)]
+    .map((match) => match[1] ?? match[2] ?? match[3]);
   const through = String.raw`(?:@|(?<![\w$.])(?:${modules.map(escape).join("|") || "@"}))\s*\.\s*${functions}`;
   const named = names.map((name) => String.raw`(?<![\w$.])${escape(name)}`);
   return { text, pattern: new RegExp(String.raw`(?:${[through, ...named].join("|")})\s*\(`, "g") };
@@ -205,9 +207,10 @@ export function readCode(code, language) {
   const { text, pattern } = runs(bare, strings);
   const commands = [...text.matchAll(pattern)].map((match) => {
     const [given] = /^(?:"\d+"|[\s,[])*/.exec(text.slice(match.index + match[0].length));
-    const words = [...given.matchAll(/"(\d+)"/g)].map(([, at]) => strings[at]);
+    const words = [...given.matchAll(/"(\d+)"/g)].map(([, at]) => strings[at].replace(/\\(["'`\\])/g, "$1"));
+    // One string alone is shell text; a list, or a program and its list, is words.
     // The $ stands for what the code may add, such as a duration.
-    return /[[,]/.test(given) ? [...words, "$"] : ["sh", "-c", `${words[0] ?? ""}$`];
+    return given.includes("[") || words.length > 1 ? [...words, "$"] : ["sh", "-c", `${words[0] ?? ""}$`];
   });
   return { waits: waits(bare, strings), commands };
 }
