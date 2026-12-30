@@ -47,6 +47,9 @@ export const HELP = `antwars-seat — Antwars seat harness (state in ./.antwars-
                                             cells (food, queens with hp, ants by colony/caste/hp), own territory and sighted enemy territory by colony
                                             rows, squad, queens, marks — nothing cut; says when more cells follow.
                                             --raw prints the server reply unchanged (map only with --map)
+                                            --wait S waits up to 10 s; --since N reads event history from cursor N.
+                                            observe --json is refused. For JSON options such as eventFilter use:
+  call observe '{"waitSeconds":10,"map":true}'  include "map":true for territory; see tools observe for all options
   board                                     read-only, exactly one observe call (map:true): the same decoded view
   rules
   tools [name]                              tools the match server lists, with arguments
@@ -319,6 +322,9 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
         return reply.ok ? 0 : 2;
       }
       case "observe": {
+        if (rest.some((arg) => arg === "--json" || arg.startsWith("--json="))) {
+          throw new Error(`--json is not supported; nothing was sent. Use observe --wait S or pass JSON directly, e.g. call observe '{"waitSeconds":10,"map":true}'. See tools observe for all options.`);
+        }
         const args = {};
         if (flags.since !== undefined) args.since = Number(flags.since);
         if (flags.wait !== undefined) args.waitSeconds = Number(flags.wait);

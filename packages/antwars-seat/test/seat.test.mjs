@@ -544,6 +544,41 @@ describe("match commands", () => {
     expect(JSON.parse(s.printed.join("")).view.territory.data).toBe("A3A=");
   });
 
+  it("refuses observe --json without sending anything and names the forms to use", async () => {
+    const s = await seat({ pairAfterMs: 0 });
+    expect(await s.cli("go")).toBe(0);
+    const before = s.fake.calls.length;
+    for (const args of [
+      ["--json", '{"waitSeconds":10}'], ["--json", '{"eventFilter":{"exclude":["fight"]}}'],
+      ["--json", '{"since":0}'], ["--json", '{"map":false}'], ["--json", '{"cellsCursor":"snap:2"}'],
+      ["--wait", "2", "--json", '{"unknown":true}'], ['--json={"waitSeconds":10}'],
+      ["--json", "not JSON"], ["--json", ""], ["--json"],
+    ]) {
+      s.printed.length = 0;
+      expect(await s.cli("observe", ...args)).toBe(1);
+      expect(s.fake.calls).toHaveLength(before);
+      const message = s.printed.join("");
+      expect(message).toContain("observe --wait");
+      expect(message).toContain(`call observe '{"waitSeconds":10,"map":true}'`);
+    }
+  });
+
+  it("sends the wait flag with the readable map and passes positional observe JSON through unchanged", async () => {
+    const s = await seat({ pairAfterMs: 0 });
+    expect(await s.cli("go")).toBe(0);
+    const before = s.fake.toolCalls("observe").length;
+    expect(await s.cli("observe", "--wait", "10")).toBe(0);
+    const args = { waitSeconds: 10, map: true, since: 0, eventFilter: { exclude: ["fight"] } };
+    expect(await s.cli("call", "observe", JSON.stringify(args))).toBe(0);
+    expect(s.fake.toolCalls("observe").slice(before).map((c) => c.args)).toEqual([{ waitSeconds: 10, map: true }, args]);
+  });
+
+  it("help shows how to pass JSON to observe", async () => {
+    const s = await seat();
+    expect(await s.cli("help")).toBe(0);
+    expect(s.printed.join("")).toContain("call observe '");
+  });
+
   it("board makes exactly one observe call and no other game call, and prints the same view", async () => {
     const s = await seat({ pairAfterMs: 0 });
     await s.cli("go");
