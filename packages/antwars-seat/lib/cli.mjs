@@ -47,10 +47,13 @@ export const HELP = `antwars-seat — Antwars seat harness (state in ./.antwars-
                                             cells (food, queens with hp, ants by colony/caste/hp), own territory and sighted enemy territory by colony
                                             rows, squad, queens, marks — nothing cut; says when more cells follow.
                                             --raw prints the server reply unchanged (map only with --map)
+                                            --wait S waits up to 10 s; --since N reads event history from cursor N.
+                                            observe --json is refused. For JSON options such as eventFilter use:
+  call observe '{"waitSeconds":10,"map":true}'  include "map":true for territory; see tools observe for all options
   board                                     read-only, exactly one observe call (map:true): the same decoded view
   rules
   tools [name]                              tools the match server lists, with arguments
-  call <tool> ['<json args>']               any match tool, one call
+  call <tool> ['<json args>']               any match tool, one call; pass JSON directly, not with --json
   <tool> [--arg value ...]                  any match tool by name, e.g. order --json '{...}'
                                             game commands (any match tool but observe and rules): at most one per
                                             shell command; a further one started by the same shell command (chain,
@@ -83,6 +86,10 @@ export function parseArgs(argv) {
     } else positional.push(arg);
   }
   return { flags, positional };
+}
+
+function hasJsonFlag(args) {
+  return args.some((arg) => arg === "--json" || arg.startsWith("--json="));
 }
 
 /** Flag text to a JSON value: numbers, booleans, null, JSON objects/arrays; otherwise the string. */
@@ -319,6 +326,9 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
         return reply.ok ? 0 : 2;
       }
       case "observe": {
+        if (hasJsonFlag(rest)) {
+          throw new Error(`--json is not supported; nothing was sent. Use observe --wait S or pass JSON directly, e.g. call observe '{"waitSeconds":10,"map":true}'. See tools observe for all options.`);
+        }
         const args = {};
         if (flags.since !== undefined) args.since = Number(flags.since);
         if (flags.wait !== undefined) args.waitSeconds = Number(flags.wait);
@@ -334,6 +344,7 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
       case "tools":
         return await listTools(positional[0], env, clock);
       case "call": {
+        if (hasJsonFlag(rest)) throw new Error("--json is not supported; nothing was sent. Use call <tool> '<JSON object>'.");
         if (!positional[0]) throw new Error("usage: antwars-seat call <tool> ['<json args>']");
         const args = positional[1] === undefined ? {} : JSON.parse(positional[1]);
         return await matchCall(positional[0], args, env, clock, { raw: flags.raw === true, readStat });

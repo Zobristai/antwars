@@ -339,7 +339,26 @@ Each command is one tool call. The MCP session is shared through
 initializes again, re-joins the seat and retries the call. Calls are spaced at
 least 600 ms apart across all of the seat's harness processes (the server allows
 about 2 calls/s) and a `call_rate` refusal is retried after `retryAfterMs`.
-Per-tool flags take JSON values (`--tileX 10`, `--ants '[1,2]'`) or `--json`.
+For tools such as `order`, use individual flags with JSON values (`--tileX 10`,
+`--ants '[1,2]'`) or `--json`.
+
+### Observe options
+
+`observe` has its own flags. Use `--wait S` to wait up to 10 seconds, `--since N`
+to read event history from cursor N (0 for the start), and `--cellsCursor C` for
+the next page of cells. The decoded view includes territory. With `--raw`, add
+`--map` for territory.
+
+`observe --json` is refused without sending a request. For any server option,
+including `eventFilter`, pass one JSON object directly to `call observe`.
+It sends the object as given, so include `"map":true` for territory.
+
+```sh
+$S tools observe    # list the server's options
+$S observe --wait 10
+$S call observe '{"waitSeconds":10,"map":true}'
+$S call observe '{"since":0,"eventFilter":{"exclude":["fight"]},"map":true}'
+```
 
 ### One game command per shell command
 
