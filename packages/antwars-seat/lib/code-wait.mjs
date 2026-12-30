@@ -107,7 +107,8 @@ function separate(code, { tokens, templates, backticks }) {
   return { bare, strings };
 }
 
-const escape = (name) => name.replace(/[$.]/g, "\\$&");
+/** Text as a pattern that matches only itself. */
+export const escapePattern = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
 /** Each call the pattern (ending at its parenthesis) finds: its arguments' text, and where it starts and ends. */
 function calls(bare, pattern) {
@@ -134,7 +135,7 @@ function isLimit(bare, { start, end }) {
   if (/^\s*\.unref\s*\(/.test(bare.slice(end))) return true;
   const name = /(?<![\w$.])([\w$.]+)\s*=\s*(?:[\w$]+\.)?$/.exec(bare.slice(0, start))?.[1];
   return name !== undefined
-    && new RegExp(String.raw`\bclear(?:Timeout|Interval)\s*\(\s*${escape(name)}\s*\)|(?<![\w$.])${escape(name)}\??\.unref\s*\(`).test(bare.slice(0, start) + bare.slice(end));
+    && new RegExp(String.raw`\bclear(?:Timeout|Interval)\s*\(\s*${escapePattern(name)}\s*\)|(?<![\w$.])${escapePattern(name)}\??\.unref\s*\(`).test(bare.slice(0, start) + bare.slice(end));
 }
 
 /**
@@ -156,8 +157,8 @@ function moduleCalls(bare, strings, module, functions) {
   }
   const modules = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*@(?!\s*\.)|\bimport\s+(?:\*\s*as\s+)?([\w$]+)\s*(?:,\s*\{[^{}]*\}\s*)?from\s*@|@\s*\.\s*then\s*\((?:\s*async\b)?[\s(]*([\w$]+)/g)]
     .map((match) => match[1] ?? match[2] ?? match[3]);
-  const through = String.raw`(?:@|(?<![\w$.])(?:${modules.map(escape).join("|") || "@"}))\s*\.\s*${functions}`;
-  const named = names.map((name) => String.raw`(?<![\w$.])${escape(name)}`);
+  const through = String.raw`(?:@|(?<![\w$.])(?:${modules.map(escapePattern).join("|") || "@"}))\s*\.\s*${functions}`;
+  const named = names.map((name) => String.raw`(?<![\w$.])${escapePattern(name)}`);
   return { text, pattern: new RegExp(String.raw`(?:${[through, ...named].join("|")})\s*\(`, "g") };
 }
 
@@ -168,7 +169,7 @@ function nodeWaits(bare, strings) {
   const promised = calls(text, pattern);
   const ends = new Set(promised.map(({ end }) => end));
   const promisified = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*(?:[\w$."()]*\.)?promisify\s*\(\s*setTimeout\s*\)(?!\s*\()/g)]
-    .map(([, name]) => String.raw`(?<![\w$.])${escape(name)}`);
+    .map(([, name]) => String.raw`(?<![\w$.])${escapePattern(name)}`);
   const delayFirst = [String.raw`\bpromisify\s*\(\s*setTimeout\s*\)`, String.raw`\bscheduler\.wait`, String.raw`\bBun\.sleep(?:Sync)?`, ...promisified];
   return [...promised, ...calls(text, new RegExp(String.raw`(?:${delayFirst.join("|")})\s*\(`, "g"))].some(({ args }) => isDelay(args[0]))
     || calls(text, /\bset(?:Timeout|Interval)\s*\(/g).some((call) => !ends.has(call.end) && isDelay(call.args[1]) && !isLimit(text, call))
@@ -180,7 +181,7 @@ function nodeWaits(bare, strings) {
 
 function pythonWaits(bare) {
   // Another object's wait, such as a process's, has a time limit and not a delay.
-  const events = [...bare.matchAll(/(?<![\w.])([\w.]+)\s*=\s*(?:\w+\.)*Event\s*\(/g)].map(([, name]) => String.raw`(?<![\w.])${escape(name)}`);
+  const events = [...bare.matchAll(/(?<![\w.])([\w.]+)\s*=\s*(?:\w+\.)*Event\s*\(/g)].map(([, name]) => String.raw`(?<![\w.])${escapePattern(name)}`);
   const eventWaits = new RegExp(String.raw`(?:${[String.raw`\bEvent\s*\(\s*\)`, ...events].join("|")})\s*\.\s*wait\s*\(`, "g");
   return calls(bare, /(?<!\bdef\s+)\bsleep\s*\(/g).some(({ args }) => isDelay(args[0]))
     || calls(bare, eventWaits).some(({ args }) => isDelay(args[0]))

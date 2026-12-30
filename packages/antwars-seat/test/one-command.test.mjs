@@ -330,6 +330,7 @@ describe.runIf(linux)("no game command from a shell command containing another t
 
   it.each([
     { name: "a Node wait first", script: `node -e 'setTimeout(()=>{}, 100)'; ${ORDER(1)}` },
+    { name: "a Node wait after an option with a separate value", script: `node --input-type module -e 'setTimeout(()=>{}, 100)'; ${ORDER(1)}` },
     { name: "a Node wait after", script: `${ORDER(1)}; node -e 'setTimeout(()=>{}, 100)'` },
     { name: "a Python wait first", script: `python3 -c 'import time; time.sleep(0.1)' && ${ORDER(1)}` },
     { name: "a Python heredoc wait first", script: `python3 - <<'E'\nimport time\ntime.sleep(0.1)\nE\n${ORDER(1)}` },
@@ -355,6 +356,8 @@ describe.runIf(linux)("no game command from a shell command containing another t
     { name: "a Node promise timer that is imported but not called", script: `node -e 'const {setTimeout: delay} = require("timers/promises"); console.log("ready")'; ${ORDER(1)}` },
     { name: "a zero Node timer and the promise module's name in text", script: `node -e 'const t=require("node:timers"); t.setTimeout(()=>{},0); console.log("timers/promises")'; ${ORDER(1)}` },
     { name: "a Python event checked without waiting", script: `python3 -c 'from threading import Event; e=Event(); print(e.wait(timeout=0))'; ${ORDER(1)}` },
+    { name: "Python given wait code only as an argument", script: `python3 -c 'import sys; print(sys.argv)' -c 'time.sleep(5)'; ${ORDER(1)}` },
+    { name: "timeout on tail following a real file beside /dev/null", script: `echo x > play.log; timeout 0.2 tail -f play.log /dev/null; ${ORDER(1)}` },
     { name: "Python reading saved JSON", script: `echo '{"tick":1}' > o.json; python3 -c 'import json; print(json.load(open("o.json"))["tick"])'; ${ORDER(1)}` },
     { name: "wait words in an echo, a comment and a notes heredoc", script: `echo "setTimeout(f, 5000); read -t 5" >> n.md # time.sleep(5)\ncat >> n.md <<'E'\nnode -e 'setTimeout(f, 5000)'\nE\n${ORDER(1)}` },
   ])("sends a game command beside $name", async ({ script }) => {
@@ -408,6 +411,15 @@ ${mark} --json '{"verb":"REMOVE","markId":5}'`;
     }));
     expect(sent).toEqual(scripts.map((script) => ({ script, code: 0, orders: 1, long: script.includes(slowObserves) })));
   }, 60_000);
+
+  it("a final game command that bash replaced itself with is sent after more than 5 s of computing", async () => {
+    const work = `node -e 'const { pbkdf2Sync } = require("crypto"); while (process.cpuUsage().user < 5.5e6) pbkdf2Sync("a", "b", 20000, 64, "sha512")'`;
+    for (const order of [ORDER(1), `timeout 20 ${ORDER(1)}`]) {
+      const s = await joinedSeat();
+      expect((await s.shell(`${work}\n${order}`)).code).toBe(0);
+      expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+    }
+  }, 90_000);
 
   it.each([
     { name: "sleep", script: "sleep 0.1", reason: "sleep_in_shell_command" },
@@ -584,7 +596,7 @@ describe("guard keys and records", () => {
     expect(refusalMessage("order", "sleep_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a sleep. "
       + "Send this game command on its own, in a shell command with no sleep.");
     expect(refusalMessage("order", "timed_wait_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a timed wait "
-      + "(such as a timer in node -e or python3 -c, or read -t) or ran for 5 s or more first. A timed wait in any language beside a harness command counts as a sleep. "
+      + "(such as a timer in node -e or python3 -c, or read -t) or sat idle for 5 s or more first. A timed wait in any language beside a harness command counts as a sleep. "
       + "Send this game command on its own. To wait, use observe --wait S, or a sleep as its own shell command.");
   });
 });

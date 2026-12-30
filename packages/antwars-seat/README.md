@@ -399,7 +399,7 @@ It reads only the text its shell was started with, so it does not see one:
 - inside a script file, or in text piped to a shell or an interpreter;
 - typed into a long-lived shell;
 - when bash has replaced itself with the last command of its text, as described
-  below, and the wait was shorter than 5 s;
+  below, and the wait was shorter than 5 s or kept the processor busy;
 - under a name it cannot follow, such as a command held in a variable or
   `from time import sleep as s`;
 - made in a less usual way, such as Python's `threading.Timer`, a queue's
@@ -424,9 +424,11 @@ the harness has two other ways to tell:
   an empty `state/shell-<sleep, wait, loop or clear>.<session>.<start>` file is
   kept, never the shell text. It expires with that shell command and is cleaned
   up like a game command record.
-- With no earlier harness call, a shell that ran for 5 s or more before the game
-  command counts as a timed wait, whatever it was doing. Send a game command
-  that follows such slow work on its own. A shorter wait, or a loop, is missed.
+- With no earlier harness call, a shell that sat idle for 5 s or more before the
+  game command counts as a timed wait. Time its commands spent computing is not
+  idle, but time spent on a slow download is: send a game command that follows
+  one on its own. A shorter wait, a wait that keeps the processor busy, and a
+  loop are missed.
 
 The other limits on reading shell text above also apply to loops.
 

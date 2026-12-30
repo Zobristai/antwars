@@ -27,7 +27,7 @@
 // Bash replaces itself with the last command of its text when nothing, such as
 // an exit trap, is left to run, and the text is gone. What an earlier
 // invocation saw in it is remembered. With no earlier invocation, all that is
-// left is how long the shell ran first: from LONG_BEFORE_S it counts as a wait.
+// left is how long the shell sat idle first: from IDLE_LIMIT_S it counts as a wait.
 //
 // Where the key cannot be read:
 // - no /proc (not Linux): the harness cannot tell shell commands apart and
@@ -45,8 +45,8 @@ const BANNED = [
   { kind: "wait", has: commandWaits, reason: "timed_wait_in_shell_command" },
   { kind: "loop", has: commandLoops, reason: "loop_in_shell_command" },
 ];
-/** Seconds a shell may run before a final game command that replaced it: enough for slow work, less than a wait worth making. */
-const LONG_BEFORE_S = 5;
+/** Seconds a shell may sit idle before a final game command that replaced it: less than a wait worth making. */
+const IDLE_LIMIT_S = 5;
 const RECORD = /^(?:game-command|shell-(?:sleep|wait|loop|clear))\.(\d+)\.(\d+)$/;
 
 /** Match tools that are never counted and never refused by this guard. */
@@ -128,11 +128,16 @@ function shellReplaced(key, command) {
   return key.sid === process.pid || /(?:^|\/)timeout$/.test(command[0] ?? "");
 }
 
-/** Seconds from the session leader's start to this process's. A process keeps its start time when it replaces itself. */
-function secondsBefore(key) {
+/**
+ * Seconds from the session leader's start to this process's, less the processor
+ * time of the commands it ran: work uses it and a wait does not. A process keeps
+ * both numbers when it replaces itself.
+ */
+function idleSeconds(key, readStat) {
   try {
-    // Linux reports start times to programs in hundredths of a second.
-    return Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) - process.uptime() - Number(key.start) / 100;
+    const [childUser, childSystem] = statFields(readStat(key.sid)).slice(13, 15).map(Number);
+    // Linux reports these times to programs in hundredths of a second.
+    return Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) - process.uptime() - (Number(key.start) + childUser + childSystem) / 100;
   } catch {
     return 0;
   }
@@ -157,11 +162,11 @@ export function rememberShellText(env, readStat = procStat, readCommand = procCo
 }
 
 /** Why this shell command may send no game command, or undefined. */
-function bannedReason(dir, key, command) {
+function bannedReason(dir, key, command, readStat) {
   const seen = BANNED.find(({ has }) => has(command)) ?? BANNED.find(({ kind }) => existsSync(shellMarker(dir, key, kind)));
   if (seen) return seen.reason;
   const unseen = shellReplaced(key, command) && !existsSync(shellMarker(dir, key, "clear"));
-  return unseen && secondsBefore(key) >= LONG_BEFORE_S ? "timed_wait_in_shell_command" : undefined;
+  return unseen && idleSeconds(key, readStat) >= IDLE_LIMIT_S ? "timed_wait_in_shell_command" : undefined;
 }
 
 /**
@@ -178,7 +183,7 @@ export function claimGameCommand(env, readStat = procStat, readCommand = procCom
   if (key.status === "no_proc") return { allowed: true };
   if (key.status === "leader_gone") return { allowed: false, reason: "shell_command_ended" };
   const dir = stateDir(env);
-  const reason = bannedReason(dir, key, readCommand(key.sid));
+  const reason = bannedReason(dir, key, readCommand(key.sid), readStat);
   if (reason) return { allowed: false, reason };
   mkdirSync(dir, { recursive: true });
   pruneEnded(dir, readStat);
@@ -204,7 +209,7 @@ const WHY = {
   sleep_in_shell_command: "the shell command that started it contains a sleep. "
     + "Send this game command on its own, in a shell command with no sleep.",
   timed_wait_in_shell_command: "the shell command that started it contains a timed wait (such as a timer in node -e or python3 -c, or read -t) "
-    + `or ran for ${LONG_BEFORE_S} s or more first. `
+    + `or sat idle for ${IDLE_LIMIT_S} s or more first. `
     + "A timed wait in any language beside a harness command counts as a sleep. Send this game command on its own. "
     + "To wait, use observe --wait S, or a sleep as its own shell command.",
   loop_in_shell_command: "the shell command that started it contains a loop. "

@@ -37,28 +37,46 @@ const ESCAPES = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
 const SPLIT_ESCAPES = { ...ESCAPES, _: " " };
 const SHELL = /^(?:ba|da|k|z)?sh$/;
 const SHELL_VALUES = /^(?:[-+]\w*[oO]|--rcfile|--init-file)$/;
-/** Interpreters: the options whose value (or the text after =) is code, and all the options whose value is the next word. */
+/** Node's long options, other than those for code, whose value may be the next word. */
+const NODE_VALUES = ["allow-fs-(?:read|write)", "conditions", "(?:experimental-)?config-file", "cpu-prof-(?:dir|interval|name)",
+  "diagnostic-dir", "disable-(?:proto|warning)", "dns-result-order", "env-file(?:-if-exists)?", "(?:experimental-)?loader", "experimental-package-map",
+  "heap-prof-(?:dir|interval|name)", "heapsnapshot-(?:near-heap-limit|signal)", "icu-data-dir", "import", "input-type",
+  "(?:debug|inspect)-port", "inspect-publish-uid", "localstorage-file", "max-http-header-size", "max-old-space-size-percentage", "network-family-autoselection-attempt-timeout",
+  "openssl-config", "redirect-warnings", "report-(?:dir|directory|filename|signal)", "require", "secure-heap(?:-min)?", "snapshot-blob",
+  "(?:experimental-)?test-(?:concurrency|coverage-(?:branches|exclude|functions|include|lines)|global-setup|isolation|name-pattern|random-seed|reporter(?:-destination)?|rerun-failures|shard|skip-pattern|tag-filter|timeout)",
+  "title", "tls-(?:cipher-list|keylog)", "trace-(?:event-categories|event-file-pattern|require-module)", "unhandled-rejections", "use-largepages",
+  "v8-pool-size", "watch-kill-signal"].join("|");
+/**
+ * Interpreters: the options whose value (or the text after =) is code, all the options whose
+ * value is the next word, and the options after which the rest are the program's own arguments.
+ */
 const INTERPRETERS = [
   { name: /^(?:node|nodejs|bun)$/, language: "node", code: /^(?:-p?e|-p|--eval|--print)(?:=([^]*))?$/,
-    takesValue: /^(?:-p?e|-[prC]|--(?:eval|print|require|import|conditions|loader|experimental-loader))$/ },
-  { name: /^python[\d.]*$/, language: "python", code: /^-[a-zA-Z]*c([^]*)$/, takesValue: /^-[a-zA-Z]*[cmWX]$/ },
-  { name: /^perl[\d.]*$/, language: "perl", code: /^-(?![MmI])\w*[eE]$/, takesValue: /^-(?:(?![MmI])\w*[eE]|I)$/ },
-  { name: /^ruby[\d.]*$/, language: "ruby", code: /^-(?![rI])\w*e$/, takesValue: /^-(?:(?![rI])\w*e|[rIC])$/ },
+    takesValue: new RegExp(`^(?:-p?e|-[prC]|--(?:eval|print|${NODE_VALUES}))$`), last: /^--?$/ },
+  { name: /^python[\d.]*$/, language: "python", code: /^-[^-cmWX]*c([^]*)$/, module: /^-[^-cmWX]*m/,
+    takesValue: /^(?:-[^-cmWX]*[cmWX]|--check-hash-based-pycs)$/, last: /^-(?:-?$|[^-cmWX]*[cm])/ },
+  { name: /^perl[\d.]*$/, language: "perl", code: /^-(?![MmI])[^\WeE]*[eE]([^]*)$/, takesValue: /^-(?:(?![MmI])[^\WeE]*[eE]|I)$/, last: /^--?$/ },
+  { name: /^ruby[\d.]*$/, language: "ruby", code: /^-(?![rI])[^\We]*e([^]*)$/, takesValue: /^-(?:(?![rI])[^\We]*e|[rIC])$/, last: /^--?$/ },
 ];
 const READ_VALUES = /^-[ers]*[adinNptu]$/;
+const TAIL_VALUES = /^(?:-\w*[cns]|--(?:bytes|lines|max-unchanged-stats|pid|sleep-interval))$/;
 const ASSIGNMENT = /^\w+\+?=/;
 
-/** How many words of args are options, or values of the options takesValue matches. */
-function countOptions(args, takesValue) {
+/** How many words of args are options, or values of the options takesValue matches, up to one that last matches. */
+function countOptions(args, takesValue, last = /^--$/) {
   let count = 0;
-  while (/^[-+]/.test(args[count] ?? "")) count += takesValue.test(args[count]) ? 2 : 1;
+  while (/^[-+]/.test(args[count] ?? "")) {
+    const option = args[count];
+    count += takesValue.test(option) ? 2 : 1;
+    if (last.test(option)) break;
+  }
   return count;
 }
 
 /** The values given to the options that match, each attached to its option or the next word. */
-function optionValues(args, takesValue, option) {
+function optionValues(args, takesValue, option, last) {
   const values = [];
-  const count = countOptions(args, takesValue);
+  const count = Math.min(countOptions(args, takesValue, last), args.length);
   for (let at = 0; at < count; at += takesValue.test(args[at]) ? 2 : 1) {
     const match = option.exec(args[at]);
     if (match) values.push(match[1] || (args[at + 1] ?? ""));
@@ -67,20 +85,25 @@ function optionValues(args, takesValue, option) {
 }
 
 /** Whether inline code given to an interpreter waits, itself or in a command it runs. */
-function interpreterWaits({ language, code, takesValue }, args, heredoc) {
-  const texts = optionValues(args, takesValue, code);
-  // With no code option and no script file, an interpreter runs what it reads.
-  const operand = countOptions(args, takesValue);
-  if (texts.length === 0 && (operand >= args.length || args.slice(0, operand).includes("-"))) texts.push(heredoc);
+function interpreterWaits({ language, code, module, takesValue, last }, args, heredoc) {
+  const texts = optionValues(args, takesValue, code, last);
+  // With no code option, module or script file, an interpreter runs what it reads.
+  const operand = countOptions(args, takesValue, last);
+  const options = args.slice(0, operand);
+  if (texts.length === 0 && (operand >= args.length || options.includes("-")) && !options.some((arg) => module?.test(arg))) texts.push(heredoc);
   return texts.some((text) => {
     const { waits, commands } = readCode(text, language);
     return waits || commands.some((words) => commandSleeps(words) || commandWaits(words));
   });
 }
 
-/** tail following /dev/null never prints or ends: under timeout it only waits. */
-function onlyWaits(words) {
-  return /(?:^|\/)tail$/.test(words[0]) && words.at(-1) === "/dev/null" && words.some((word) => /^(?:-\w*[fF]|--follow(?:=.*)?)$/.test(word));
+/** tail following nothing but /dev/null never prints or ends: under timeout it only waits. */
+function onlyWaits([name, ...args]) {
+  if (!/(?:^|\/)tail$/.test(name) || !args.some((arg) => /^(?:-\w*[fF]|--follow(?:=.*)?)$/.test(arg))) return false;
+  const files = [];
+  // Its options may also follow a file.
+  for (let at = countOptions(args, TAIL_VALUES); at < args.length; at += 1 + countOptions(args.slice(at + 1), TAIL_VALUES)) files.push(args[at]);
+  return files.length > 0 && files.every((file) => file === "/dev/null");
 }
 
 /** The words env splits a string into: it has quotes, escapes and a comment, but no shell operators. */

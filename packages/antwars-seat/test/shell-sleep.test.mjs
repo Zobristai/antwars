@@ -1,6 +1,7 @@
 // Sleeps, timed waits and loops count in command positions, not in free text
 // a seat writes beside its game command.
 import { describe, expect, it } from "vitest";
+import { escapePattern } from "../lib/code-wait.mjs";
 import { commandLoops, commandSleeps, commandWaits, textSleeps } from "../lib/shell-sleep.mjs";
 
 const ORDER = `$S order --json '{"kind":"attack","tileX":10,"tileY":4}'`;
@@ -101,6 +102,14 @@ const DOES_NOT_RUN = [
   ["nothing", ""],
 ];
 
+describe("escapePattern", () => {
+  it("makes a pattern that matches only the text itself", () => {
+    const text = String.raw`$a.b\d*+?^(c)[e]{2}|/-`;
+    expect(new RegExp(`^${escapePattern(text)}$`).test(text)).toBe(true);
+    for (const char of String.raw`\^$.*+?()[]{}|`) expect(`x${char}`.replace(new RegExp(escapePattern(char), "g"), "-")).toBe("x-");
+  });
+});
+
 describe("textSleeps", () => {
   it.each(RUNS)("runs a sleep: %s", (_name, text) => expect(textSleeps(text)).toBe(true));
   it.each(DOES_NOT_RUN)("runs no sleep: %s", (_name, text) => expect(textSleeps(text)).toBe(false));
@@ -185,6 +194,9 @@ describe("commandWaits", () => {
     ["a Node timer after a quote in a regular expression", `node -e 's.replace(/"/g, ""); setTimeout(()=>{}, 5000)'`],
     ["a Node timer after a comment with an apostrophe", `node -e "// don't\nsetTimeout(()=>{}, 5000)"`],
     ["a Node promise timer", `node -e 'require("timers/promises").setTimeout(5000)'`],
+    ["a Node timer after an option whose value is the next word", `node --input-type module -e 'setTimeout(()=>{},10500)'`],
+    ["a Node timer after other options with separate values", `node --title seat --env-file .env --disable-warning DEP0040 -e 'setTimeout(()=>{},10500)'`],
+    ["a Python sleep after options with separate values", `python3 -W ignore --check-hash-based-pycs default -uc 'import time; time.sleep(5)' -c 'pass'`],
     ["a renamed Node promise timer", `node --input-type=module -e 'import { setTimeout as sleep } from "node:timers/promises"; await sleep(10500)'`],
     ["a Node promise timer renamed by require", `node -e 'const {setTimeout: s} = require("timers/promises"); s(5000)'`],
     ["a Node promise timer renamed from timers", `node -e 'const {setTimeout: s} = require("timers").promises; s(5000)'`],
@@ -236,6 +248,8 @@ describe("commandWaits", () => {
     ["a sleep run by Python with arguments", `python3 -c 'import subprocess; subprocess.run(["sleep", str(5)])'`],
     ["a wait in Node run by Python", `python3 -c 'import subprocess; subprocess.run(["node", "-e", "setTimeout(()=>{}, 5000)"])'`],
     ["Perl", `perl -e 'sleep 5'`],
+    ["Perl code joined to its option", `perl -le'sleep 5'`],
+    ["Ruby code joined to its option", `ruby -e'sleep 5'`],
     ["a Perl select", `perl -e 'select(undef, undef, undef, 0.5)'`],
     ["Perl after a substitution with a quote", `perl -e '$_="a"; s/"//g; Time::HiRes::sleep(2.5);'`],
     ["Ruby", `ruby -rdate -e 'sleep(5)'`],
@@ -248,6 +262,7 @@ describe("commandWaits", () => {
     ["read -t on its own pipe", `read -t 10 <> <(:)`],
     ["read -t in a bash -c", `bash -c 'read -t "$n"'`],
     ["timeout on tail -f /dev/null", `timeout 10 tail -f /dev/null`],
+    ["timeout on tail with other options and /dev/null twice", `timeout 10 tail /dev/null -n 5 --follow -- /dev/null`],
     ["timeout on a wait", `timeout -k 1 10 node -e 'setInterval(()=>{}, 1000)'`],
     ["a wait in a substitution", `x="$(python3 -c 'import time; time.sleep(5)')"`],
     ["a wait in the background", `node -e 'setTimeout(()=>{}, 5000)' & wait`],
@@ -300,6 +315,10 @@ console.log(lines.slice(0,4).join("\\n"), \`tick \${v.tick} at \${Date.now()}\`)
     ["wait words in an intent", `$S observe; : '{"intent":"setTimeout(f, 5000); time.sleep(5); read -t 5"}'`],
     ["wait words in a comment", `: # node -e 'setTimeout(()=>{}, 5000)'; read -t 5`],
     ["read without a time", `read -r line < notes.md; read -p '-t 5' x`],
+    ["a code option among a Python program's arguments", `python3 -c 'import sys; print(sys.argv)' -c 'time.sleep(5)'`],
+    ["a code option among a Python module's arguments", `python3 -m json.tool -c 'time.sleep(5)'; python3 -m json.tool <<'E'\ntime.sleep(5)\nE`],
+    ["a code option after the end of the options", `python3 - -c 'time.sleep(5)' <<'E'\nprint(1)\nE\nperl -e 'print "@ARGV"' -- -e 'sleep 5'; node -e 'console.log(1)' -- -e 'setTimeout(f, 5000)'`],
+    ["timeout on tail following a real file beside /dev/null", `timeout 5 tail -f play.log /dev/null; timeout 5 tail -f /dev/null play.log; timeout 5 tail -n 5 -f play.log -- /dev/null`],
     ["timeout on other commands", `timeout 5 tail -f play.log; timeout 5 cat o.json; timeout 9 $S observe --wait 5`],
     ["tail -f with no timeout", `tail -f /dev/null & kill $!`],
   ])("accepts %s", (_name, text) => {
