@@ -127,15 +127,25 @@ function calls(bare, pattern) {
   });
 }
 
+/** What a timer function is reached through: names, or the module itself, each with its dot. */
+const THROUGH = String.raw`(?:(?:require\s*\(\s*"\d+"\s*\)|\(\s*await\s+import\s*\(\s*"\d+"\s*\)\s*\)|[\w$]+)\s*\.\s*(?:[\w$]+\s*\.\s*)*)?`;
+const ASSIGNED = new RegExp(String.raw`(?<![\w$.])([\w$.]+)\s*=\s*${THROUGH}$`);
+
 /**
  * A timer the code unrefs, or clears somewhere other than in the timer's own
  * callback, is a time limit on other work.
  */
 function isLimit(bare, { start, end }) {
   if (/^\s*\.unref\s*\(/.test(bare.slice(end))) return true;
-  const name = /(?<![\w$.])([\w$.]+)\s*=\s*(?:[\w$]+\.)?$/.exec(bare.slice(0, start))?.[1];
+  const name = ASSIGNED.exec(bare.slice(0, start))?.[1];
   return name !== undefined
     && new RegExp(String.raw`\bclear(?:Timeout|Interval)\s*\(\s*${escapePattern(name)}\s*\)|(?<![\w$.])${escapePattern(name)}\??\.unref\s*\(`).test(bare.slice(0, start) + bare.slice(end));
+}
+
+/** Whether a promise timer's options are written out with ref: false, and nothing after it can change that. */
+function isUnreffed(options = "", strings) {
+  const named = options.replace(/"(\d+)"(?=\s*:)/g, (_, at) => strings[at]);
+  return /^\{(?:[^{}]*,)?\s*ref\s*:\s*false\s*(?:,(?![^{}]*(?:\bref\b|\.\.\.))[^{}]*)?\}$/.test(named);
 }
 
 /**
@@ -170,8 +180,10 @@ function nodeWaits(bare, strings) {
   const ends = new Set(promised.map(({ end }) => end));
   const promisified = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*(?:[\w$."()]*\.)?promisify\s*\(\s*setTimeout\s*\)(?!\s*\()/g)]
     .map(([, name]) => String.raw`(?<![\w$.])${escapePattern(name)}`);
-  const delayFirst = [String.raw`\bpromisify\s*\(\s*setTimeout\s*\)`, String.raw`\bscheduler\.wait`, String.raw`\bBun\.sleep(?:Sync)?`, ...promisified];
-  return [...promised, ...calls(text, new RegExp(String.raw`(?:${delayFirst.join("|")})\s*\(`, "g"))].some(({ args }) => isDelay(args[0]))
+  const promisedToo = calls(text, new RegExp(String.raw`(?:${[String.raw`\bpromisify\s*\(\s*setTimeout\s*\)`, ...promisified].join("|")})\s*\(`, "g"));
+  return [...promised, ...promisedToo].some(({ args }) => isDelay(args[0]) && !isUnreffed(args[2], strings))
+    || calls(text, /\bscheduler\.wait\s*\(/g).some(({ args }) => isDelay(args[0]) && !isUnreffed(args[1], strings))
+    || calls(text, /\bBun\.sleep(?:Sync)?\s*\(/g).some(({ args }) => isDelay(args[0]))
     || calls(text, /\bset(?:Timeout|Interval)\s*\(/g).some((call) => !ends.has(call.end) && isDelay(call.args[1]) && !isLimit(text, call))
     // A loop whose condition reads the clock.
     || calls(text, /\bwhile\s*\(/g).some(({ args }) => NODE_CLOCK.test(args.join()))

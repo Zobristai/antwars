@@ -32,8 +32,9 @@ export const HELP = `antwars-seat — Antwars seat harness (state in ./.antwars-
   entry-read <read_lobby|queue_status> --key-name <KEY_NAME> ['<json args>']
                                             one read-only entry call with the named key; needs no setup,
                                             never prints the key; fails without naming it when absent
-                                            (a key presence check). A loop may create an empty marker
-                                            in the seat state directory; writes nothing else
+                                            (a key presence check). In an existing seat state directory,
+                                            may leave an empty file saying it saw a sleep, a timed wait
+                                            or a loop in its shell command; writes nothing else
   create-lobby [--test [--quadrants [--map <id>]]]
                                             create an unrated public lobby, 1 per colony; prints lobbyId.
                                             --test: a test match, left out of every public list.
