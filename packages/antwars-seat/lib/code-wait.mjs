@@ -25,27 +25,27 @@ const LANGUAGES = {
   node: {
     templates: [template(/`/y, /((?:\\[^]|\$(?!\{)|[^\\$`])*)(?:`|(\$\{))?/y)],
     tokens: new RegExp(String.raw`${STRING}|\/\/[^\n]*|\/\*[^]*?\*\/|${REGEX}`, "y"),
-    runs: /\b(?:exec|execFile|spawn)(?:Sync)?\s*\(/g,
+    runs: (bare, strings) => moduleCalls(bare, strings, /^(?:node:)?child_process$/, "(?:exec|execFile|spawn)(?:Sync)?"),
     waits: nodeWaits,
   },
   python: {
     templates: PYTHON_FORMATS,
     tokens: new RegExp(String.raw`"""([^]*?)"""|'''([^]*?)'''|${STRING}|#[^\n]*`, "y"),
-    runs: /\b(?:system|popen|Popen|run|call|check_call|check_output|getoutput)\s*\(/g,
+    runs: (bare) => ({ text: bare, pattern: /\b(?:system|popen|Popen|run|call|check_call|check_output|getoutput)\s*\(/g }),
     waits: pythonWaits,
   },
   perl: {
     templates: [],
     backticks: true,
     tokens: new RegExp([PERL_QUOTES, STRING, HASH_COMMENT, REGEX].join("|"), "y"),
-    runs: /\b(?:system|exec)\b\s*\(?/g,
+    runs: (bare) => ({ text: bare, pattern: /\b(?:system|exec)\b\s*\(?/g }),
     waits: wordWaits,
   },
   ruby: {
     templates: [template(/"/y, /((?:\\[^]|#(?!\{)|[^\\#"])*)(?:"|(#\{))?/y)],
     backticks: true,
     tokens: new RegExp([STRING, HASH_COMMENT, REGEX].join("|"), "y"),
-    runs: /\b(?:system|exec|spawn)\b\s*\(?/g,
+    runs: (bare) => ({ text: bare, pattern: /\b(?:system|exec|spawn)\b\s*\(?/g }),
     waits: wordWaits,
   },
 };
@@ -131,47 +131,57 @@ function calls(bare, pattern) {
  */
 function isLimit(bare, { start, end }) {
   if (/^\s*\.unref\s*\(/.test(bare.slice(end))) return true;
-  const name = /([\w$.]+)\s*=\s*(?:global(?:This)?\.)?$/.exec(bare.slice(0, start))?.[1];
+  const name = /(?<![\w$.])([\w$.]+)\s*=\s*(?:[\w$]+\.)?$/.exec(bare.slice(0, start))?.[1];
   return name !== undefined
     && new RegExp(String.raw`\bclear(?:Timeout|Interval)\s*\(\s*${escape(name)}\s*\)|(?<![\w$.])${escape(name)}\??\.unref\s*\(`).test(bare.slice(0, start) + bare.slice(end));
 }
 
-const NODE_CLOCK = /\b(?:Date\.now|performance\.now|hrtime)\b|\bnew Date\b(?!\s*\(\s*[^\s)])/;
-
-/** The names the code gives timers that return a promise, whose delay comes first: imported, or made with promisify. */
-function promiseTimers(bare, strings) {
-  const names = new Set();
-  const imports = /\{([^{}]*)\}\s*(?:\bfrom|=[\s(]*(?:await\s*)?(?:require|import)\s*\()\s*"(\d+)"(\s*\)\s*\.promises\b)?/g;
-  for (const [, items, at, promises] of bare.matchAll(imports)) {
-    if (!(promises ? /^(?:node:)?timers$/ : /^(?:node:)?timers\/promises$/).test(strings[at])) continue;
-    for (const [, timer, name = timer] of items.matchAll(/\b(set(?:Timeout|Interval))\b(?:\s*(?:\bas\b|:)\s*([\w$]+))?/g)) names.add(name);
+/**
+ * How to find the calls of a module's functions: a pattern, and the code to
+ * match it on, in which every expression that is the module reads @. A call
+ * counts through the module or under the name the code gives the function.
+ */
+function moduleCalls(bare, strings, module, functions) {
+  const text = bare
+    .replace(/\b(?:require|import)\s*\(\s*"(\d+)"\s*\)(\s*\.\s*promises\b)?/g, (whole, at, promises) => (module.test(strings[at] + (promises ? ".promises" : "")) ? "@" : whole))
+    .replace(/\bfrom\s*"(\d+)"/g, (whole, at) => (module.test(strings[at]) ? "from @" : whole))
+    .replace(/\(\s*await\s+@\s*\)|\bawait\s+@/g, "@");
+  const names = [...text.matchAll(new RegExp(String.raw`(?<![\w$])([\w$]+)\s*=\s*@\s*\.\s*${functions}\b(?!\s*\()`, "g"))].map(([, name]) => name);
+  for (const [, items] of text.matchAll(/\{([^{}]*)\}\s*(?:=|\bfrom)\s*@(?!\s*\.)/g)) {
+    for (const item of items.split(",")) {
+      const match = new RegExp(String.raw`^\s*(${functions})\s*(?:(?:\bas\b|:)\s*([\w$]+)\s*)?$`).exec(item);
+      if (match) names.push(match[2] ?? match[1]);
+    }
   }
-  for (const [, name] of bare.matchAll(/([\w$]+)\s*=\s*(?:[\w$."()]*\.)?promisify\s*\(\s*setTimeout\s*\)(?!\s*\()/g)) names.add(name);
-  return names;
+  const modules = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*@(?!\s*\.)|\bimport\s+(?:\*\s*as\s+)?([\w$]+)\s*(?:,\s*\{[^{}]*\}\s*)?from\s*@/g)].map((match) => match[1] ?? match[2]);
+  const through = String.raw`(?:@|(?<![\w$.])(?:${modules.map(escape).join("|") || "@"}))\s*\.\s*${functions}`;
+  const named = names.map((name) => String.raw`(?<![\w$.])${escape(name)}`);
+  return { text, pattern: new RegExp(String.raw`(?:${[through, ...named].join("|")})\s*\(`, "g") };
 }
 
+const NODE_CLOCK = /\b(?:Date\.now|performance\.now|hrtime)\b|\bnew Date\b(?!\s*\(\s*[^\s)])/;
+
 function nodeWaits(bare, strings) {
-  const promised = promiseTimers(bare, strings);
-  const promises = strings.some((text) => /^(?:node:)?timers\/promises$/.test(text)) || /\.promises\b/.test(bare);
-  const timers = calls(bare, /\bset(?:Timeout|Interval)\s*\(/g).some((call) => {
-    const owner = /([\w$]+|\))\s*\??\.\s*$/.exec(bare.slice(0, call.start))?.[1];
-    const delayFirst = owner ? promises && !/^(?:global|globalThis|window)$/.test(owner) : promised.has(/^\w+/.exec(bare.slice(call.start))[0]);
-    return isDelay(call.args[delayFirst ? 0 : 1]) && !isLimit(bare, call);
-  });
-  return timers
-    || [...promised].some((name) => !/^set(?:Timeout|Interval)$/.test(name)
-      && calls(bare, new RegExp(String.raw`(?<![\w$.])${escape(name)}\s*\(`, "g")).some(({ args }) => isDelay(args[0])))
-    || calls(bare, /\bpromisify\s*\(\s*setTimeout\s*\)\s*\(/g).some(({ args }) => isDelay(args[0]))
-    || calls(bare, /\b(?:scheduler\.wait|Bun\.sleep(?:Sync)?)\s*\(/g).some(({ args }) => isDelay(args[0]))
+  const { text, pattern } = moduleCalls(bare, strings, /^(?:node:)?timers[/.]promises$/, "set(?:Timeout|Interval)");
+  const promised = calls(text, pattern);
+  const ends = new Set(promised.map(({ end }) => end));
+  const promisified = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*(?:[\w$."()]*\.)?promisify\s*\(\s*setTimeout\s*\)(?!\s*\()/g)]
+    .map(([, name]) => String.raw`(?<![\w$.])${escape(name)}`);
+  const delayFirst = [String.raw`\bpromisify\s*\(\s*setTimeout\s*\)`, String.raw`\bscheduler\.wait`, String.raw`\bBun\.sleep(?:Sync)?`, ...promisified];
+  return [...promised, ...calls(text, new RegExp(String.raw`(?:${delayFirst.join("|")})\s*\(`, "g"))].some(({ args }) => isDelay(args[0]))
+    || calls(text, /\bset(?:Timeout|Interval)\s*\(/g).some((call) => !ends.has(call.end) && isDelay(call.args[1]) && !isLimit(text, call))
     // A loop whose condition reads the clock.
-    || calls(bare, /\bwhile\s*\(/g).some(({ args }) => NODE_CLOCK.test(args.join()))
-    || calls(bare, /\bfor\s*\(/g).some(({ args }) => NODE_CLOCK.test(args.join().split(";")[1] ?? ""))
-    || calls(bare, /\bAtomics\.wait(?:Async)?\s*\(/g).some(({ args }) => args.length < 4 || isDelay(args[3]));
+    || calls(text, /\bwhile\s*\(/g).some(({ args }) => NODE_CLOCK.test(args.join()))
+    || calls(text, /\bfor\s*\(/g).some(({ args }) => NODE_CLOCK.test(args.join().split(";")[1] ?? ""))
+    || calls(text, /\bAtomics\.wait(?:Async)?\s*\(/g).some(({ args }) => args.length < 4 || isDelay(args[3]));
 }
 
 function pythonWaits(bare) {
+  // Another object's wait, such as a process's, has a time limit and not a delay.
+  const events = [...bare.matchAll(/(?<![\w.])([\w.]+)\s*=\s*(?:\w+\.)*Event\s*\(/g)].map(([, name]) => String.raw`(?<![\w.])${escape(name)}`);
+  const eventWaits = new RegExp(String.raw`(?:${[String.raw`\bEvent\s*\(\s*\)`, ...events].join("|")})\s*\.\s*wait\s*\(`, "g");
   return calls(bare, /(?<!\bdef\s+)\bsleep\s*\(/g).some(({ args }) => isDelay(args[0]))
-    || (/\bEvent\s*\(/.test(bare) && calls(bare, /\.wait\s*\(/g).some(({ args }) => isDelay(args[0])))
+    || calls(bare, eventWaits).some(({ args }) => isDelay(args[0]))
     || /\bwhile\b[^:\n]*\b(?:time|monotonic|perf_counter|now)(?:_ns)?\s*\(/.test(bare)
     // select on nothing only waits; on real files its delay is a time limit.
     || calls(bare, /\bselect\s*\(/g).some(({ args }) => args.slice(0, 3).join() === "[],[],[]" && isDelay(args[3]));
@@ -192,14 +202,12 @@ function wordWaits(bare) {
 export function readCode(code, language) {
   const { runs, waits } = LANGUAGES[language];
   const { bare, strings } = separate(code, LANGUAGES[language]);
-  const commands = [];
-  if (language !== "node" || strings.some((text) => /^(?:node:)?child_process$/.test(text))) {
-    for (const match of bare.matchAll(runs)) {
-      const [given] = /^(?:"\d+"|[\s,[])*/.exec(bare.slice(match.index + match[0].length));
-      const words = [...given.matchAll(/"(\d+)"/g)].map(([, at]) => strings[at]);
-      // The $ stands for what the code may add, such as a duration.
-      commands.push(/[[,]/.test(given) ? [...words, "$"] : ["sh", "-c", `${words[0] ?? ""}$`]);
-    }
-  }
+  const { text, pattern } = runs(bare, strings);
+  const commands = [...text.matchAll(pattern)].map((match) => {
+    const [given] = /^(?:"\d+"|[\s,[])*/.exec(text.slice(match.index + match[0].length));
+    const words = [...given.matchAll(/"(\d+)"/g)].map(([, at]) => strings[at]);
+    // The $ stands for what the code may add, such as a duration.
+    return /[[,]/.test(given) ? [...words, "$"] : ["sh", "-c", `${words[0] ?? ""}$`];
+  });
   return { waits: waits(bare, strings), commands };
 }
