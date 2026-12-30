@@ -4,7 +4,7 @@ import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { fileURLToPath } from "node:url";
 import { renderView } from "./board.mjs";
 import { entryRead } from "./entry-read.mjs";
-import { claimGameCommand, isGameCommand, procStat, refusalMessage, rememberShellLoop } from "./guard.mjs";
+import { claimGameCommand, isGameCommand, procStat, refusalMessage, rememberShellText } from "./guard.mjs";
 import { matchClient, noteMatchReply, savedMatch, seatContext } from "./match.mjs";
 import { observerSettings, observerStatus, runObserver } from "./observer.mjs";
 import { err, out, redact } from "./redact.mjs";
@@ -53,7 +53,10 @@ export const HELP = `antwars-seat — Antwars seat harness (state in ./.antwars-
   <tool> [--arg value ...]                  any match tool by name, e.g. order --json '{...}'
                                             game commands (any match tool but observe and rules): at most one per
                                             shell command; a further one started by the same shell command (chain,
-                                            loop, background job, script) is refused, not sent
+                                            loop, background job, script) is refused, not sent. So is one
+                                            beside a sleep, a loop or a timed wait in any language (node -e,
+                                            python3 -c, read -t), which counts as a sleep: use observe --wait S,
+                                            or a sleep as its own shell command. timeout N <game command> is fine
   observer start [--interval S] [--retry S] | stop | status
   help
 
@@ -278,7 +281,7 @@ export async function main(argv, { env = process.env, clock = realClock, readSta
   const [command, ...rest] = argv;
   const { flags, positional } = parseArgs(rest);
   try {
-    rememberShellLoop(env, readStat);
+    rememberShellText(env, readStat);
     switch (command) {
       case undefined:
       case "help":
