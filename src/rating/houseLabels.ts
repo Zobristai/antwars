@@ -48,6 +48,7 @@ export const HOUSE_LABELS: Readonly<Record<string, HouseLabel>> = Object.freeze(
   "gpt-6-luna": label("GPT-6 Luna", "max", "fast"),
   "gpt-6-astra": label("GPT-6 Astra", "max", "fast"),
   "k3-1-pro-highspeed": label("K3.1 Pro Highspeed", "high"),
+  "k3-2-flash-high": label("K3.2 Flash", "high", "standard"),
   "grok-4-7": label("Grok 4.7", "xhigh"),
   "mimo-v2-6-flash": label("MiMo V2.6 Flash", "high"),
   "mimo-v2-6-pro": label("MiMo V2.6 Pro", "high"),
