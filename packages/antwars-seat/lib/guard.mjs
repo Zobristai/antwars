@@ -17,14 +17,17 @@
 // first game command that shell's further game commands are refused until it
 // exits.
 //
-// A shell command containing a sleep or a loop gets no game command: it is
-// refused before any game command is claimed. The text comes from
+// A shell command containing a sleep, another timed wait or a loop gets no game
+// command: it is refused before any game command is claimed. The text comes from
 // the session leader's own command line (see shell-sleep.mjs for what counts).
-// A sleep or loop outside that text is not seen: one inside a script file, text
-// piped to a shell or code in another language, one typed into a long-lived
-// shell, or one in a shell that has since replaced itself with the last
-// command of its text. An earlier invocation can remember a loop before
-// that replacement, but never a sleep.
+// One outside that text is not seen: one inside a script file or text piped to
+// a shell or interpreter, or one typed into a long-lived shell. A loop in
+// another language is not looked for.
+//
+// Bash replaces itself with the last command of its text when nothing, such as
+// an exit trap, is left to run, and the text is gone. What an earlier
+// invocation saw in it is remembered. With no earlier invocation, a sleep, wait
+// or loop before that last command is not seen.
 //
 // Where the key cannot be read:
 // - no /proc (not Linux): the harness cannot tell shell commands apart and
@@ -33,10 +36,16 @@
 //   has already ended): the command is refused.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commandLoops, commandSleeps } from "./shell-sleep.mjs";
+import { commandLoops, commandSleeps, commandWaits } from "./shell-sleep.mjs";
 import { stateDir } from "./state.mjs";
 
-const RECORD = /^(?:game-command|shell-loop)\.(\d+)\.(\d+)$/;
+/** What refuses a game command when its shell command contains it, in the order reported. */
+const BANNED = [
+  { kind: "sleep", has: commandSleeps, reason: "sleep_in_shell_command" },
+  { kind: "wait", has: commandWaits, reason: "timed_wait_in_shell_command" },
+  { kind: "loop", has: commandLoops, reason: "loop_in_shell_command" },
+];
+const RECORD = /^(?:game-command|shell-(?:sleep|wait|loop))\.(\d+)\.(\d+)$/;
 
 /** Match tools that are never counted and never refused by this guard. */
 export const UNCOUNTED_TOOLS = Object.freeze(new Set(["observe", "rules"]));
@@ -107,19 +116,22 @@ function pruneEnded(dir, readStat) {
   }
 }
 
-function loopMarker(dir, key) {
-  return join(dir, `shell-loop.${key.sid}.${key.start}`);
+/** The empty file recording that an invocation saw this kind of shell text. */
+function shellMarker(dir, key, kind) {
+  return join(dir, `shell-${kind}.${key.sid}.${key.start}`);
 }
 
-/** Bash can replace itself with the final command. Earlier calls (e.g. observe)
- * can still see the loop. Save only that fact, never the shell text or a claim. */
-export function rememberShellLoop(env, readStat = procStat, readCommand = procCommand) {
+/** Saves what this invocation sees in its shell's text, for a later one that may not see it. Only the kind is saved, never the text or a claim. */
+export function rememberShellText(env, readStat = procStat, readCommand = procCommand) {
   const key = shellCommandKey(readStat);
   if (key.status !== "ok") return;
   const dir = stateDir(env);
-  const marker = loopMarker(dir, key);
   try {
-    if (existsSync(marker) || !commandLoops(readCommand(key.sid))) return;
+    const command = readCommand(key.sid);
+    const seen = BANNED.find(({ has }) => has(command));
+    if (!seen) return;
+    const marker = shellMarker(dir, key, seen.kind);
+    if (existsSync(marker)) return;
     writeFileSync(marker, "", { flag: "wx" });
     pruneEnded(dir, readStat);
   } catch {
@@ -128,10 +140,15 @@ export function rememberShellLoop(env, readStat = procStat, readCommand = procCo
   }
 }
 
+/** Why this shell command may send no game command, or undefined. */
+function bannedReason(dir, key, command) {
+  return BANNED.find(({ kind, has }) => has(command) || existsSync(shellMarker(dir, key, kind)))?.reason;
+}
+
 /**
  * Claims this shell command's one game command. Returns { allowed: true } or
  * { allowed: false, reason: "second_in_shell_command" | "shell_command_ended" |
- * "sleep_in_shell_command" | "loop_in_shell_command" }.
+ * "sleep_in_shell_command" | "timed_wait_in_shell_command" | "loop_in_shell_command" }.
  * The whole key is the record's name and the record is made by one exclusive create,
  * so exactly one process of a shell command can make it, and no other process ever
  * reads, rewrites or replaces a record of a live session. A claim whose session leader
@@ -141,10 +158,9 @@ export function claimGameCommand(env, readStat = procStat, readCommand = procCom
   const key = shellCommandKey(readStat);
   if (key.status === "no_proc") return { allowed: true };
   if (key.status === "leader_gone") return { allowed: false, reason: "shell_command_ended" };
-  const command = readCommand(key.sid);
-  if (commandSleeps(command)) return { allowed: false, reason: "sleep_in_shell_command" };
   const dir = stateDir(env);
-  if (existsSync(loopMarker(dir, key)) || commandLoops(command)) return { allowed: false, reason: "loop_in_shell_command" };
+  const reason = bannedReason(dir, key, readCommand(key.sid));
+  if (reason) return { allowed: false, reason };
   mkdirSync(dir, { recursive: true });
   pruneEnded(dir, readStat);
   try {
@@ -168,6 +184,9 @@ const WHY = {
   shell_command_ended: `the shell command that started it has already ended. ${ONE_PER_SHELL_COMMAND}`,
   sleep_in_shell_command: "the shell command that started it contains a sleep. "
     + "Send this game command on its own, in a shell command with no sleep.",
+  timed_wait_in_shell_command: "the shell command that started it contains a timed wait (such as a timer in node -e or python3 -c, or read -t). "
+    + "A timed wait in any language beside a harness command counts as a sleep. Send this game command on its own. "
+    + "To wait, use observe --wait S, or a sleep as its own shell command.",
   loop_in_shell_command: "the shell command that started it contains a loop. "
     + "Send this game command on its own, in a shell command with no loop.",
 };

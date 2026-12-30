@@ -1,16 +1,17 @@
 // One game command per shell command: a game command (any match tool other
 // than observe and rules) started by the same shell command as an earlier one
 // is refused without being sent, and so is one whose shell command runs a
-// sleep or loop; a game command in its own shell command is sent.
+// sleep, another timed wait or a loop; a game command in its own shell command is sent.
 // Each shell command here is a real `bash -c` started in a new process
 // session, as a seat's shell runs each command; the harness is the real bin.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { claimGameCommand, isGameCommand, refusalMessage, rememberShellLoop, shellCommandKey } from "../lib/guard.mjs";
+import { claimGameCommand, isGameCommand, refusalMessage, rememberShellText, shellCommandKey } from "../lib/guard.mjs";
 import { startFake, statLine } from "./fake-server.mjs";
 
 const KEY = "a".repeat(24); // a stand-in seat key
@@ -325,6 +326,116 @@ E`));
   }, 30_000);
 });
 
+describe.runIf(linux)("no game command from a shell command containing another timed wait (real shells)", () => {
+  const WAIT_REFUSED = "order refused, not sent: the shell command that started it contains a timed wait";
+
+  it.each([
+    { name: "a Node wait first", script: `node -e 'setTimeout(()=>{}, 100)'; ${ORDER(1)}` },
+    { name: "a Node wait after an option with a separate value", script: `node --input-type module -e 'setTimeout(()=>{}, 100)'; ${ORDER(1)}` },
+    { name: "a Node wait after", script: `${ORDER(1)}; node -e 'setTimeout(()=>{}, 100)'` },
+    { name: "a referenced Node timer assigned from its module", script: `node -e 'const t=require("node:timers").setTimeout(()=>{},100)'; ${ORDER(1)}` },
+    { name: "a referenced Node promise timer", script: `node -e 'require("node:timers/promises").setTimeout(100,null,{ref:true})'; ${ORDER(1)}` },
+    { name: "a Node promise timer whose ref: false a computed name overrides", script: `node -e 'require("node:timers/promises").setTimeout(100,null,{ref:false,["ref"]:true})'; ${ORDER(1)}` },
+    { name: "a Python wait first", script: `python3 -c 'import time; time.sleep(0.1)' && ${ORDER(1)}` },
+    { name: "a Python heredoc wait first", script: `python3 - <<'E'\nimport time\ntime.sleep(0.1)\nE\n${ORDER(1)}` },
+    { name: "a Python wait in an f-string first", script: `python3 -c 'import time; print(f"{time.sleep(0.1)}")'; ${ORDER(1)}` },
+    { name: "read -t first", script: `read -t 0.1; ${ORDER(1)}` },
+    { name: "read -t after", script: `${ORDER(1)}; read -t 0.1` },
+    { name: "timeout on a command that only waits", script: `timeout 0.1 tail -f /dev/null; ${ORDER(1)}` },
+  ])("$name: nothing is sent, the seat is told why and it is logged; the order on its own is then sent", async ({ script }) => {
+    const s = await joinedSeat();
+    const run = await s.shell(whole(script));
+    expect(s.fake.orders()).toEqual([]);
+    expect(run.output.split(WAIT_REFUSED).length - 1).toBe(1);
+    const logs = s.state("progress.log").trim().split("\n").map((line) => JSON.parse(line)).filter((e) => e.step === "game_command_refused");
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ tool: "order", reason: "timed_wait_in_shell_command" });
+    expect((await s.shell(whole(ORDER(1)))).code).toBe(0);
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  }, 30_000);
+
+  it.each([
+    { name: "a time limit on it", script: `timeout 20 ${ORDER(1)}` },
+    { name: "Node reading a saved reply", script: `$S observe --raw > o.json; ${ORDER(1)}; node -e 'console.log(typeof JSON.parse(require("fs").readFileSync("o.json","utf8")))'` },
+    { name: "a Node promise timer that is imported but not called", script: `node -e 'const {setTimeout: delay} = require("timers/promises"); console.log("ready")'; ${ORDER(1)}` },
+    { name: "a zero Node timer and the promise module's name in text", script: `node -e 'const t=require("node:timers"); t.setTimeout(()=>{},0); console.log("timers/promises")'; ${ORDER(1)}` },
+    { name: "a Node timer assigned from its module and cleared", script: `node -e 'const t=require("node:timers").setTimeout(()=>{},5000); clearTimeout(t)'; ${ORDER(1)}` },
+    { name: "an unreffed Node promise timer", script: `node -e 'require("node:timers/promises").setTimeout(5000,null,{ref:false})'; ${ORDER(1)}` },
+    { name: "an unreffed Node promise timer with an indexed signal", script: `node -e 'const c=[new AbortController()]; require("node:timers/promises").setTimeout(5000,null,{ref:false,signal:c[0].signal})'; ${ORDER(1)}` },
+    { name: "a Python event checked without waiting", script: `python3 -c 'from threading import Event; e=Event(); print(e.wait(timeout=0))'; ${ORDER(1)}` },
+    { name: "Python given wait code only as an argument", script: `python3 -c 'import sys; print(sys.argv)' -c 'time.sleep(5)'; ${ORDER(1)}` },
+    { name: "timeout on tail following a real file beside /dev/null", script: `echo x > play.log; timeout 0.2 tail -f play.log /dev/null; ${ORDER(1)}` },
+    { name: "Python reading saved JSON", script: `echo '{"tick":1}' > o.json; python3 -c 'import json; print(json.load(open("o.json"))["tick"])'; ${ORDER(1)}` },
+    { name: "wait words in an echo, a comment and a notes heredoc", script: `echo "setTimeout(f, 5000); read -t 5" >> n.md # time.sleep(5)\ncat >> n.md <<'E'\nnode -e 'setTimeout(f, 5000)'\nE\n${ORDER(1)}` },
+  ])("sends a game command beside $name", async ({ script }) => {
+    const s = await joinedSeat();
+    expect(await s.shell(whole(script))).toMatchObject({ code: 0 });
+    expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+    expect(s.state("progress.log")).not.toContain("game_command_refused");
+  }, 30_000);
+
+  /** One shell command: a wait on its first line and the game command on its last. */
+  const waitThenMark = (mark) => `node -e 'setTimeout(()=>{}, 10500)'
+export ANTWARS_KEY_FILE="$PWD/keys.env"
+S=${BIN}
+echo "REMOVE send: $(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+${mark} --json '{"verb":"REMOVE","markId":5}'`;
+  const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+  it("a Node wait on the first line and the game command on the last is refused wherever the shell keeps its text", async () => {
+    const script = waitThenMark("$S count_mark");
+    const forms = {
+      "an exit trap": whole(script),
+      "eval and a command after it": `eval ${quote(script)} < /dev/null && pwd -P > cwd.txt`,
+      "an exit trap, under timeout": whole(waitThenMark("timeout 20 $S count_mark")),
+    };
+    const results = await Promise.all(Object.entries(forms).map(async ([name, text]) => {
+      const s = await joinedSeat();
+      const run = await s.shell(text);
+      const refused = s.state("progress.log").trim().split("\n").map((line) => JSON.parse(line)).filter((e) => e.step === "game_command_refused");
+      return { name, code: run.code, told: run.output.includes("count_mark refused, not sent: the shell command that started it contains a timed wait"),
+        sent: s.fake.toolCalls("count_mark").length, logged: refused.map(({ tool, reason }) => `${tool} ${reason}`) };
+    }));
+    expect(results).toEqual(Object.keys(forms).map((name) =>
+      ({ name, code: 1, told: true, sent: 0, logged: ["count_mark timed_wait_in_shell_command"] })));
+  }, 60_000);
+
+  it("a game command after a slow download in inline code is sent, whether or not bash keeps its text", async () => {
+    const slow = createServer((_req, res) => setTimeout(() => res.end('{"tick":1}'), 6000));
+    await new Promise((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    try {
+      const read = `node -e 'fetch("http://127.0.0.1:${slow.address().port}/").then((r) => r.json()).then((o) => console.log("tick", o.tick))'`;
+      const scripts = [`${read}\n${ORDER(1)}`, `${read}\ntimeout 20 ${ORDER(1)}`, whole(`${read}\n${ORDER(1)}`)];
+      const sent = await Promise.all(scripts.map(async (script) => {
+        const s = await joinedSeat();
+        const { code, output } = await s.shell(script);
+        return { script, code, read: output.includes("tick 1"), orders: s.fake.orders().length };
+      }));
+      expect(sent).toEqual(scripts.map((script) => ({ script, code: 0, read: true, orders: 1 })));
+    } finally {
+      await new Promise((resolve) => slow.close(resolve));
+    }
+  }, 60_000);
+
+  it.each([
+    { name: "sleep", script: "sleep 0.1", reason: "sleep_in_shell_command" },
+    { name: "timed wait", script: "node -e 'setTimeout(()=>{}, 100)'", reason: "timed_wait_in_shell_command" },
+  ])("remembers a short $name seen by an observe when bash replaces itself with the final order", async ({ script, reason }) => {
+    const s = await joinedSeat();
+    expect((await s.shell(`${script}\n$S observe > o.txt\n${ORDER(1)}`)).code).toBe(1);
+    expect(s.fake.orders()).toEqual([]);
+    expect(s.state("progress.log")).toContain(`"reason":"${reason}"`);
+    expect((await s.shell(ORDER(1))).code).toBe(0);
+  }, 30_000);
+
+  it("observe and rules beside a timed wait, and a timed wait with no harness command, all work", async () => {
+    const s = await joinedSeat();
+    const run = await s.shell(whole(`node -e 'setTimeout(()=>{}, 100)'; $S observe; echo "x:$?"; $S rules; echo "x:$?"`));
+    expect(run.output.match(/x:\d+/g)).toEqual(["x:0", "x:0"]);
+    expect(await s.shell(whole(`python3 -c 'import time; time.sleep(0.1)'; echo done`))).toEqual({ code: 0, output: "done\n" });
+  }, 30_000);
+});
+
 describe("guard keys and records", () => {
   const dirs = [];
   afterEach(() => { while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true }); });
@@ -437,16 +548,18 @@ describe("guard keys and records", () => {
     expect(readdirSync(dir).sort()).toEqual(["game-command.803.7", "game-command.900.1", "last-call"]);
   });
 
-  it("remembers only a loop, not a sleep, and drops the marker on session id reuse", () => {
+  it.each([
+    { kind: "sleep", text: "sleep 1; antwars-seat observe", reason: "sleep_in_shell_command" },
+    { kind: "wait", text: "read -t 1; antwars-seat observe", reason: "timed_wait_in_shell_command" },
+    { kind: "loop", text: "while true; do antwars-seat rules; break; done", reason: "loop_in_shell_command" },
+  ])("remembers only that it saw a $kind, and drops the marker on session id reuse", ({ kind, text, reason }) => {
     const { env, dir } = stateEnv();
     const session = (start) => procTable(741, { 741: statLine({ pid: 741, sid: 741, start }) });
     const live = session(6);
-    rememberShellLoop(env, live, () => ["bash", "-c", "sleep 1; antwars-seat observe"]);
-    expect(readdirSync(dir)).toEqual([]);
-    rememberShellLoop(env, live, () => ["bash", "-c", "while true; do antwars-seat rules; break; done"]);
-    expect(readdirSync(dir)).toEqual(["shell-loop.741.6"]);
-    expect(readFileSync(join(dir, "shell-loop.741.6"), "utf8")).toBe("");
-    expect(claim(env, live)).toEqual({ allowed: false, reason: "loop_in_shell_command" });
+    rememberShellText(env, live, () => ["bash", "-c", text]);
+    expect(readdirSync(dir)).toEqual([`shell-${kind}.741.6`]);
+    expect(readFileSync(join(dir, `shell-${kind}.741.6`), "utf8")).toBe("");
+    expect(claim(env, live)).toEqual({ allowed: false, reason });
     expect(claim(env, session(7))).toEqual({ allowed: true });
     expect(readdirSync(dir)).toEqual(["game-command.741.7"]);
   });
@@ -458,6 +571,8 @@ describe("guard keys and records", () => {
     const check = (text) => claimGameCommand(env, live, () => ["bash", "-c", text, ""]);
     expect(check(script)).toEqual({ allowed: false, reason: "loop_in_shell_command" });
     expect(check(`${script}; sleep 1`)).toEqual({ allowed: false, reason: "sleep_in_shell_command" });
+    expect(check(`${script}; read -t 1`)).toEqual({ allowed: false, reason: "timed_wait_in_shell_command" });
+    expect(check(`${script}; read -t 1; sleep 1`)).toEqual({ allowed: false, reason: "sleep_in_shell_command" });
     expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -476,5 +591,8 @@ describe("guard keys and records", () => {
       + "The harness sends at most one game command (any match tool other than observe and rules) per shell command; send the next game command in its own shell command.");
     expect(refusalMessage("order", "sleep_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a sleep. "
       + "Send this game command on its own, in a shell command with no sleep.");
+    expect(refusalMessage("order", "timed_wait_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a timed wait "
+      + "(such as a timer in node -e or python3 -c, or read -t). A timed wait in any language beside a harness command counts as a sleep. "
+      + "Send this game command on its own. To wait, use observe --wait S, or a sleep as its own shell command.");
   });
 });
