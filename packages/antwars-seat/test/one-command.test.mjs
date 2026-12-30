@@ -6,6 +6,7 @@
 // session, as a seat's shell runs each command; the harness is the real bin.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -375,13 +376,12 @@ echo "REMOVE send: $(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
 ${mark} --json '{"verb":"REMOVE","markId":5}'`;
   const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 
-  it("a Node wait on the first line and the game command on the last is refused however the shell was started", async () => {
+  it("a Node wait on the first line and the game command on the last is refused wherever the shell keeps its text", async () => {
     const script = waitThenMark("$S count_mark");
     const forms = {
       "an exit trap": whole(script),
       "eval and a command after it": `eval ${quote(script)} < /dev/null && pwd -P > cwd.txt`,
-      "nothing after it, so bash replaces itself": script,
-      "nothing after it, under timeout": waitThenMark("timeout 20 $S count_mark"),
+      "an exit trap, under timeout": whole(waitThenMark("timeout 20 $S count_mark")),
     };
     const results = await Promise.all(Object.entries(forms).map(async ([name, text]) => {
       const s = await joinedSeat();
@@ -394,32 +394,22 @@ ${mark} --json '{"verb":"REMOVE","markId":5}'`;
       ({ name, code: 1, told: true, sent: 0, logged: ["count_mark timed_wait_in_shell_command"] })));
   }, 60_000);
 
-  it("a final game command that bash replaced itself with is sent after short work, or after a longer time spent in observe", async () => {
-    const slowObserves = "ANTWARS_MIN_CALL_MS=1 $S observe > o.txt\nANTWARS_MIN_CALL_MS=6000 $S observe > o.txt"; // The second spaces itself 6 s from the first.
-    const scripts = [
-      `export X=1\n${ORDER(1)}`,
-      `$S observe --raw > o.json\nnode -e 'console.log(typeof JSON.parse(require("fs").readFileSync("o.json","utf8")))'\n${ORDER(1)}`,
-      `echo '{"tick":1}' > o.json\npython3 -c 'import json; print(json.load(open("o.json"))["tick"])'\n${ORDER(1)}`,
-      `${slowObserves}\n${ORDER(1)}`,
-      `${slowObserves}\ntimeout 20 ${ORDER(1)}`,
-    ];
-    const sent = await Promise.all(scripts.map(async (script) => {
-      const s = await joinedSeat();
-      const start = Date.now();
-      const { code } = await s.shell(script);
-      return { script, code, orders: s.fake.orders().length, long: Date.now() - start >= 6000 };
-    }));
-    expect(sent).toEqual(scripts.map((script) => ({ script, code: 0, orders: 1, long: script.includes(slowObserves) })));
-  }, 60_000);
-
-  it("a final game command that bash replaced itself with is sent after more than 5 s of computing", async () => {
-    const work = `node -e 'const { pbkdf2Sync } = require("crypto"); while (process.cpuUsage().user < 5.5e6) pbkdf2Sync("a", "b", 20000, 64, "sha512")'`;
-    for (const order of [ORDER(1), `timeout 20 ${ORDER(1)}`]) {
-      const s = await joinedSeat();
-      expect((await s.shell(`${work}\n${order}`)).code).toBe(0);
-      expect(s.fake.orders()).toEqual([{ ants: [1] }]);
+  it("a game command after a slow download in inline code is sent, whether or not bash keeps its text", async () => {
+    const slow = createServer((_req, res) => setTimeout(() => res.end('{"tick":1}'), 6000));
+    await new Promise((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    try {
+      const read = `node -e 'fetch("http://127.0.0.1:${slow.address().port}/").then((r) => r.json()).then((o) => console.log("tick", o.tick))'`;
+      const scripts = [`${read}\n${ORDER(1)}`, `${read}\ntimeout 20 ${ORDER(1)}`, whole(`${read}\n${ORDER(1)}`)];
+      const sent = await Promise.all(scripts.map(async (script) => {
+        const s = await joinedSeat();
+        const { code, output } = await s.shell(script);
+        return { script, code, read: output.includes("tick 1"), orders: s.fake.orders().length };
+      }));
+      expect(sent).toEqual(scripts.map((script) => ({ script, code: 0, read: true, orders: 1 })));
+    } finally {
+      await new Promise((resolve) => slow.close(resolve));
     }
-  }, 90_000);
+  }, 60_000);
 
   it.each([
     { name: "sleep", script: "sleep 0.1", reason: "sleep_in_shell_command" },
@@ -596,7 +586,7 @@ describe("guard keys and records", () => {
     expect(refusalMessage("order", "sleep_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a sleep. "
       + "Send this game command on its own, in a shell command with no sleep.");
     expect(refusalMessage("order", "timed_wait_in_shell_command")).toBe("order refused, not sent: the shell command that started it contains a timed wait "
-      + "(such as a timer in node -e or python3 -c, or read -t) or sat idle for 5 s or more first. A timed wait in any language beside a harness command counts as a sleep. "
+      + "(such as a timer in node -e or python3 -c, or read -t). A timed wait in any language beside a harness command counts as a sleep. "
       + "Send this game command on its own. To wait, use observe --wait S, or a sleep as its own shell command.");
   });
 });

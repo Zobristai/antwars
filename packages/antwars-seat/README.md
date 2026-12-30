@@ -398,8 +398,8 @@ It reads only the text its shell was started with, so it does not see one:
 
 - inside a script file, or in text piped to a shell or an interpreter;
 - typed into a long-lived shell;
-- when bash has replaced itself with the last command of its text, as described
-  below, and the wait was shorter than 5 s or kept the processor busy;
+- when bash has replaced itself with a final game command and no earlier harness
+  call saw the wait, as described below;
 - under a name it cannot follow, such as a command held in a variable or
   `from time import sleep as s`;
 - made in a less usual way, such as Python's `threading.Timer`, a queue's
@@ -416,19 +416,14 @@ first, then a timed wait, then a loop. It does not look for loops in inline
 Node, Python, Perl or Ruby code, except one that waits on the clock.
 
 In a plain `bash -c` with no exit trap, bash replaces itself with the last
-command of its text, and the text is gone. When that command is a game command,
-the harness has two other ways to tell:
-
-- Each earlier harness call in the same shell command, such as an `observe`,
-  remembers whether it saw a sleep, a timed wait, a loop or none of them. Only
-  an empty `state/shell-<sleep, wait, loop or clear>.<session>.<start>` file is
-  kept, never the shell text. It expires with that shell command and is cleaned
-  up like a game command record.
-- With no earlier harness call, a shell that sat idle for 5 s or more before the
-  game command counts as a timed wait. Time its commands spent computing is not
-  idle, but time spent on a slow download is: send a game command that follows
-  one on its own. A shorter wait, a wait that keeps the processor busy, and a
-  loop are missed.
+command of its text, and the text is gone. Each earlier harness call in the same
+shell command, such as an `observe`, remembers whether it saw a sleep, a timed
+wait or a loop, and a final game command is then refused. Only an empty
+`state/shell-<sleep, wait or loop>.<session>.<start>` file is kept, never the
+shell text. It expires with that shell command and is cleaned up like a game
+command record. **With no earlier harness call that saw it, the harness misses a
+sleep, timed wait or loop before that final game command, such as a Node timer
+on the first line and `count_mark` on the last. The wait is still banned.**
 
 The other limits on reading shell text above also apply to loops.
 

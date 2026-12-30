@@ -26,8 +26,8 @@
 //
 // Bash replaces itself with the last command of its text when nothing, such as
 // an exit trap, is left to run, and the text is gone. What an earlier
-// invocation saw in it is remembered. With no earlier invocation, all that is
-// left is how long the shell sat idle first: from IDLE_LIMIT_S it counts as a wait.
+// invocation saw in it is remembered. With no earlier invocation, a sleep, wait
+// or loop before that last command is not seen.
 //
 // Where the key cannot be read:
 // - no /proc (not Linux): the harness cannot tell shell commands apart and
@@ -45,9 +45,7 @@ const BANNED = [
   { kind: "wait", has: commandWaits, reason: "timed_wait_in_shell_command" },
   { kind: "loop", has: commandLoops, reason: "loop_in_shell_command" },
 ];
-/** Seconds a shell may sit idle before a final game command that replaced it: less than a wait worth making. */
-const IDLE_LIMIT_S = 5;
-const RECORD = /^(?:game-command|shell-(?:sleep|wait|loop|clear))\.(\d+)\.(\d+)$/;
+const RECORD = /^(?:game-command|shell-(?:sleep|wait|loop))\.(\d+)\.(\d+)$/;
 
 /** Match tools that are never counted and never refused by this guard. */
 export const UNCOUNTED_TOOLS = Object.freeze(new Set(["observe", "rules"]));
@@ -118,40 +116,21 @@ function pruneEnded(dir, readStat) {
   }
 }
 
-/** The empty file recording that an invocation saw this kind of shell text, or none of the kinds ("clear"). */
+/** The empty file recording that an invocation saw this kind of shell text. */
 function shellMarker(dir, key, kind) {
   return join(dir, `shell-${kind}.${key.sid}.${key.start}`);
-}
-
-/** Whether the shell has replaced itself with this process, or with the timeout running it. */
-function shellReplaced(key, command) {
-  return key.sid === process.pid || /(?:^|\/)timeout$/.test(command[0] ?? "");
-}
-
-/**
- * Seconds from the session leader's start to this process's, less the processor
- * time of the commands it ran: work uses it and a wait does not. A process keeps
- * both numbers when it replaces itself.
- */
-function idleSeconds(key, readStat) {
-  try {
-    const [childUser, childSystem] = statFields(readStat(key.sid)).slice(13, 15).map(Number);
-    // Linux reports these times to programs in hundredths of a second.
-    return Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) - process.uptime() - (Number(key.start) + childUser + childSystem) / 100;
-  } catch {
-    return 0;
-  }
 }
 
 /** Saves what this invocation sees in its shell's text, for a later one that may not see it. Only the kind is saved, never the text or a claim. */
 export function rememberShellText(env, readStat = procStat, readCommand = procCommand) {
   const key = shellCommandKey(readStat);
   if (key.status !== "ok") return;
-  const command = readCommand(key.sid);
-  if (shellReplaced(key, command)) return;
   const dir = stateDir(env);
-  const marker = shellMarker(dir, key, BANNED.find(({ has }) => has(command))?.kind ?? "clear");
   try {
+    const command = readCommand(key.sid);
+    const seen = BANNED.find(({ has }) => has(command));
+    if (!seen) return;
+    const marker = shellMarker(dir, key, seen.kind);
     if (existsSync(marker)) return;
     writeFileSync(marker, "", { flag: "wx" });
     pruneEnded(dir, readStat);
@@ -162,11 +141,8 @@ export function rememberShellText(env, readStat = procStat, readCommand = procCo
 }
 
 /** Why this shell command may send no game command, or undefined. */
-function bannedReason(dir, key, command, readStat) {
-  const seen = BANNED.find(({ has }) => has(command)) ?? BANNED.find(({ kind }) => existsSync(shellMarker(dir, key, kind)));
-  if (seen) return seen.reason;
-  const unseen = shellReplaced(key, command) && !existsSync(shellMarker(dir, key, "clear"));
-  return unseen && idleSeconds(key, readStat) >= IDLE_LIMIT_S ? "timed_wait_in_shell_command" : undefined;
+function bannedReason(dir, key, command) {
+  return BANNED.find(({ kind, has }) => has(command) || existsSync(shellMarker(dir, key, kind)))?.reason;
 }
 
 /**
@@ -183,7 +159,7 @@ export function claimGameCommand(env, readStat = procStat, readCommand = procCom
   if (key.status === "no_proc") return { allowed: true };
   if (key.status === "leader_gone") return { allowed: false, reason: "shell_command_ended" };
   const dir = stateDir(env);
-  const reason = bannedReason(dir, key, readCommand(key.sid), readStat);
+  const reason = bannedReason(dir, key, readCommand(key.sid));
   if (reason) return { allowed: false, reason };
   mkdirSync(dir, { recursive: true });
   pruneEnded(dir, readStat);
@@ -208,8 +184,7 @@ const WHY = {
   shell_command_ended: `the shell command that started it has already ended. ${ONE_PER_SHELL_COMMAND}`,
   sleep_in_shell_command: "the shell command that started it contains a sleep. "
     + "Send this game command on its own, in a shell command with no sleep.",
-  timed_wait_in_shell_command: "the shell command that started it contains a timed wait (such as a timer in node -e or python3 -c, or read -t) "
-    + `or sat idle for ${IDLE_LIMIT_S} s or more first. `
+  timed_wait_in_shell_command: "the shell command that started it contains a timed wait (such as a timer in node -e or python3 -c, or read -t). "
     + "A timed wait in any language beside a harness command counts as a sleep. Send this game command on its own. "
     + "To wait, use observe --wait S, or a sleep as its own shell command.",
   loop_in_shell_command: "the shell command that started it contains a loop. "
