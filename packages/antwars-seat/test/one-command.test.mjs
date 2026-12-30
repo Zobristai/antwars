@@ -333,6 +333,7 @@ describe.runIf(linux)("no game command from a shell command containing another t
     { name: "a Node wait after", script: `${ORDER(1)}; node -e 'setTimeout(()=>{}, 100)'` },
     { name: "a Python wait first", script: `python3 -c 'import time; time.sleep(0.1)' && ${ORDER(1)}` },
     { name: "a Python heredoc wait first", script: `python3 - <<'E'\nimport time\ntime.sleep(0.1)\nE\n${ORDER(1)}` },
+    { name: "a Python wait in an f-string first", script: `python3 -c 'import time; print(f"{time.sleep(0.1)}")'; ${ORDER(1)}` },
     { name: "read -t first", script: `read -t 0.1; ${ORDER(1)}` },
     { name: "read -t after", script: `${ORDER(1)}; read -t 0.1` },
     { name: "timeout on a command that only waits", script: `timeout 0.1 tail -f /dev/null; ${ORDER(1)}` },
@@ -351,6 +352,7 @@ describe.runIf(linux)("no game command from a shell command containing another t
   it.each([
     { name: "a time limit on it", script: `timeout 20 ${ORDER(1)}` },
     { name: "Node reading a saved reply", script: `$S observe --raw > o.json; ${ORDER(1)}; node -e 'console.log(typeof JSON.parse(require("fs").readFileSync("o.json","utf8")))'` },
+    { name: "a Node promise timer that is imported but not called", script: `node -e 'const {setTimeout: delay} = require("timers/promises"); console.log("ready")'; ${ORDER(1)}` },
     { name: "Python reading saved JSON", script: `echo '{"tick":1}' > o.json; python3 -c 'import json; print(json.load(open("o.json"))["tick"])'; ${ORDER(1)}` },
     { name: "wait words in an echo, a comment and a notes heredoc", script: `echo "setTimeout(f, 5000); read -t 5" >> n.md # time.sleep(5)\ncat >> n.md <<'E'\nnode -e 'setTimeout(f, 5000)'\nE\n${ORDER(1)}` },
   ])("sends a game command beside $name", async ({ script }) => {
