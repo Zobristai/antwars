@@ -142,10 +142,15 @@ function isLimit(bare, { start, end }) {
     && new RegExp(String.raw`\bclear(?:Timeout|Interval)\s*\(\s*${escapePattern(name)}\s*\)|(?<![\w$.])${escapePattern(name)}\??\.unref\s*\(`).test(bare.slice(0, start) + bare.slice(end));
 }
 
-/** Whether a promise timer's options are written out with ref: false, and nothing after it can change that. */
-function isUnreffed(options = "", strings) {
-  const named = options.replace(/"(\d+)"(?=\s*:)/g, (_, at) => strings[at]);
-  return /^\{(?:[^{}]*,)?\s*ref\s*:\s*false\s*(?:,(?![^{}]*(?:\bref\b|\.\.\.))[^{}]*)?\}$/.test(named);
+/**
+ * Whether a promise timer's options, its argument at this place, are written
+ * out with ref: false and only plainly named other options after it. A spread,
+ * a computed or escaped name, or another ref could set it back.
+ */
+function isUnreffed(args, place, strings) {
+  if (args.slice(0, place).some((arg) => arg.startsWith("..."))) return false;
+  const named = (args[place] ?? "").replace(/"(\d+)"(?=\s*:)/g, (_, at) => (/^[\w$]+$/.test(strings[at]) ? strings[at] : "["));
+  return /^\{(?:[^{}]*,)?\s*ref\s*:\s*false\s*(?:,(?![^{}]*(?:\bref\b|\.\.\.|[[\\]))[^{}]*)?\}$/.test(named);
 }
 
 /**
@@ -181,8 +186,8 @@ function nodeWaits(bare, strings) {
   const promisified = [...text.matchAll(/(?<![\w$])([\w$]+)\s*=\s*(?:[\w$."()]*\.)?promisify\s*\(\s*setTimeout\s*\)(?!\s*\()/g)]
     .map(([, name]) => String.raw`(?<![\w$.])${escapePattern(name)}`);
   const promisedToo = calls(text, new RegExp(String.raw`(?:${[String.raw`\bpromisify\s*\(\s*setTimeout\s*\)`, ...promisified].join("|")})\s*\(`, "g"));
-  return [...promised, ...promisedToo].some(({ args }) => isDelay(args[0]) && !isUnreffed(args[2], strings))
-    || calls(text, /\bscheduler\.wait\s*\(/g).some(({ args }) => isDelay(args[0]) && !isUnreffed(args[1], strings))
+  return [...promised, ...promisedToo].some(({ args }) => isDelay(args[0]) && !isUnreffed(args, 2, strings))
+    || calls(text, /\bscheduler\.wait\s*\(/g).some(({ args }) => isDelay(args[0]) && !isUnreffed(args, 1, strings))
     || calls(text, /\bBun\.sleep(?:Sync)?\s*\(/g).some(({ args }) => isDelay(args[0]))
     || calls(text, /\bset(?:Timeout|Interval)\s*\(/g).some((call) => !ends.has(call.end) && isDelay(call.args[1]) && !isLimit(text, call))
     // A loop whose condition reads the clock.

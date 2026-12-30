@@ -390,9 +390,9 @@ saved reply; a zero delay; the words `setTimeout`, `sleep` or `read -t` in a
 note, a JSON value, a string or a comment; a timed wait in a shell command that
 sends no game command; and `observe` and `rules`. A Node timer counts as a time
 limit only when the code unrefs it (`.unref()`, or a promise timer's
-`{ ref: false }`), or clears it outside the timer's own callback. Clearing a
-timer that is really there to wait is still a wait, and still banned, though the
-harness does not see it.
+`{ ref: false }`), or clears it outside the timer's own callback. Clearing
+or unreffing a timer that is really there to wait is still a wait, and still
+banned, though the harness does not see it.
 
 The rule on sleeps and timed waits applies whether or not the harness refuses.
 It reads only the text its shell was started with, so it does not see one:

@@ -335,6 +335,7 @@ describe.runIf(linux)("no game command from a shell command containing another t
     { name: "a Node wait after", script: `${ORDER(1)}; node -e 'setTimeout(()=>{}, 100)'` },
     { name: "a referenced Node timer assigned from its module", script: `node -e 'const t=require("node:timers").setTimeout(()=>{},100)'; ${ORDER(1)}` },
     { name: "a referenced Node promise timer", script: `node -e 'require("node:timers/promises").setTimeout(100,null,{ref:true})'; ${ORDER(1)}` },
+    { name: "a Node promise timer whose ref: false a computed name overrides", script: `node -e 'require("node:timers/promises").setTimeout(100,null,{ref:false,["ref"]:true})'; ${ORDER(1)}` },
     { name: "a Python wait first", script: `python3 -c 'import time; time.sleep(0.1)' && ${ORDER(1)}` },
     { name: "a Python heredoc wait first", script: `python3 - <<'E'\nimport time\ntime.sleep(0.1)\nE\n${ORDER(1)}` },
     { name: "a Python wait in an f-string first", script: `python3 -c 'import time; print(f"{time.sleep(0.1)}")'; ${ORDER(1)}` },
