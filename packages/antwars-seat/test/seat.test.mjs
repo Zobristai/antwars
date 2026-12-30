@@ -563,6 +563,23 @@ describe("match commands", () => {
     }
   });
 
+  it("refuses --json on call for any tool, even alongside positional arguments", async () => {
+    const s = await seat({ pairAfterMs: 0 });
+    expect(await s.cli("go")).toBe(0);
+    const before = s.fake.calls.length;
+    for (const args of [
+      ["observe", "--json", '{"waitSeconds":10}'],
+      ["observe", '{"since":0}', '--json={"eventFilter":{"exclude":["fight"]}}'],
+      ["order", "--json", '{"ants":[1]}'],
+      ["rules", "--json"],
+    ]) {
+      s.printed.length = 0;
+      expect(await s.cli("call", ...args)).toBe(1);
+      expect(s.fake.calls).toHaveLength(before);
+      expect(s.printed.join("")).toContain("call <tool> '<JSON object>'");
+    }
+  });
+
   it("sends the wait flag with the readable map and passes positional observe JSON through unchanged", async () => {
     const s = await seat({ pairAfterMs: 0 });
     expect(await s.cli("go")).toBe(0);
