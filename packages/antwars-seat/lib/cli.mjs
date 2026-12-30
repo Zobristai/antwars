@@ -53,7 +53,10 @@ export const HELP = `antwars-seat — Antwars seat harness (state in ./.antwars-
   <tool> [--arg value ...]                  any match tool by name, e.g. order --json '{...}'
                                             game commands (any match tool but observe and rules): at most one per
                                             shell command; a further one started by the same shell command (chain,
-                                            loop, background job, script) is refused, not sent
+                                            loop, background job, script) is refused, not sent. So is one
+                                            beside a sleep, a loop or a timed wait in any language (node -e,
+                                            python3 -c, read -t), which counts as a sleep: use observe --wait S,
+                                            or a sleep as its own shell command. timeout N <game command> is fine
   observer start [--interval S] [--retry S] | stop | status
   help
 

@@ -1,15 +1,17 @@
-// Detects sleeps and loops in shell commands. Only command positions
-// count: seats write free text beside their game commands (an
+// Detects sleeps, loops and other timed waits in shell commands. Only command
+// positions count: seats write free text beside their game commands (an
 // order's intent, a line added to a notes file), so the word alone, in quoted
 // text, a comment, an argument or a heredoc written to a file, does not count.
-// A sleep or loop in a branch (after if, || or &&) counts whether or not the branch is
+// A sleep, wait or loop in a branch (after if, || or &&) counts whether or not the branch is
 // taken: the text does not say, and one after the game command is not yet
 // decided.
 //
 // This reads the text far enough to find each simple command's words. It
 // expands nothing, so a command name held in a variable is not seen, and
-// neither is what a script file, text piped to a shell, or code in another
-// language (python -c, node -e) runs.
+// neither is what a script file or text piped to a shell or interpreter runs.
+// Inline code in another language (python -c, node -e) is read for timed waits
+// only (see code-wait.mjs).
+import { isDelay, readCode } from "./code-wait.mjs";
 
 /** Words that may stand before a command's name. */
 const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "coproc", "{", "!"]);
@@ -31,9 +33,19 @@ const RUNNERS = new Map([
 ]);
 /** env's option whose value is itself split into options and a command. */
 const SPLIT_STRING = /^(?:-[0iv]*S|--split-string(?:=|$))([^]*)$/;
-const SPLIT_ESCAPES = { _: " ", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+const ESCAPES = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+const SPLIT_ESCAPES = { ...ESCAPES, _: " " };
 const SHELL = /^(?:ba|da|k|z)?sh$/;
 const SHELL_VALUES = /^(?:[-+]\w*[oO]|--rcfile|--init-file)$/;
+/** Interpreters: the options whose value (or the text after =) is code, and all the options whose value is the next word. */
+const INTERPRETERS = [
+  { name: /^(?:node|nodejs|bun)$/, language: "node", code: /^(?:-p?e|-p|--eval|--print)(?:=([^]*))?$/,
+    takesValue: /^(?:-p?e|-[prC]|--(?:eval|print|require|import|conditions|loader|experimental-loader))$/ },
+  { name: /^python[\d.]*$/, language: "python", code: /^-[a-zA-Z]*c([^]*)$/, takesValue: /^-[a-zA-Z]*[cmWX]$/ },
+  { name: /^perl[\d.]*$/, language: "perl", code: /^-(?![MmI])\w*[eE]$/, takesValue: /^-(?:(?![MmI])\w*[eE]|I)$/ },
+  { name: /^ruby[\d.]*$/, language: "ruby", code: /^-(?![rI])\w*e$/, takesValue: /^-(?:(?![rI])\w*e|[rIC])$/ },
+];
+const READ_VALUES = /^-[ers]*[adinNptu]$/;
 const ASSIGNMENT = /^\w+\+?=/;
 
 /** How many words of args are options, or values of the options takesValue matches. */
@@ -41,6 +53,34 @@ function countOptions(args, takesValue) {
   let count = 0;
   while (/^[-+]/.test(args[count] ?? "")) count += takesValue.test(args[count]) ? 2 : 1;
   return count;
+}
+
+/** The values given to the options that match, each attached to its option or the next word. */
+function optionValues(args, takesValue, option) {
+  const values = [];
+  const count = countOptions(args, takesValue);
+  for (let at = 0; at < count; at += takesValue.test(args[at]) ? 2 : 1) {
+    const match = option.exec(args[at]);
+    if (match) values.push(match[1] || (args[at + 1] ?? ""));
+  }
+  return values;
+}
+
+/** Whether inline code given to an interpreter waits, itself or in a command it runs. */
+function interpreterWaits({ language, code, takesValue }, args, heredoc) {
+  const texts = optionValues(args, takesValue, code);
+  // With no code option and no script file, an interpreter runs what it reads.
+  const operand = countOptions(args, takesValue);
+  if (texts.length === 0 && (operand >= args.length || args.slice(0, operand).includes("-"))) texts.push(heredoc);
+  return texts.some((text) => {
+    const { waits, commands } = readCode(text, language);
+    return waits || commands.some((words) => commandSleeps(words) || commandWaits(words));
+  });
+}
+
+/** tail following /dev/null never prints or ends: under timeout it only waits. */
+function onlyWaits(words) {
+  return /(?:^|\/)tail$/.test(words[0]) && words.at(-1) === "/dev/null" && words.some((word) => /^(?:-\w*[fF]|--follow(?:=.*)?)$/.test(word));
 }
 
 /** The words env splits a string into: it has quotes, escapes and a comment, but no shell operators. */
@@ -64,6 +104,11 @@ export function commandLoops(words) {
   return commandContains("loop", words);
 }
 
+/** A timed wait other than the shell's sleep: in inline code, read -t, or timeout around a command that only waits. */
+export function commandWaits(words) {
+  return commandContains("wait", words);
+}
+
 /** Follow shell text run by a simple command, including through wrappers. */
 function commandContains(kind, words, heredoc = "") {
   if (words[0] === "function") return commandContains(kind, words.slice(2));
@@ -80,6 +125,11 @@ function commandContains(kind, words, heredoc = "") {
     // With no script file named, or with -s, a shell runs what it reads.
     return (operand >= args.length || has(/^-\w*s/)) && textContains(kind, heredoc);
   }
+  if (kind === "wait") {
+    if (name === "read") return optionValues(args, READ_VALUES, /^-[ers]*t([^]*)$/).some(isDelay);
+    const interpreter = INTERPRETERS.find((entry) => entry.name.test(name));
+    if (interpreter) return interpreterWaits(interpreter, args, heredoc);
+  }
   const takesValue = RUNNERS.get(name);
   if (!takesValue) return false;
   // Skip the runner's own options, and timeout's duration, to the command it runs.
@@ -91,13 +141,16 @@ function commandContains(kind, words, heredoc = "") {
     const rest = args.slice(split + 1);
     return commandContains(kind, ["env", ...splitString(joined || (rest.shift() ?? "")), ...rest], heredoc);
   }
-  if (name === "timeout") run += 1;
+  if (name === "timeout") {
+    run += 1;
+    if (kind === "wait" && onlyWaits(args.slice(run))) return true;
+  }
   // xargs adds the arguments it reads.
   return commandContains(kind, name === "xargs" ? [...args.slice(run), "-"] : args.slice(run), heredoc);
 }
 
 /**
- * Look for a sleep or a loop anywhere in shell text. With expandOnly the text is an unquoted
+ * Look for a sleep, wait or loop anywhere in shell text. With expandOnly the text is an unquoted
  * heredoc's, arithmetic, a ${...} or a [[ test ]]: only its $(...) and `...` run.
  */
 function textContains(kind, text, { expandOnly = false } = {}) {
@@ -142,8 +195,10 @@ function textContains(kind, text, { expandOnly = false } = {}) {
 
   /** The next piece of a word, without its quotes. */
   const piece = () => {
-    const single = take(/'([^']*)'?/y) ?? take(/\$'((?:[^'\\]|\\[^])*)'?/y);
+    const single = take(/'([^']*)'?/y);
     if (single) return single[1];
+    const escaped = take(/\$'((?:[^'\\]|\\[^])*)'?/y);
+    if (escaped) return escaped[1].replace(/\\([^])/g, (whole, char) => ESCAPES[char] ?? (/['"\\?]/.test(char) ? char : whole));
     if (!take(/"/y)) return character();
     let quoted = "";
     while (pos < text.length && text[pos] !== '"') quoted += character(true);

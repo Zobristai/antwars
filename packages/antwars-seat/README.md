@@ -364,19 +364,54 @@ in a branch, such as after `||` or `then`, counts whether or not the shell
 takes that branch: the harness cannot tell from the text. The word alone does
 not count: an order's intent, a comment, an `echo` or a heredoc written to a
 notes file may say "sleep". A `sleep` in a shell command that sends no game
-command is not affected, and nor is `observe --wait`. The rule on `sleep`
-applies whether or not the harness refuses: it reads only the text its shell
-was started with, so it does not see a `sleep` inside a script file, in Python,
-Node, Perl or Ruby code (`python -c`, `node -e`) or in text piped to a shell,
-one typed into a long-lived shell, or one before a game command that is the
-last command of a plain `bash -c`, which bash replaces itself with.
+command is not affected, and nor is `observe --wait`.
+
+**A timed wait in any language, in the same shell command as a harness command,
+counts as a sleep.** A timer in Node, Python or anything else that makes the
+shell command wait is a sleep under the rule, whichever program does the
+waiting. To wait, use one of these instead:
+
+- the harness's own wait, `$S observe --wait 10` (10 s at most);
+- a `sleep` as its own shell command, then the game command in the next one.
+
+The harness refuses a game command, before or after such a wait, with the
+reason `timed_wait_in_shell_command`. It looks for:
+
+- inline Node, Python, Perl or Ruby code (`node -e`, `python3 -c`, or a heredoc
+  or here-string the interpreter runs) that sets a timer, sleeps, loops on the
+  clock or runs a `sleep`;
+- `read -t N`, even with redirected input, because the text does not show
+  whether it will wait. `read -t 0` does not count;
+- `timeout N` around a command that only waits, such as `tail -f /dev/null`.
+
+These are not refused: `timeout N` around a game command, which is a time limit
+and not a wait; inline code that does not wait, such as `node -e` reading a
+saved reply; a zero delay; the words `setTimeout`, `sleep` or `read -t` in a
+note, a JSON value, a string or a comment; a timed wait in a shell command that
+sends no game command; and `observe` and `rules`. A Node timer counts as a time
+limit only when the code unrefs it, or clears it outside the timer's own
+callback. Clearing a timer that is really there to wait is still a wait, and
+still banned, though the harness does not see it.
+
+The rule on sleeps and timed waits applies whether or not the harness refuses.
+It reads only the text its shell was started with, so it does not see one:
+
+- inside a script file, or in text piped to a shell or an interpreter;
+- typed into a long-lived shell;
+- before a game command that is the last command of a plain `bash -c`: bash
+  replaces itself with that command, and the text is gone;
+- under a name it cannot follow, such as a command held in a variable or
+  `from time import sleep as s`;
+- in a language, program or shell setting it does not know, such as `TMOUT`.
 
 A `for`, `while` or `until` loop before, after or around a game command also
 causes the harness to refuse it, even the first time through the loop. Send
 that game command on its own. A loop that only reads saved output beside a
 game command still causes a refusal, but is not itself scripted play. A loop
 with no game command is unaffected. Loop words in notes, JSON or comments do
-not count. If the harness sees both a sleep and a loop, it reports the sleep.
+not count. If the harness sees more than one of these, it reports a sleep
+first, then a timed wait, then a loop. It does not look for loops in inline
+Node, Python, Perl or Ruby code, except one that waits on the clock.
 
 The harness reads the same shell text as for `sleep`, but remembers a loop
 seen by an earlier call in the same shell command. For example, if Bash
@@ -405,7 +440,7 @@ shell share that shell's session, so after its first game command further game
 commands from that shell are refused until it exits. The record is an empty
 `state/game-command.<session>.<start>` file, dropped once that session has
 ended. Where `/proc` is not available (not Linux) the harness cannot tell
-shell commands apart or see a `sleep` or loop, and sends the command.
+shell commands apart or see a `sleep`, timed wait or loop, and sends the command.
 
 ## Reading the map
 
