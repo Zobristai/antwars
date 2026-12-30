@@ -361,6 +361,7 @@ describe.runIf(linux)("no game command from a shell command containing another t
     { name: "a zero Node timer and the promise module's name in text", script: `node -e 'const t=require("node:timers"); t.setTimeout(()=>{},0); console.log("timers/promises")'; ${ORDER(1)}` },
     { name: "a Node timer assigned from its module and cleared", script: `node -e 'const t=require("node:timers").setTimeout(()=>{},5000); clearTimeout(t)'; ${ORDER(1)}` },
     { name: "an unreffed Node promise timer", script: `node -e 'require("node:timers/promises").setTimeout(5000,null,{ref:false})'; ${ORDER(1)}` },
+    { name: "an unreffed Node promise timer with an indexed signal", script: `node -e 'const c=[new AbortController()]; require("node:timers/promises").setTimeout(5000,null,{ref:false,signal:c[0].signal})'; ${ORDER(1)}` },
     { name: "a Python event checked without waiting", script: `python3 -c 'from threading import Event; e=Event(); print(e.wait(timeout=0))'; ${ORDER(1)}` },
     { name: "Python given wait code only as an argument", script: `python3 -c 'import sys; print(sys.argv)' -c 'time.sleep(5)'; ${ORDER(1)}` },
     { name: "timeout on tail following a real file beside /dev/null", script: `echo x > play.log; timeout 0.2 tail -f play.log /dev/null; ${ORDER(1)}` },

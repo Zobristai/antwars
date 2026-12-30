@@ -110,20 +110,26 @@ function separate(code, { tokens, templates, backticks }) {
 /** Text as a pattern that matches only itself. */
 export const escapePattern = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
+/** The comma-separated items from start, which follows an opening bracket, up to that bracket's end. */
+function readItems(bare, start) {
+  const items = [""];
+  let depth = 1;
+  let end = start;
+  for (; end < bare.length; end += 1) {
+    const char = bare[end];
+    if (/[([{]/.test(char)) depth += 1;
+    else if (/[)\]}]/.test(char) && (depth -= 1) === 0) break;
+    if (char === "," && depth === 1) items.push("");
+    else items[items.length - 1] += char;
+  }
+  return { items: items.map((item) => item.trim()), end: end + 1 };
+}
+
 /** Each call the pattern (ending at its parenthesis) finds: its arguments' text, and where it starts and ends. */
 function calls(bare, pattern) {
   return [...bare.matchAll(pattern)].map((match) => {
-    const args = [""];
-    let depth = 1;
-    let end = match.index + match[0].length;
-    for (; end < bare.length; end += 1) {
-      const char = bare[end];
-      if (/[([{]/.test(char)) depth += 1;
-      else if (/[)\]}]/.test(char) && (depth -= 1) === 0) break;
-      if (char === "," && depth === 1) args.push("");
-      else args[args.length - 1] += char;
-    }
-    return { args: args.map((arg) => arg.trim()), start: match.index, end: end + 1 };
+    const { items, end } = readItems(bare, match.index + match[0].length);
+    return { args: items, start: match.index, end };
   });
 }
 
@@ -142,15 +148,23 @@ function isLimit(bare, { start, end }) {
     && new RegExp(String.raw`\bclear(?:Timeout|Interval)\s*\(\s*${escapePattern(name)}\s*\)|(?<![\w$.])${escapePattern(name)}\??\.unref\s*\(`).test(bare.slice(0, start) + bare.slice(end));
 }
 
+/** An object's item: its name, undefined when the text does not show it (a spread, or a computed or escaped name), and what follows the name. */
+function readItem(item, strings) {
+  const [, computed, quoted, plain, rest] = /^(?:\[\s*"(\d+)"\s*\]|"(\d+)"|([\w$]+))\s*((?:[:(][^]*)?)$/.exec(item) ?? [];
+  const name = plain ?? strings[computed ?? quoted];
+  return { name: name?.includes("\\") ? undefined : name, rest };
+}
+
 /**
  * Whether a promise timer's options, its argument at this place, are written
- * out with ref: false and only plainly named other options after it. A spread,
- * a computed or escaped name, or another ref could set it back.
+ * out with ref: false, and no later item is, or could be, another ref.
  */
 function isUnreffed(args, place, strings) {
-  if (args.slice(0, place).some((arg) => arg.startsWith("..."))) return false;
-  const named = (args[place] ?? "").replace(/"(\d+)"(?=\s*:)/g, (_, at) => (/^[\w$]+$/.test(strings[at]) ? strings[at] : "["));
-  return /^\{(?:[^{}]*,)?\s*ref\s*:\s*false\s*(?:,(?![^{}]*(?:\bref\b|\.\.\.|[[\\]))[^{}]*)?\}$/.test(named);
+  const options = args[place] ?? "";
+  if (!options.startsWith("{") || args.slice(0, place).some((arg) => arg.startsWith("..."))) return false;
+  const last = readItems(options, 1).items.filter(Boolean).map((item) => readItem(item, strings))
+    .findLast(({ name }) => name === undefined || name === "ref");
+  return last?.name === "ref" && /^:\s*false$/.test(last.rest);
 }
 
 /**
