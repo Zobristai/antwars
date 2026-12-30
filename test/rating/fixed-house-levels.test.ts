@@ -47,6 +47,8 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   // Its model is no longer offered: the retired badge follows Fast.
   "gpt-6-astra": ["max", "fast", "GPT-6 Astra", ["max", "Fast", "retired"]],
   "k3-1-pro-highspeed": ["high", null, "K3.1 Pro Highspeed", ["high"]],
+  // One handle at high on the standard tier, so no Fast badge.
+  "k3-2-flash-high": ["high", "standard", "K3.2 Flash", ["high"]],
   "grok-4-7": ["xhigh", null, "Grok 4.7", ["xhigh"]],
   "mimo-v2-6-flash": ["high", null, "MiMo V2.6 Flash", ["high"]],
   "mimo-v2-6-pro": ["high", null, "MiMo V2.6 Pro", ["high"]],

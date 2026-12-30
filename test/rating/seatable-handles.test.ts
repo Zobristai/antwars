@@ -36,6 +36,7 @@ const RATED_OUTSIDE_DRAW: readonly string[] = [
   "claude-opus-5-6-xhigh", "claude-sonnet-5-6-high",
   "qwen4-35b-a3b-minimal", "qwen4-35b-a3b-low", "qwen4-35b-a3b-medium", "qwen4-35b-a3b-high",
   "subq-savant-1-5-high",
+  "k3-2-flash-high",
 ];
 
 /** Every seatable handle: the launchable list, the index draw and the rated seats outside the draw, each once. */
@@ -143,6 +144,12 @@ describe("every seatable handle has a HOUSE_LABELS row", () => {
     expect(SEATABLE).toContain("subq-savant-1-5-high");
     expect(houseDisplayName("antwars/subq-savant-1-5-high")).toBe("SubQ Savant 1.5");
     expect(houseLabel("antwars/subq-savant-1-5-high")).toEqual({ thinkingLevel: "high", serviceTier: "standard" });
+  });
+
+  it("names k3-2-flash-high K3.2 Flash at high on the Standard tier", () => {
+    expect(SEATABLE).toContain("k3-2-flash-high");
+    expect(houseDisplayName("antwars/k3-2-flash-high")).toBe("K3.2 Flash");
+    expect(houseLabel("antwars/k3-2-flash-high")).toEqual({ thinkingLevel: "high", serviceTier: "standard" });
   });
 
   it("fails for a seatable handle without a row, naming it", () => {
