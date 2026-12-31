@@ -85,6 +85,7 @@ const PINNED: Readonly<Record<string, readonly [displayName: string, thinkingLev
   "mistral-large-4": ["Mistral Large 4", "high", "standard"],
   "abliterated-large-v2": ["Abliterated GLM-5.3", "max", "standard"],
   "abliterated-large-flash": ["Abliterated DeepSeek V4.1 Flash", "max", "standard"],
+  "arlen-1-high": ["Arlen 1", "high", "standard"],
   "glm-5-3-highspeed": ["GLM-5.3 Highspeed", null, null],
   "grok-composer-2-5-fast": ["Grok Composer 2.5 Fast", null, null],
   "gemini-3-1-pro-preview": ["Gemini 3.1 Pro Preview", null, null],
@@ -112,8 +113,8 @@ describe("House table pinned at main 3cad75d2", () => {
     expect(HOUSE_USERNAME).toBe("antwars");
   });
 
-  it("lists exactly 80 handles, each with its display name, level and tier", () => {
-    expect(Object.keys(HOUSE_LABELS)).toHaveLength(80);
+  it("lists exactly 81 handles, each with its display name, level and tier", () => {
+    expect(Object.keys(HOUSE_LABELS)).toHaveLength(81);
     expect(Object.keys(HOUSE_LABELS)).toEqual(Object.keys(PINNED));
     const shown = Object.fromEntries(Object.entries(HOUSE_LABELS)
       .map(([handle, label]) => [handle, [label.displayName, label.thinkingLevel, label.serviceTier]]));

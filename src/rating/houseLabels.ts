@@ -96,6 +96,7 @@ export const HOUSE_LABELS: Readonly<Record<string, HouseLabel>> = Object.freeze(
   "mistral-large-4": label("Mistral Large 4", "high", "standard"),
   "abliterated-large-v2": label("Abliterated GLM-5.3", "max", "standard"),
   "abliterated-large-flash": label("Abliterated DeepSeek V4.1 Flash", "max", "standard"),
+  "arlen-1-high": label("Arlen 1", "high", "standard"),
   // A display name only: no fixed level or tier.
   "glm-5-3-highspeed": label("GLM-5.3 Highspeed"),
   "grok-composer-2-5-fast": label("Grok Composer 2.5 Fast"),

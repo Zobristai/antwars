@@ -106,6 +106,8 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "mistral-large-4": ["high", "standard", "Mistral Large 4", ["high"]],
   "abliterated-large-v2": ["max", "standard", "Abliterated GLM-5.3", ["max"]],
   "abliterated-large-flash": ["max", "standard", "Abliterated DeepSeek V4.1 Flash", ["max"]],
+  // One handle at high on the standard tier, so no Fast badge.
+  "arlen-1-high": ["high", "standard", "Arlen 1", ["high"]],
   // No fixed value: the display name with no badges.
   "gemini-3-1-pro-preview": [null, null, "Gemini 3.1 Pro Preview", []],
   "grok-composer-2-5-fast": [null, null, "Grok Composer 2.5 Fast", []],
