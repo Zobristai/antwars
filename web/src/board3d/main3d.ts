@@ -414,7 +414,7 @@ export async function start3d(client: Client3d): Promise<void> {
     const look = lookShown?.board3d;
     const light = look?.light;
     ground.relook();
-    rocks.setColour(look?.rock ?? null);
+    rocks.setLook(look ?? null);
     if (look) shadows.addShadowCaster(rocks.mesh, false);
     else shadows.removeShadowCaster(rocks.mesh, false);
     key.direction = light ? new Vector3(...light.direction).normalize() : currentLight.direction.clone();
