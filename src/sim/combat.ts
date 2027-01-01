@@ -49,13 +49,11 @@ function claimedMark(marks: ReadonlyMap<number, Mark>, ant: Ant): Mark | undefin
  * The enemy in reach this ant hits: lowest HP, then lowest id. The air is a separate fight: an airborne
  * flyer picks only airborne enemies, and a ground ant only ground ones.
  */
-function pickTarget(state: SimState, grid: Grid, ant: Ant, airborne: boolean): Ant | null {
-  if (noEnemyNear(state, grid, ant.colony, Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), gridScaleOf(state.config))) return null;
+function pickTarget(state: SimState, grid: Grid, ant: Ant, airborne: boolean, tx: number, ty: number, r: number, groundPicks?: Map<number, Ant | null>): Ant | null {
   const dense = gridBuckets(grid);
   if (dense !== undefined) {
     // The same tiles as forEachNear; the lowest (HP, id) does not depend on the order they are read in.
-    const { mapWidth, mapHeight } = state.config, r = gridScaleOf(state.config);
-    const tx = Math.floor(ant.x / SUB), ty = Math.floor(ant.y / SUB);
+    const { mapWidth, mapHeight } = state.config;
     const x0 = Math.max(0, tx - r), x1 = Math.min(mapWidth - 1, tx + r), y1 = Math.min(mapHeight - 1, ty + r);
     let best: Ant | null = null;
     for (let y = Math.max(0, ty - r); y <= y1; y += 1) {
@@ -63,6 +61,23 @@ function pickTarget(state: SimState, grid: Grid, ant: Ant, airborne: boolean): A
       for (let x = x0; x <= x1; x += 1) {
         const bucket = dense[row + x];
         if (bucket === undefined) continue;
+        // Overlapping neighborhoods often scan the same stack. Cache only
+        // crowded ground queries where avoiding a rescan pays for the lookup.
+        if (bucket.length >= 8 && !airborne && groundPicks !== undefined) {
+          const key = (row + x) * 4 + ant.colony;
+          let pick = groundPicks.get(key);
+          if (pick === undefined) {
+            pick = null;
+            for (let i = 0; i < bucket.length; i += 1) {
+              const other = bucket[i]!;
+              if (other.colony === ant.colony || other.air !== undefined) continue;
+              if (pick === null || other.hp < pick.hp || (other.hp === pick.hp && other.id < pick.id)) pick = other;
+            }
+            groundPicks.set(key, pick);
+          }
+          if (pick !== null && (best === null || pick.hp < best.hp || (pick.hp === best.hp && pick.id < best.id))) best = pick;
+          continue;
+        }
         for (let i = 0; i < bucket.length; i += 1) {
           const other = bucket[i]!;
           if (other.colony === ant.colony || (other.air !== undefined) !== airborne) continue;
@@ -73,7 +88,7 @@ function pickTarget(state: SimState, grid: Grid, ant: Ant, airborne: boolean): A
     return best;
   }
   let target: Ant | null = null;
-  forEachNear(state, grid, Math.floor(ant.x / SUB), Math.floor(ant.y / SUB), gridScaleOf(state.config), (other) => {
+  forEachNear(state, grid, tx, ty, r, (other) => {
     if (other.colony === ant.colony || (other.air !== undefined) !== airborne) return;
     if (target === null || other.hp < target.hp || (other.hp === target.hp && other.id < target.id)) {
       target = other;
@@ -120,7 +135,10 @@ export function resolveCombat(state: SimState, grid: Grid, tick: number, events:
   const credit: KillCredit | undefined = state.colonies.length > 2 || config.queenKillsFirst === true ? new Map() : undefined;
   // Ants of one colony on one tile have the same adjacent enemies, and no HP changes until all have chosen;
   // likewise its airborne flyers, which pick from the air alone. The key leaves room for four colonies per tile.
-  const targets = new Map<number, Ant | null>(), airTargets = new Map<number, Ant | null>(), width = config.mapWidth;
+  const targets = new Map<number, Ant | null>(), airTargets = new Map<number, Ant | null>(), width = config.mapWidth, reach = gridScaleOf(config);
+  const groundPicks = new Map<number, Ant | null>();
+  const queenColumns = config.queenHp !== undefined && tick >= config.queenHp.shieldTicks
+    ? queenReachColumns(state, reach) : undefined;
   for (const ant of state.ants) {
     // Rules 25 carriers deliver instead of biting, even under a squad or mark.
     if (ant.carrying) {
@@ -129,16 +147,21 @@ export function resolveCombat(state: SimState, grid: Grid, tick: number, events:
     }
     const tx = Math.floor(ant.x / SUB);
     const ty = Math.floor(ant.y / SUB);
-    const key = (ty * width + tx) * 4 + ant.colony;
     const flying = ant.air !== undefined;
-    const picks = flying ? airTargets : targets;
-    let target = picks.get(key);
-    if (target === undefined) { target = pickTarget(state, grid, ant, flying); picks.set(key, target); }
+    let target: Ant | null = null;
+    // The grid can rule out empty fights without adding every peaceful tile to the cache.
+    if (!noEnemyNear(state, grid, ant.colony, tx, ty, reach)) {
+      const key = (ty * width + tx) * 4 + ant.colony;
+      const picks = flying ? airTargets : targets;
+      const cached = picks.get(key);
+      if (cached === undefined) { target = pickTarget(state, grid, ant, flying, tx, ty, reach, groundPicks); picks.set(key, target); }
+      else target = cached;
+    }
     if (target === null) {
       ant.lastTargetId = -1;
       // With no enemy ant in reach, a ground ant bites an adjacent enemy queen,
       // at its per-tick damage with no territory bonus, and never before the shield ends.
-      if (!flying && config.queenHp !== undefined && tick >= config.queenHp.shieldTicks) {
+      if (!flying && config.queenHp !== undefined && tick >= config.queenHp.shieldTicks && queenColumns?.[tx] !== 0) {
         const queen = adjacentEnemyQueen(state, ant);
         if (queen !== null) {
           const bite = baseHit(ant), dealt = queenDamage.get(queen) ?? 0;
@@ -154,8 +177,9 @@ export function resolveCombat(state: SimState, grid: Grid, tick: number, events:
     const onOwn = state.owner[tileIndex(config, tx, ty)] === ant.colony;
     if (onOwn) state.stats.bonusHits[ant.colony] += 1;
     const hit = onOwn ? ownGroundHit(ant) : baseHit(ant);
-    if (credit !== undefined) creditLastHit(credit, target.id, target.hp, damage.get(target.id) ?? 0, hit, ant.colony);
-    damage.set(target.id, (damage.get(target.id) ?? 0) + hit);
+    const dealt = damage.get(target.id) ?? 0;
+    if (credit !== undefined) creditLastHit(credit, target.id, target.hp, dealt, hit, ant.colony);
+    damage.set(target.id, dealt + hit);
     if (sources !== undefined) recordSource(sources, target.id, hit, ant);
     if (ant.lastTargetId !== target.id) {
       state.stats.fights += 1;
@@ -188,6 +212,21 @@ export function resolveCombat(state: SimState, grid: Grid, tick: number, events:
     events.push({ type: "death", tick, antId: ant.id, colony: ant.colony, tileX: tx, tileY: ty });
   }
   state.ants = survivors;
+}
+
+/** A queen cannot be in reach outside these columns. Leave legacy queen lookup untouched. */
+function queenReachColumns(state: SimState, reach: number): Uint8Array | undefined {
+  const columns = new Uint8Array(state.config.mapWidth);
+  for (const colony of state.colonies) {
+    if (colony.queens == null) return undefined;
+    for (const queen of colony.queens) {
+      if (queen.lostTick !== null) continue;
+      const x = Math.floor(queen.queenX / SUB);
+      if (!Number.isFinite(x)) return undefined;
+      columns.fill(1, Math.max(0, x - reach), Math.max(0, x + reach + 1));
+    }
+  }
+  return columns;
 }
 
 /** The live enemy queen whose tile is within one tile of this ant's (lowest HP, then colony, then id), or null. */

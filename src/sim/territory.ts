@@ -20,7 +20,7 @@ let present = new Uint8Array(0), occupied = new Uint8Array(0), antNext = new Int
 /** grid: not read (presence is taken from the ants); callers may omit it. */
 export function updateTerritory(state: SimState, grid: Grid | undefined, tick: number): void {
   const { config } = state;
-  const scale = gridScaleOf(config);
+  const scale: number = gridScaleOf(config);
   const width = config.mapWidth, height = config.mapHeight, owner = state.owner, lastVisit = state.lastVisit;
   const ants = state.ants, n = ants.length, size = owner.length;
   if (scratchSize !== size) {
@@ -45,7 +45,10 @@ export function updateTerritory(state: SimState, grid: Grid | undefined, tick: n
     if (cellStamp[index] !== stamp) { cellStamp[index] = stamp; cellHead[index] = i; cellOrder[cells++] = index; }
     else antNext[cellTail[index]!] = i;
     cellTail[index] = i;
-    present[Math.floor(ant.y / SUB) * width + Math.floor(ant.x / SUB)]! |= 1 << ant.colony;
+    // Low bits: actual tile presence. High bits at a cell origin: the entire cell.
+    const bit = 1 << ant.colony;
+    present[Math.floor(ant.y / SUB) * width + Math.floor(ant.x / SUB)]! |= bit;
+    present[index]! |= bit << 4;
   }
   // hasAdjacentEnemy on the synced grid: an enemy on a tile within Chebyshev reach. enemy: every
   // colony bit but the ant's own (colonies 0 to 3).
@@ -62,25 +65,34 @@ export function updateTerritory(state: SimState, grid: Grid | undefined, tick: n
   const land = state.terrain === undefined ? undefined : passableMask(config, state.terrain);
   for (let c = 0; c < cells; c++) {
     const origin = cellOrder[c]!, head = cellHead[origin]!;
-    let locked: boolean | undefined;
-    let colony: ColonyId | null = null;
-    let colonies = 0;
-    for (let i = head; i !== -1; i = antNext[i]!) { colony = ants[i]!.colony; colonies |= 1 << colony; }
+    const colonies = present[origin]! >>> 4;
+    const colony: ColonyId = ants[head]!.colony;
+    // A mixed cell always locks. Otherwise an enemy must at least be in a neighboring
+    // cell: only then do we need exact tile checks for the individual ants.
+    let locked = (colonies & (colonies - 1)) !== 0;
+    if (!locked) {
+      const cx = origin % width, cy = Math.floor(origin / width);
+      const x0 = Math.max(0, cx - scale), x1 = Math.min(width - 1, cx + scale);
+      const y1 = Math.min(height - 1, cy + scale);
+      let nearby = 0;
+      for (let y = Math.max(0, cy - scale); y <= y1; y += scale) {
+        const row = y * width;
+        for (let x = x0; x <= x1; x += scale) nearby |= present[row + x]!;
+      }
+      if (((nearby >>> 4) & ~colonies) !== 0) {
+        locked = scale === 1;
+        for (let i = head; !locked && i !== -1; i = antNext[i]!) locked = adjacentEnemy(ants[i]!);
+      }
+    }
     for (let y = 0; y < scale; y++) for (let x = 0; x < scale; x++) {
       const index = origin + y * width + x;
       if (land !== undefined && !land[index]) continue;
       occupied[index] = 1;
-      // Two or more colonies in one original cell are within combat reach of each other.
-      if (locked === undefined) {
-        locked = (colonies & (colonies - 1)) !== 0;
-        for (let i = head; !locked && i !== -1; i = antNext[i]!) locked = adjacentEnemy(ants[i]!);
-      }
       if (locked) {
-        const own = owner[index];
-        for (let i = head; i !== -1; i = antNext[i]!) if (ants[i]!.colony === own) { lastVisit[index] = tick; break; }
+        const own = owner[index]!;
+        if (own !== -1 && (colonies & (1 << own)) !== 0) lastVisit[index] = tick;
         continue;
       }
-      if (colony === null) continue;
       const previous = owner[index];
       if (previous !== -1 && previous !== colony) state.stats.ownerChanges += 1;
       owner[index] = colony;
