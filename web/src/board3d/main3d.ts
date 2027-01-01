@@ -69,8 +69,8 @@ import { BoardMarkers3D, type ScreenPoint } from "./markers3d.ts";
 import { Nests } from "./nests.ts";
 import { gridScale } from "../grid-scale.ts";
 import { FOV, MIN_RADIUS, antTiles, fallPose, groundBox, lerpPose, pickNearest, poseAfterResize, viewPose, viewTilePx, type Pose, type ViewName } from "./view.ts";
-import { QualityController, TIERS, WINDOW, median, startTier } from "./quality.ts";
 import { fitShadow, shadowGround } from "./shadow-fit.ts";
+import { QualityController, SHARP_PIXELS, TIERS, WINDOW, median, startTier } from "./quality.ts";
 import { onBoard } from "../terrain.ts";
 
 /** Internal resolution is capped at a 2560 px long side. */
@@ -138,12 +138,12 @@ export async function start3d(client: Client3d): Promise<void> {
   const capture = params.has("capture");
   let w = window.innerWidth;
   let h = window.innerHeight;
-  let resolution = internalResolution(w, h);
   const realNow: RealNow | null = window.__antwarRealNow ? realTimeSource() : null;
   const clock = createClock();
   // Capture reads pixels back; a live viewer's frames do neither (the readback and a preserved buffer cost frame time).
   const measuring = gpuReadback(params);
-  const quality = new QualityController(startTier({ coarsePointer: matchMedia("(pointer: coarse)").matches, shortSide: Math.min(w, h) }));
+  const quality = new QualityController(startTier({ coarsePointer: matchMedia("(pointer: coarse)").matches, shortSide: Math.min(w, h) }), window.devicePixelRatio > 1);
+  let resolution = internalResolution(w, h, quality.sharp);
   const sampleQuality = createQualitySampler(quality);
   let qualityResets = 0;
 
@@ -387,8 +387,6 @@ export async function start3d(client: Client3d): Promise<void> {
   pipeline.bloomEnabled = true;
   pipeline.bloomThreshold = 1.0;
   pipeline.bloomWeight = 0.55;
-  pipeline.bloomKernel = 48;
-  pipeline.bloomScale = 0.5;
   pipeline.imageProcessingEnabled = true;
   const ip = pipeline.imageProcessing;
   // No tone mapping: it darkens the territory tint, which is game information.
@@ -432,7 +430,12 @@ export async function start3d(client: Client3d): Promise<void> {
 
   const applyTier = () => {
     const t = TIERS[quality.tier]!;
-    pipeline.samples = t.msaa;
+    // Twice the pixels each way already smooth an edge: half the samples then still gives twice as many per CSS pixel.
+    pipeline.samples = quality.sharp ? Math.min(t.msaa, 2) : t.msaa;
+    // The glow keeps its size on screen, and its buffers their cost, however many pixels are drawn.
+    const density = Math.max(1, resolution);
+    pipeline.bloomScale = 0.5 / density;
+    pipeline.bloomKernel = 48 * density;
     pipeline.bloomEnabled = t.bloom;
     shadows.mapSize = t.shadowMap;
     shadows.filteringQuality = quality.tier === 0 ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_MEDIUM;
@@ -496,6 +499,13 @@ export async function start3d(client: Client3d): Promise<void> {
   /** Changes whenever the camera or the screen does, so the markers and badges are re-placed (the prototype's stale-label bug). */
   const viewKey = () => `${w}x${h}:${cam.alpha.toFixed(3)},${cam.beta.toFixed(3)},${cam.radius.toFixed(2)},${cam.target.x.toFixed(2)},${cam.target.z.toFixed(2)}`;
 
+  /** The quality stepped down: the board and its overlay draw at the density it now has. */
+  const applyQuality = () => {
+    resolution = internalResolution(w, h, quality.sharp);
+    applyTier();
+    pixi.renderer.resize(w, h, resolution);
+  };
+
   let resized = true;
   // A moved HUD window (scrolling or stacked layout changes) refits the board even when the browser window keeps its size.
   window.addEventListener("resize", () => { resized = true; areaStale = true; });
@@ -508,7 +518,7 @@ export async function start3d(client: Client3d): Promise<void> {
     const before = camPose();
     w = window.innerWidth;
     h = window.innerHeight;
-    resolution = internalResolution(w, h);
+    resolution = internalResolution(w, h, quality.sharp);
     sizeCanvas();
     scaleEngine();
     engine.resize();
@@ -829,7 +839,7 @@ export async function start3d(client: Client3d): Promise<void> {
     if (render || frames.landed || clipSubstep) {
       const reconnectCatchUp = !input.recorded && playback.resets > 1 && playback.resets !== qualityResets;
       qualityResets = playback.resets;
-      if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyTier();
+      if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyQuality();
       if (frameTimesOn) frameTimes = frameTimeLine();
     }
     const t3 = realNow?.() ?? 0;
@@ -1013,8 +1023,9 @@ export async function start3d(client: Client3d): Promise<void> {
   }
 }
 
-function internalResolution(w: number, h: number): number {
-  return Math.min(1, MAX_INTERNAL_LONG_SIDE / Math.max(w, h));
+/** Pixels drawn per CSS pixel: the screen's own density up to SHARP_PIXELS while the quality is sharp, otherwise one. */
+function internalResolution(w: number, h: number, sharp: boolean): number {
+  return Math.min(sharp ? Math.min(window.devicePixelRatio, SHARP_PIXELS) : 1, MAX_INTERNAL_LONG_SIDE / Math.max(w, h));
 }
 
 /** True for one of the overlay panels' own rects (they sit in the placer as obstacles, not labels). */

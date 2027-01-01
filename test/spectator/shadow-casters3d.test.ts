@@ -64,7 +64,7 @@ describe("3D shadow casters", () => {
     expect(source).toContain("while (nestCasters < nests.casters.length) shadows.addShadowCaster(nests.casters[nestCasters++]!, false)");
     const applyTier = source.slice(source.indexOf("const applyTier ="), source.indexOf("  applyTier();"));
     expect(applyTier).not.toContain("ants.");
-    expect(applyTier).toContain("pipeline.samples = t.msaa");
+    expect(applyTier).toContain("pipeline.samples = quality.sharp ? Math.min(t.msaa, 2) : t.msaa");
     expect(applyTier).toContain("pipeline.bloomEnabled = t.bloom");
     expect(applyTier).toContain("shadows.mapSize = t.shadowMap");
     expect(applyTier).toContain("key.shadowEnabled = t.shadows");

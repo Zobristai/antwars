@@ -131,7 +131,7 @@ describe("entrypoint wiring", () => {
     expect(three.slice(three.indexOf("export async function start3d("), three.indexOf("client.matchKnown(known)"))).not.toContain("await");
     expect(three).toContain('giveUp(client.failed, "it threw while running")');
     expect(three).toContain("if (gaveUp) return");
-    expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyTier();');
+    expect(three).toContain('if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyQuality();');
     expect(three).toContain('!input.recorded && playback.resets > 1 && playback.resets !== qualityResets');
     expect(main).toContain("contextLost, failed: reloadWithoutBoard, matchKnown: id => { shownMatch = id; }, keepMatch: keep => { handOver = keep; }, isRecoveryReload: () => recovering");
   });

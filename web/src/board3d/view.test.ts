@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NO_BOARD_PARAM } from "../3d-recovery.ts";
 import { CONTEXT_LOST_KEY, LOST_AGAIN_MS, NEEDS_WEBGL_HEADING, hasWebGL2, lostContextLately, reloadAfterContextLoss, runBoard, type Starters } from "../webgl2.ts";
 import { queenTiles } from "./nests.ts";
-import { FAR_TOO_SLOW_MS, PASS_MS, QualityController, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
+import { FAR_TOO_SLOW_MS, PASS_MS, QualityController, SHARP_STALLS, TIERS, WINDOW, startTier, type Decision } from "./quality.ts";
 import { antLengthPx } from "../ants.ts";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { CLEAR_RGB } from "./ground.ts";
@@ -230,6 +230,29 @@ describe("quality step-down", () => {
     expect(feed(q, at, WINDOW, 40)).toEqual([]);
     expect(q.filling).toBe(WINDOW - 1);
     expect(feed(q, at, WINDOW + 1, 40)).toEqual([{ d: "step", tier: 2 }]);
+  });
+
+  it("gives up sharpness before any tier, and holds it to 50 fps", () => {
+    const smooth = new QualityController(0, true);
+    expect(feed(smooth, { t: 0 }, (WINDOW + 1) * 5, 20)).toEqual([]);
+    expect(smooth.sharp).toBe(true);
+    const q = new QualityController(1, true);
+    const at = { t: 0 };
+    // 30 fps passes at one pixel per CSS pixel but not while sharp: two windows, then the same tier without it.
+    expect(feed(q, at, 2 * WINDOW + 1, 33)).toEqual([{ d: "step", tier: 1 }]);
+    expect(q.sharp).toBe(false);
+    expect(feed(q, at, (WINDOW + 1) * 5, 33)).toEqual([]);
+    expect(feed(q, at, 2 * WINDOW, 40)).toEqual([{ d: "step", tier: 2 }]);
+  });
+
+  it("does not crawl through a whole window to give up sharpness, and a lone stall does not cost it", () => {
+    const q = new QualityController(0, true);
+    expect(feed(q, { t: 0 }, SHARP_STALLS + 1, 1500)).toEqual([{ d: "step", tier: 0 }]);
+    expect(q.sharp).toBe(false);
+    const paused = new QualityController(0, true);
+    const at = { t: 0 };
+    for (let i = 0; i < 10; i++) { feed(paused, at, 1, 900); feed(paused, at, 20, 16); }
+    expect(paused.sharp).toBe(true);
   });
 
   it("at any other tier, one full window above FAR_TOO_SLOW_MS goes straight to the lowest quality; a window at it does not", () => {
