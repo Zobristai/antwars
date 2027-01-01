@@ -29,7 +29,7 @@ import { boardLook } from "../board-look.ts";
 import { colonyRgb } from "../colony-palette.ts";
 import { heightAt, soilAt } from "./noise.ts";
 import { COLONY_LEVEL, NEUTRAL_LEVEL, OWNED_DEPTH_TILES, laterColonies } from "./owner-levels.ts";
-import { WATER_GLSL, WaterMask, mirrorAxis } from "../terrain.ts";
+import { SHORE_RES, WATER_GLSL, WaterMask, mirrorAxis, shoreField } from "../terrain.ts";
 import type { Clip } from "../words.ts";
 
 /** The rated names' colours (colony-palette.ts gives the match's own). */
@@ -47,6 +47,8 @@ export const TRAIL_CELL_WIDTH = 0.8;
 export const OFFBOARD_BRIGHTNESS = 0.75;
 /** Keep a crisp playable edge; the broad atmospheric fade starts beyond this short outside band. */
 export const EDGE_FADE_START_TILES = 1.5;
+/** CSS px per physical tile up to which the sun's glints on the water are not drawn, and from which they are in full: from far out they shrink to streaks that read as rain. */
+export const GLINT_PX = { none: 24, full: 56 } as const;
 /** Fixed outer subdivisions per side: extending the backdrop must not multiply the dense mesh/texture budget. */
 const OUTER_STEPS = 16;
 
@@ -186,11 +188,12 @@ class GroundPlugin extends MaterialPluginBase {
   values = {
     blend: 0,
     time: 0,
+    glint: 1,
     trails: 1,
     front: 1,
     fog: 0,
   };
-  textures: { a: Texture; b: Texture; trail: Texture; soil: Texture; water: Texture; fog: Texture };
+  textures: { a: Texture; b: Texture; trail: Texture; soil: Texture; water: Texture; shore: Texture; fog: Texture };
   map: [number, number];
   margin: number;
   soilMargin: number;
@@ -221,7 +224,7 @@ class GroundPlugin extends MaterialPluginBase {
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push("uA", "uB", "uTrail", "uSoil", "uWater", "uFog");
+    samplers.push("uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog");
   }
 
   override getUniforms() {
@@ -233,6 +236,7 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uBlend", size: 1, type: "float" },
         { name: "uTrails", size: 1, type: "float" },
         { name: "uTime", size: 1, type: "float" },
+        { name: "uGlint", size: 1, type: "float" },
         { name: "uFrontOn", size: 1, type: "float" },
         { name: "uFogOn", size: 1, type: "float" },
         { name: "uC0", size: 3, type: "vec3" },
@@ -244,6 +248,7 @@ class GroundPlugin extends MaterialPluginBase {
       fragment: `#ifdef AW_GROUND
 uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uBlend; uniform float uTrails; uniform float uTime;
 uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3; uniform vec3 uOffboardSoil;
+uniform float uGlint;
 #endif`,
     };
   }
@@ -256,6 +261,7 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
     ubo.updateFloat("uBlend", v.blend);
     ubo.updateFloat("uTrails", v.trails);
     ubo.updateFloat("uTime", v.time);
+    ubo.updateFloat("uGlint", v.glint);
     ubo.updateFloat("uFogOn", v.fog);
     ubo.updateFloat("uFrontOn", v.front);
     ubo.updateFloat3("uC0", ...colonyRgb(0), "");
@@ -268,6 +274,7 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
     ubo.setTexture("uTrail", this.textures.trail);
     ubo.setTexture("uSoil", this.textures.soil);
     ubo.setTexture("uWater", this.textures.water);
+    ubo.setTexture("uShore", this.textures.shore);
     ubo.setTexture("uFog", this.textures.fog);
   }
 
@@ -313,6 +320,7 @@ export class Ground {
   private trailTex: RawTexture;
   readonly water: WaterMask;
   private waterTex: RawTexture;
+  private shoreTex: RawTexture;
   private fogData: Uint8Array;
   private fogTex: RawTexture;
   private keyFog: object | null = null;
@@ -505,6 +513,8 @@ export class Ground {
     this.trailTex = mk(this.trailData, mapW * TRAIL_RES, mapH * TRAIL_RES);
     this.water = new WaterMask(mapW, mapH);
     this.waterTex = mk(this.water.data, mapW, mapH);
+    // All zero is a board with no water (shoreField); update measures the shore once the map is known.
+    this.shoreTex = mk(new Uint8Array(mapW * SHORE_RES * mapH * SHORE_RES * 4), mapW * SHORE_RES, mapH * SHORE_RES);
     this.fogData = new Uint8Array(mapW * mapH * 4);
     this.fogTex = mk(this.fogData, mapW, mapH);
 
@@ -514,7 +524,7 @@ export class Ground {
     // unchanged for ants/nests. Water shares this material, so loses this lobe too;
     // its animated diffuse colour remains in the ground plugin.
     mat.specularColor = new Color3(0, 0, 0);
-    this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, fog: this.fogTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
+    this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, shore: this.shoreTex, fog: this.fogTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
     this.mesh.material = mat;
     this.mesh.isPickable = false;
     this.mesh.freezeWorldMatrix();
@@ -642,17 +652,22 @@ export class Ground {
     }
   }
 
-  update(frame: Frame, timeMs: number): void {
+  /** tilePx at the camera target in CSS px, as the food takes it, so a sharper screen shows the same water. */
+  update(frame: Frame, timeMs: number, tilePx = Infinity): void {
     const v = this.plugin.values;
     v.blend = frame.blend;
     v.time = timeMs / 1000;
+    v.glint = Math.min(1, Math.max(0, (tilePx * this.physicalScale - GLINT_PX.none) / (GLINT_PX.full - GLINT_PX.none)));
     // The colony count is the setup's (2, or 4 in a four-colony match); a change builds the ground's shader again.
     const colonies = frame.board?.setup.queens.length;
     if (colonies !== undefined && colonies !== this.plugin.colonies) {
       this.plugin.colonies = colonies;
       this.mesh.material?.markAsDirty(Material.MiscDirtyFlag);
     }
-    if (this.water.update(frame.board?.setup.terrain)) this.waterTex.update(this.water.data);
+    if (this.water.update(frame.board?.setup.terrain)) {
+      this.waterTex.update(this.water.data);
+      this.shoreTex.update(shoreField(this.water));
+    }
     if (this.keyA !== frame.territoryA || this.keyB !== frame.territoryB) {
       this.writeTerritory(this.dataA, frame.territoryA);
       this.writeTerritory(this.dataB, frame.territoryB);

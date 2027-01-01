@@ -256,6 +256,14 @@ describe("extended 3D ground geometry", () => {
   });
 });
 
+it("drops the sun's glints on the water from far out and draws them in full close up", () => {
+  const scaled = new Ground(scene, W, H, 2), glint = (tilePx?: number) => { scaled.update(frame(), 0, tilePx); return scaled.plugin.values.glint; };
+  // The whole board: 2 px a tile at 1280 wide for four colonies, up to 11 on a full 1920 by 1080 screen for two.
+  expect([2, 5, 11].map(glint)).toEqual([0, 0, 0]);
+  expect(glint(20)).toBeGreaterThan(0);
+  expect([30, 100, undefined].map(glint)).toEqual([1, 1, 1]);
+});
+
 describe("plain exterior and unchanged playable relief", () => {
   it.each([[64, 48, 1], [128, 128, 1], [192, 144, 3]])("preserves every in-bounds vertex and normal on %sx%s at scale %s", (width, height, scale) => {
     const backdrop = new Ground(scene, width, height, scale);
@@ -439,7 +447,7 @@ describe("3D ground shader wiring (not rendered pixels)", () => {
   it("fills exact tile owners without warped edges and blends complete fills only over time", () => {
     const samplers: string[] = [];
     ground.plugin.getSamplers(samplers);
-    expect(samplers).toEqual(["uA", "uB", "uTrail", "uSoil", "uWater", "uFog"]);
+    expect(samplers).toEqual(["uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog"]);
     expect(ground.plugin.getCustomCode("vertex")).toBeNull();
     const code = ground.plugin.getCustomCode("fragment")!;
     const defs = code.CUSTOM_FRAGMENT_DEFINITIONS!;

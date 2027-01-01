@@ -6,6 +6,7 @@
 import { fbm, hash12, vnoise } from "../board3d/noise.ts";
 import { NOISE_GLSL } from "../soil.ts";
 import { TRAIL_RES } from "../buffer.ts";
+import { SHORE_FAR, SHORE_NEAR } from "../terrain.ts";
 import type { BoardLook, Rgb } from "../board-look.ts";
 import { colonyWash } from "../colony-palette.ts";
 import { OWNED_DEPTH_TILES, laterColonies } from "../board3d/owner-levels.ts";
@@ -69,23 +70,52 @@ export function steppe(x: number, y: number, out: number[]): void {
 
 const vec3 = (c: Rgb) => `vec3(${c.map(v => v.toFixed(4)).join(", ")})`;
 
-/** Water by its distance to the shore, inside its own tiles only: shallows at the bank, a light line where it meets land. */
-const waterGlsl = (wet: string) => /* glsl */ `
-vec3 d1Water(vec2 tile, float time) {
-  vec2 cell = floor(tile);
-  float d = 1.6;
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 c = cell + vec2(float(i), float(j));
-      if (${wet}(c) > 0.5) continue;
-      d = min(d, length(tile - clamp(tile, c, c + 1.0)));
-    }
-  }
-  float depth = smoothstep(0.0, 1.5, d);
-  vec3 col = mix(vec3(0.36, 0.58, 0.60), vec3(0.15, 0.36, 0.44), depth);
-  float ripple = 0.5 + 0.5 * sin(tile.x * 2.1 + tile.y * 4.3 + time * 0.8 + 3.0 * vnoise(tile * 0.7));
-  col *= 0.97 + 0.05 * ripple;
-  return mix(col, vec3(0.78, 0.85, 0.82), (1.0 - smoothstep(0.03, 0.12, d)) * 0.45);
+/**
+ * Water inside its own tiles only: the bank's bed showing through the shallows, deepening to blue, crossed by drifting
+ * chop that catches the sky and the sun, with a lapping foam line exactly where it meets land. px is the tiles one
+ * screen pixel covers: chop finer than that fades out instead of shimmering. glint is the sun on the surface, added
+ * after lighting; it and the crests' bright edges are gone from far out (ground.ts GLINT_PX).
+ */
+const WATER_3D_GLSL = /* glsl */ `
+uniform sampler2D uShore;
+// x: tiles from the water's edge, positive over water, held to ${SHORE_NEAR} either side. y: tiles out over the water, to ${SHORE_FAR}.
+vec2 d1Shore(vec2 tile) { return texture2D(uShore, tile / uMap).rg * vec2(${(2 * SHORE_NEAR).toFixed(1)}, ${SHORE_FAR.toFixed(1)}) - vec2(${SHORE_NEAR.toFixed(1)}, 0.0); }
+// One layer of chop: a drifting noise surface's slope across the wind-drawn grid k, each crest longer than it is wide.
+vec2 d1Chop(vec2 tile, mat2 k, vec2 drift, float px) {
+  vec2 p = k * tile + drift, i = floor(p), f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+  float a = hash12(i), b = hash12(i + vec2(1.0, 0.0)), c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
+  return (du * vec2(mix(b - a, d - c, u.y), mix(c - a, d - b, u.x))) * k / length(k[0]) * (1.0 - smoothstep(0.3, 0.9, length(k[0]) * px));
+}
+vec3 d1Water(vec2 tile, vec3 bed, vec3 view, float time, float px, out vec3 glint) {
+  vec2 shore = d1Shore(tile);
+  float patchy = vnoise(tile * 0.13 + vec2(time * 0.05, 4.1));
+  vec2 slope = d1Chop(tile, mat2(0.62, -0.13, 0.27, 0.30), vec2(time * 0.35, 1.7), px) * 0.75
+    + d1Chop(tile, mat2(1.15, -0.62, 0.84, 0.58), vec2(time * 0.55, 8.3), px) * 0.65
+    + d1Chop(tile, mat2(2.9, -0.55, 0.9, 1.5), vec2(time * 0.9, 3.1), px) * 0.5
+    + d1Chop(tile, mat2(4.6, -3.1, 4.4, 2.6), vec2(time * 1.3, 5.9), px) * 0.38;
+  slope *= 0.45 + 0.55 * smoothstep(0.0, 2.5, shore.y);
+  // Depth: the bed fades out first in red, then in green.
+  float deep = 1.0 - exp(-0.5 * shore.y);
+  vec3 col = mix(mix(bed * vec3(0.72, 0.88, 0.84), vec3(0.24, 0.50, 0.52), 0.35 + 0.65 * smoothstep(0.0, 0.45, deep)),
+    vec3(0.08, 0.27, 0.36), smoothstep(0.25, 0.95, deep));
+  float lit = dot(slope, vec2(0.92, 0.40));
+  col *= 1.0 + 0.16 * lit + 0.22 * (patchy - 0.5);
+  col += vec3(0.06, 0.10, 0.11) * smoothstep(0.5, 1.7, lit) * uGlint;
+  // A low eye sees more sky in the surface.
+  col = mix(col, vec3(0.50, 0.63, 0.70), 0.55 * pow(1.0 - clamp(view.y, 0.0, 1.0), 3.0));
+  // The bank toward the sun stands above the water and shades it.
+  float shade = smoothstep(0.3, -0.4, d1Shore(tile - vec2(0.92, 0.40) * 0.7).x);
+  col *= 1.0 - 0.34 * shade;
+  // The sun, from the key light's quarter but higher, on the faces turned to it.
+  vec3 normal = normalize(vec3(-slope.x, 2.3, slope.y));
+  float sun = pow(max(dot(normal, normalize(vec3(-0.62, 0.72, 0.27) + view)), 0.0), 90.0);
+  glint = vec3(1.0, 0.96, 0.86) * sun * (0.25 + 0.75 * smoothstep(0.35, 0.7, patchy)) * (1.0 - shade) * smoothstep(0.4, 2.0, shore.y) * 0.55 * uGlint;
+  // Foam laps a little way out from the edge, broken by noise, and never thinner than a pixel.
+  float frayed = vnoise(tile * 2.6 + vec2(time * 0.25, -time * 0.18));
+  float lap = 0.13 + 0.07 * sin(time * 0.9 + 6.0 * vnoise(tile * 0.35)) + 0.16 * (frayed - 0.5) + 0.5 * px;
+  float foam = (1.0 - smoothstep(lap * 0.55, lap + 0.08, shore.x)) * (0.45 + 0.55 * smoothstep(0.35, 0.65, vnoise(tile * 0.9 + vec2(4.7, time * 0.12))));
+  return mix(col, vec3(0.80, 0.88, 0.85), foam * 0.6);
 }
 `;
 
@@ -114,11 +144,7 @@ vec3 d1Owned(vec4 s, vec3 soil, float depth) {
   held = mix(held, hue * 0.82, 0.78 * (1.0 - smoothstep(0.1, 0.26, depth)));
   return mix(soil, held, s.b);
 }
-float d1WetCell(vec2 c) {
-  if (c.x < 0.0 || c.y < 0.0 || c.x >= uMap.x || c.y >= uMap.y) return 1.0;
-  return step(0.5, texture2D(uWater, (c + 0.5) / uMap).r);
-}
-${waterGlsl("d1WetCell")}
+${WATER_3D_GLSL}
 #endif
 `;
 
@@ -132,7 +158,8 @@ const diffuse3d = (colonies: number) => /* glsl */ `
 #ifdef AW_GROUND
 vec2 awTile = vec2(vPositionW.x, uMap.y - vPositionW.z);
 vec2 awUV = awTile / uMap;
-vec3 awCol = uOffboardSoil;
+float awPx = max(fwidth(awTile.x), fwidth(awTile.y));
+vec3 awCol = uOffboardSoil, awGlint = vec3(0.0);
 if (awUV.x >= 0.0 && awUV.y >= 0.0 && awUV.x < 1.0 && awUV.y < 1.0) {
   vec2 awMirror = uMap - abs(mod(awTile, 2.0 * uMap) - uMap);
   vec3 awSoil = texture2D(uSoil, (awMirror + uSoilMargin) / (uMap + 2.0 * uSoilMargin)).rgb;
@@ -151,7 +178,14 @@ ${colonies > 2 ? "  vec4 awTrail = texture2D(uTrail, (awTrailCell + 0.5) / (uMap
   awCol *= 1.0 - 0.3 * smoothstep(0.04, 0.32, ${colonies > 2 ? "max(max(awTrail.r, awTrail.g), max(awTrail.b, awTrail.a))" : "max(awTrail.r, awTrail.g)"}) * awStroke * uTrails;
   float awLine = awBorder(awA, awLocal) * (1.0 - uBlend) + awBorder(awB, awLocal) * uBlend;
   awCol = mix(awCol, vec3(0.11, 0.09, 0.07), clamp(awLine, 0.0, 1.0) * 0.75 * uFrontOn);
-  if (awWet > 0.5) awCol = d1Water(awMirror, uTime);
+  if (awWet > 0.5) {
+    awCol = d1Water(awMirror, awSoil, viewDirectionW, uTime, awPx, awGlint);
+    normalW = vec3(0.0, 1.0, 0.0); // Water lies level whatever the relief under it.
+  } else {
+    float awInland = -d1Shore(awMirror).x;
+    // The bank is damp beside the water.
+    if (awInland < 1.5) awCol *= 1.0 - 0.3 * (1.0 - smoothstep(0.15, 1.0, awInland + 0.7 * (vnoise(awMirror * 1.3) - 0.5)));
+  }
 }
 if (awUV.x < 0.0 || awUV.y < 0.0 || awUV.x >= 1.0 || awUV.y >= 1.0) awCol *= 0.62;
 baseColor.rgb = awCol;
@@ -163,7 +197,9 @@ export const STEPPE_LOOK: BoardLook = {
   id: 1,
   board3d: {
     soil: steppe,
-    ground: (point, current, colonies = 2) => point === "definitions" ? current + definitions3d(colonies) : point === "diffuse" ? diffuse3d(colonies) : current,
+    ground: (point, current, colonies = 2) => point === "definitions" ? current + definitions3d(colonies) : point === "diffuse" ? diffuse3d(colonies)
+      // The sun on the water, before the fog of a colony's view covers it.
+      : current.replace("#ifdef AW_GROUND\n", "#ifdef AW_GROUND\ncolor.rgb += awGlint;\n"),
     rock: [0.56, 0.53, 0.48],
     // Neutral daylight from the same quarter as Current's warm key, so the ground shows its own colour.
     light: {

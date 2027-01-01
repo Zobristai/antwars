@@ -738,11 +738,12 @@ export async function start3d(client: Client3d): Promise<void> {
     }
     // The board's state moves every frame, drawn or not, so a catch-up without drawing ends where a drawn one would.
     if (boardLook() !== lookShown) relook();
-    ground.update(shown, frames.time);
     rocks.update(shown);
     const selected = squads.selected;
     // Projected first: an ant biting a queen aims at her ring as the camera draws it now (ants.queenRing).
     projectNow();
+    const tilePx = tilePxAt(cam.target.x, H - cam.target.z);
+    ground.update(shown, frames.time, tilePx);
     ants.update(shown, selected, agentHues(board?.agents ?? []), fallWindow(frame));
     projectNow();
     const outlineBufferW = engine.getRenderWidth(), outlineBufferH = engine.getRenderHeight();
@@ -756,7 +757,6 @@ export async function start3d(client: Client3d): Promise<void> {
     // The layout keeps the labels and badges clear of the panels and of the nests.
     const blocked = [...(overlaysOn ? overlays.blocked() : []), ...(board ? nestRects(streamQueens(board), board.setup.overrunRadiusTiles, toScreen) : [])];
     lastBlocked = blocked;
-    const tilePx = tilePxAt(cam.target.x, H - cam.target.z);
     nests.update(shown.board ? streamQueens(shown.board) : []);
     while (nestCasters < nests.casters.length) shadows.addShadowCaster(nests.casters[nestCasters++]!, false);
     food.update(shown, tilePx);
