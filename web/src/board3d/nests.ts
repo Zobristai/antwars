@@ -1,10 +1,11 @@
 /** Dynamic queen nests, from the same delayed queen records as crowns and score rows. */
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { SUB_TILE, type StreamQueen, type StreamSetup } from "../../../src/live/format.ts";
-import { buildAntGeometry } from "./ants3d.ts";
+import { AntPlugin, buildAntGeometry } from "./ants3d.ts";
 import { MOUND_H, MOUND_R, MOUND_SINK, anthill } from "./anthill.ts";
 import type { Ground, Mound } from "./ground.ts";
 
@@ -157,9 +158,12 @@ export class Nests {
     rimMat.emissiveColor = new Color3(rgb[0]! * 0.3, rgb[1]! * 0.3, rgb[2]! * 0.3); rim.material = rimMat;
     entrance.material = this.hole;
     const queen = new Mesh(`queen${suffix}`, scene);
-    buildAntGeometry(scene, rgb, false, 12).applyToMesh(queen, false);
+    const body = buildAntGeometry(scene, rgb, false, 12);
+    body.applyToMesh(queen, false);
+    queen.setVerticesBuffer(new VertexBuffer(scene.getEngine(), new Float32Array((body as unknown as { aLeg: number[] }).aLeg), "aLeg", false, false, 2));
     const mat = new StandardMaterial(`queen${suffix}`, scene);
     mat.diffuseColor = new Color3(1, 1, 1); mat.specularColor = new Color3(0.7, 0.65, 0.58); mat.specularPower = 80; queen.material = mat;
+    new AntPlugin(mat, false);
     queen.scaling.setAll(this.antLengthTiles * QUEEN_LENGTHS);
     queen.position.set(x + 0.35 * scale, y + (MOUND_H - 0.06) * scale, z - 0.2 * scale);
     const enemy = queens.find((other) => other.colony !== colony && other.lostTick === null);

@@ -1,5 +1,5 @@
 /**
- * Workers, soldiers and corpses use 912 triangles at every quality tier.
+ * Workers, soldiers and corpses use 752 triangles at every quality tier.
  * NullEngine proves geometry and preserved instance state; WebGL stills prove pixels.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,7 +13,7 @@ import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { TIERS } from "../../web/src/board3d/quality.ts";
 
 /** Shared tessellation for workers, soldiers and corpses. */
-const LITE = 912;
+const LITE = 752;
 
 let engine: NullEngine;
 let scene: Scene;
@@ -93,7 +93,7 @@ describe("3D worker mesh by quality tier", () => {
     ]);
   });
 
-  it("draws 912-triangle workers, soldiers and corpses at every tier", () => {
+  it("draws 752-triangle workers, soldiers and corpses at every tier", () => {
     const ants = new Ants3D(scene, ground, 0.5, COLONY_RGB);
     // Before any tier is applied, workers already have the shared geometry.
     for (const herd of ["ants0", "ants1"]) expect(triangles(herd)).toBe(LITE);
