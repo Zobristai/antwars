@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { OPENING_OUTLINE_PIXELS, openingOutlineWidth, phoneOpeningOutline, projectedOutlineWidth, StartBoxes3D } from "../../web/src/board3d/start-boxes.ts";
+import { OPENING_OUTLINE_PIXELS, openingOutlineWidth, phoneOpeningOutline, projectedOutlineWidth, startBoxDashOn, StartBoxes3D } from "../../web/src/board3d/start-boxes.ts";
 import { project, type Pose } from "../../web/src/board3d/view.ts";
 import { visibleStartBoxes, type StartBoxSetup } from "../../web/src/start-boxes.ts";
 
@@ -20,6 +20,17 @@ it("draws nothing for legacy or absent boards, and refuses malformed geometry ra
   for (const bad of [{ x: -1 }, { y: 0.5 }, { width: 0 }, { height: 1000 }, { x: NaN }]) {
     expect(visibleStartBoxes({ ...good, startBoxes: [{ ...good.startBoxes![0], ...bad }, good.startBoxes![1]] }))
       .toEqual([{ ...good.startBoxes![1], colony: 1 }]);
+  }
+});
+
+it("dashes each side between solid corners, the same from both ends", () => {
+  const side = (length: number, scale: number) => Array.from({ length }, (_, i) => startBoxDashOn(i, length, scale) ? "-" : " ").join("");
+  expect(side(24, 2)).toBe("------  --------  ------");
+  for (const [length, scale] of [[24, 2], [48, 2], [49, 2]] as const) {
+    const drawn = side(length, scale);
+    expect(drawn.startsWith("-".repeat(3 * scale))).toBe(true);
+    expect(drawn).toContain(" ");
+    expect([...drawn].reverse().join("")).toBe(drawn);
   }
 });
 
