@@ -228,7 +228,7 @@ describe("3D flyer bodies", () => {
     expect(hovering.span).toBeGreaterThan(worker.span + 0.1);
     // Each herd draws its own pose; the wing colour appears on every flyer herd and no worker's.
     const ants = new Ants3D(scene, ground, 0.5, COLONY_RGB);
-    expect(ants.casters.map((h) => h.name)).toEqual(["ants0", "ants1", "soldiers0", "soldiers1"]);
+    expect(ants.casters.map((h) => h.name)).toEqual(["ants0", "ants1", "soldiers0", "soldiers1", "flyers-landed0", "flyers-landed1"]);
     const pale = (name: string) => {
       const c = mesh(name).getVerticesData(VertexBuffer.ColorKind)!;
       for (let i = 0; i < c.length; i += 4) if (c[i]! > 0.89 && c[i + 1]! > 0.94 && c[i + 2]! > 0.99) return true;

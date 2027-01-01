@@ -141,7 +141,7 @@ it("wires the opening refit into both of the page's paths: a resized window, and
     expect(from, name).toBeGreaterThan(-1);
     return three.slice(from, three.indexOf("\n  };", from));
   };
-  const refitSteps = ["fitCam.resize(w, h, overlays.boardArea(w, h));", "const next = openingDefaultPose(viewName);",
+  const refitSteps = ["stage = overlays.boardArea(w, h);", "fitCam.resize(w, h, stage);", "const next = openingDefaultPose(viewName);",
     "const pose = poseAfterResize(before, lastDefault ?? next, next);", "applyPose(pose);", "if (pose === next) lastDefault = next;"];
   expect(three).toContain('window.addEventListener("resize", () => { resized = true; areaStale = true; });');
   // The window kept its size, so only the HUD moved: the area's own refit.

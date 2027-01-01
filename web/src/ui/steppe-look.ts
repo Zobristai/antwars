@@ -201,10 +201,11 @@ export const STEPPE_LOOK: BoardLook = {
       // The sun on the water, before the fog of a colony's view covers it.
       : current.replace("#ifdef AW_GROUND\n", "#ifdef AW_GROUND\ncolor.rgb += awGlint;\n"),
     rock: [0.56, 0.53, 0.48],
-    // Neutral daylight from the same quarter as Current's warm key, so the ground shows its own colour.
+    // Low sun from the same quarter as the plain board's key, warm where it lands, with the sky's blue left in the shade.
     light: {
-      key: [1.0, 0.97, 0.92], keyIntensity: 1.45, fill: [0.8, 0.86, 0.95], fillGround: [0.33, 0.3, 0.26], fillIntensity: 0.6,
-      shadowDarkness: 0.28, contrast: 1.0, vignetteWeight: 0.9,
+      direction: [0.8, -0.56, -0.42],
+      key: [1.0, 0.91, 0.76], keyIntensity: 1.5, fill: [0.72, 0.84, 1.0], fillGround: [0.36, 0.3, 0.23], fillIntensity: 0.52,
+      shadowDarkness: 0.18, contrast: 1.1, saturation: 14, vignetteWeight: 0.9,
     },
   },
 };

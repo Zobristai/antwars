@@ -26,6 +26,7 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js";
+import { ColorCurves } from "@babylonjs/core/Materials/colorCurves.js";
 import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration.js";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -67,8 +68,9 @@ import { StartBoxes3D, phoneOpeningOutline } from "./start-boxes.ts";
 import { BoardMarkers3D, type ScreenPoint } from "./markers3d.ts";
 import { Nests } from "./nests.ts";
 import { gridScale } from "../grid-scale.ts";
-import { FOV, MIN_RADIUS, antTiles, fallPose, lerpPose, pickNearest, poseAfterResize, viewPose, viewTilePx, type Pose, type ViewName } from "./view.ts";
+import { FOV, MIN_RADIUS, antTiles, fallPose, groundBox, lerpPose, pickNearest, poseAfterResize, viewPose, viewTilePx, type Pose, type ViewName } from "./view.ts";
 import { QualityController, TIERS, WINDOW, median, startTier } from "./quality.ts";
+import { fitShadow, shadowGround } from "./shadow-fit.ts";
 import { onBoard } from "../terrain.ts";
 
 /** Internal resolution is capped at a 2560 px long side. */
@@ -305,21 +307,13 @@ export async function start3d(client: Client3d): Promise<void> {
   key.diffuse = new Color3(1.0, 0.76, 0.5);
   key.specular = new Color3(1.0, 0.85, 0.65);
   key.intensity = 2.3;
-  key.position = new Vector3(W / 2, 0, H / 2).subtract(keyDir.scale(Math.max(W, H) * 1.2));
   key.autoUpdateExtends = false;
-  key.autoCalcShadowZBounds = true;
-  const ext = Math.hypot(W, H) * 0.62;
-  key.orthoLeft = -ext;
-  key.orthoRight = ext;
-  key.orthoTop = ext;
-  key.orthoBottom = -ext;
   const shadows = new ShadowGenerator(2048, key);
   shadows.usePercentageCloserFiltering = true;
-  shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-  shadows.bias = 0.002;
-  shadows.normalBias = 0.01;
   shadows.darkness = 0.12;
   for (const m of [...ants.casters, ...nests.casters]) shadows.addShadowCaster(m, false);
+  // Ants shade one another, so a swarm has depth instead of reading as one flat patch.
+  for (const m of ants.meshes) m.receiveShadows = true;
   let nestCasters = nests.casters.length;
 
   // One orbit camera for both views; the toggle moves it to the chosen view's pose.
@@ -349,6 +343,24 @@ export async function start3d(client: Client3d): Promise<void> {
     cam.inertialAlphaOffset = cam.inertialBetaOffset = cam.inertialRadiusOffset = cam.inertialPanningX = cam.inertialPanningY = 0;
   };
   centreOnRef = (tx, ty) => applyPose({ alpha: cam.alpha, beta: cam.beta, radius: cam.radius, target: [tx, 0, H - ty] });
+  /** The board's window on screen, which the shadow map is fitted to: read when the board is fitted to it, not every frame. */
+  let stage = overlays.boardArea(w, h);
+  /** Everything that casts a shadow stands between these heights, in physical tiles: the relief's lowest, and its highest with a boulder on it. */
+  const SHADOW_LOW = -2, SHADOW_HIGH = 5;
+  const fitShadows = () => {
+    if (!key.shadowEnabled) return;
+    const box = shadowGround(groundBox(camPose(), w, h, stage), W, H, 4 * scale);
+    const fit = fitShadow(key.direction.asArray() as [number, number, number], box, SHADOW_LOW * scale, SHADOW_HIGH * scale, shadows.mapSize);
+    key.position.set(...fit.position);
+    key.orthoRight = fit.halfWidth;
+    key.orthoLeft = -fit.halfWidth;
+    key.orthoTop = fit.halfHeight;
+    key.orthoBottom = -fit.halfHeight;
+    key.shadowMinZ = 0;
+    key.shadowMaxZ = fit.depth;
+    // No normal bias: it shrinks each facet of a boulder on its own, and the light leaks through the cracks.
+    shadows.bias = 0.1 * scale / fit.depth;
+  };
   const camPose = (): Pose => ({ alpha: cam.alpha, beta: cam.beta, radius: cam.radius, target: [cam.target.x, cam.target.y, cam.target.z] });
   /** The zoom limits cover both views' defaults, so the camera never clamps a default pose. */
   const setLimits = () => {
@@ -382,6 +394,8 @@ export async function start3d(client: Client3d): Promise<void> {
   // No tone mapping: it darkens the territory tint, which is game information.
   ip.toneMappingEnabled = false;
   ip.contrast = 1.08;
+  const curves = new ColorCurves();
+  ip.colorCurves = curves;
   ip.vignetteEnabled = true;
   ip.vignetteWeight = 1.6;
   ip.vignetteStretch = 0.4;
@@ -391,7 +405,7 @@ export async function start3d(client: Client3d): Promise<void> {
   // The board look (board-look.ts), set by the HUD, relights the board and recolours its ground and boulders, which
   // then cast shadows; the plain values return when it clears.
   const currentLight = {
-    key: key.diffuse.clone(), keyIntensity: key.intensity, fill: fill.diffuse.clone(), fillGround: fill.groundColor.clone(),
+    direction: key.direction.clone(), key: key.diffuse.clone(), keyIntensity: key.intensity, fill: fill.diffuse.clone(), fillGround: fill.groundColor.clone(),
     fillIntensity: fill.intensity, darkness: shadows.darkness, contrast: ip.contrast, vignette: ip.vignetteWeight,
   };
   let lookShown: BoardLook | null = null;
@@ -403,6 +417,7 @@ export async function start3d(client: Client3d): Promise<void> {
     rocks.setColour(look?.rock ?? null);
     if (look) shadows.addShadowCaster(rocks.mesh, false);
     else shadows.removeShadowCaster(rocks.mesh, false);
+    key.direction = light ? new Vector3(...light.direction).normalize() : currentLight.direction.clone();
     key.diffuse = light ? new Color3(...light.key) : currentLight.key.clone();
     key.intensity = light?.keyIntensity ?? currentLight.keyIntensity;
     fill.diffuse = light ? new Color3(...light.fill) : currentLight.fill.clone();
@@ -410,6 +425,8 @@ export async function start3d(client: Client3d): Promise<void> {
     fill.intensity = light?.fillIntensity ?? currentLight.fillIntensity;
     shadows.darkness = light?.shadowDarkness ?? currentLight.darkness;
     ip.contrast = light?.contrast ?? currentLight.contrast;
+    curves.globalSaturation = light?.saturation ?? 0;
+    ip.colorCurvesEnabled = light !== undefined;
     ip.vignetteWeight = light?.vignetteWeight ?? currentLight.vignette;
   };
 
@@ -418,6 +435,7 @@ export async function start3d(client: Client3d): Promise<void> {
     pipeline.samples = t.msaa;
     pipeline.bloomEnabled = t.bloom;
     shadows.mapSize = t.shadowMap;
+    shadows.filteringQuality = quality.tier === 0 ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_MEDIUM;
     key.shadowEnabled = t.shadows;
     scaleEngine();
   };
@@ -496,7 +514,8 @@ export async function start3d(client: Client3d): Promise<void> {
     engine.resize();
     pixi.renderer.resize(w, h, resolution);
     viewport = new Viewport(0, 0, 1, 1).toGlobal(w, h);
-    fitCam.resize(w, h, overlays.boardArea(w, h));
+    stage = overlays.boardArea(w, h);
+    fitCam.resize(w, h, stage);
     words.resize({ w, h });
     squads.resize(w);
     ants.lengthTiles = antScale();
@@ -515,7 +534,8 @@ export async function start3d(client: Client3d): Promise<void> {
   const refitArea = () => {
     areaStale = false;
     const before = camPose();
-    fitCam.resize(w, h, overlays.boardArea(w, h));
+    stage = overlays.boardArea(w, h);
+    fitCam.resize(w, h, stage);
     ants.lengthTiles = antScale();
     nests.lengthTiles = ants.lengthTiles;
     const next = openingDefaultPose(viewName);
@@ -796,6 +816,7 @@ export async function start3d(client: Client3d): Promise<void> {
     }
     const t2 = realNow?.() ?? 0;
     if (render || frames.landed) {
+      fitShadows();
       scene.render();
       const o0 = clock.now();
       pixi.renderer.render(pixi.stage);

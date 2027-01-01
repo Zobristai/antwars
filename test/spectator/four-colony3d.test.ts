@@ -160,7 +160,7 @@ describe.each([[2, COLONY_RGB], [4, RGB4]] as const)("the ants of a %i-colony ma
     }
     // Per colony: workers, soldiers, flyers in three wing poses (landed, flying, hovering) and corpses.
     expect(ants.meshes).toHaveLength(6 * colonies);
-    expect(ants.casters).toHaveLength(2 * colonies);
+    expect(ants.casters).toHaveLength(3 * colonies);
   });
 
   it("draws every colony's corpse on its back in that colony's dulled colour, fading with its age", () => {

@@ -34,7 +34,7 @@ describe("3D shadow casters", () => {
       shadows.mapSize = tier.shadowMap; key.shadowEnabled = tier.shadows;
       ants.update(frame);
       const list = shadows.getShadowMap()!.renderList!;
-      expect(ants.casters.map((m) => m.name)).toEqual(["ants0", "ants1", "soldiers0", "soldiers1"]);
+      expect(ants.casters.map((m) => m.name)).toEqual(["ants0", "ants1", "soldiers0", "soldiers1", "flyers-landed0", "flyers-landed1"]);
       const expected = [...ants.casters, ...nests.casters];
       expect(list).toHaveLength(expected.length);
       expected.forEach((mesh, i) => expect(list[i]).toBe(mesh));

@@ -360,7 +360,7 @@ export class Ants3D {
   private soldiers: Herd[];
   private crumbs: Herd;
   private dead: Herd[];
-  /** Live workers then soldiers, one herd per colony each: index colony + caste * colonies. The shadow casters. */
+  /** Live workers then soldiers, one herd per colony each: index colony + caste * colonies. */
   private readonly herds: Herd[];
   /** Flyers by wing pose and colony: landed (grounded or locked out), flying, hovering, each one herd per colony. */
   private readonly flyers: Herd[];
@@ -473,9 +473,9 @@ export class Ants3D {
     return [...this.live.map((h) => h.mesh), ...this.soldiers.map((h) => h.mesh), ...this.flyers.map((h) => h.mesh), ...this.dead.map((h) => h.mesh)];
   }
 
-  /** Only live workers and soldiers cast shadows; corpses remain in the visible layer. */
+  /** Every live ant standing on the ground casts a shadow: workers, soldiers and landed flyers. A flyer in the air has its disc instead; corpses cast none. */
   get casters(): Mesh[] {
-    return this.herds.map((h) => h.mesh);
+    return [...this.herds, ...this.flyers.slice(0, this.live.length)].map((h) => h.mesh);
   }
 
   setVisible(on: boolean) {

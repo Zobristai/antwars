@@ -16,8 +16,10 @@ export interface BoardLook3d {
   readonly ground: (point: "definitions" | "diffuse" | "beforeFog", current: string, colonies?: number) => string;
   /** The boulders' colour; under a look they also cast shadows. */
   readonly rock: Rgb;
-  /** The key and fill lights, the shadows' darkness and the image pass's contrast and vignette (board3d/main3d.ts). */
+  /** The key and fill lights, the shadows' darkness and the image pass's contrast, saturation and vignette (board3d/main3d.ts). */
   readonly light: {
+    /** Which way the key light shines, in world axes (x east, y up, z north); any length. */
+    readonly direction: readonly [number, number, number];
     readonly key: Rgb;
     readonly keyIntensity: number;
     readonly fill: Rgb;
@@ -25,6 +27,8 @@ export interface BoardLook3d {
     readonly fillIntensity: number;
     readonly shadowDarkness: number;
     readonly contrast: number;
+    /** -100 (grey) to 100, 0 leaving colours as they are. */
+    readonly saturation: number;
     readonly vignetteWeight: number;
   };
 }
