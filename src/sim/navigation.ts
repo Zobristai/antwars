@@ -151,9 +151,14 @@ function nearestLand(graph: Navigation, width: number, gx: number, gy: number, c
 
 /** Shared point-goal routing for house, forage, orders and count marks. */
 export function routeToward(state: SimState, ant: Ant, x: number, y: number, arrivalOverride?: number): Vec {
+  return routeToGoal(state, ant, x, y, arrivalOverride);
+}
+
+function routeToGoal(state: SimState, ant: Ant, x: number, y: number, arrivalOverride: number | undefined, blockedRest?: Vec): Vec {
   const { config, terrain } = state;
-  notePoint(state, ant, x, y);
-  if (config.softSeparation !== undefined && (x - ant.x) ** 2 + (y - ant.y) ** 2 <= (arrivalOverride ?? config.softSeparation.arrivalSubunits) ** 2) return ZERO;
+  const distanceSquared = (x - ant.x) ** 2 + (y - ant.y) ** 2;
+  notePoint(state, ant, x, y, false, distanceSquared);
+  if (config.softSeparation !== undefined && distanceSquared <= (arrivalOverride ?? config.softSeparation.arrivalSubunits) ** 2) return ZERO;
   if (terrain === undefined || (terrain.water.length === 0 && (terrain.rocks?.length ?? 0) === 0)) return direction(x - ant.x, y - ant.y);
   const width = config.mapWidth, height = config.mapHeight, graph = topology(config, terrain);
   x = Math.max(0, Math.min(width * SUB - 1, x));
@@ -166,7 +171,10 @@ export function routeToward(state: SimState, ant: Ant, x: number, y: number, arr
     notePoint(state, ant, x, y, true);
     if (config.softSeparation !== undefined && (x - ant.x) ** 2 + (y - ant.y) ** 2 <= config.softSeparation.arrivalSubunits ** 2) return ZERO;
   }
-  if (segmentOnLand(config, terrain, ant.x, ant.y, x, y)) return direction(x - ant.x, y - ant.y);
+  // A blocked rest has already been ray-tested from this ant. Clamping or
+  // snapping to land can change its endpoint, in which case test it anew.
+  if ((blockedRest === undefined || !Object.is(x, blockedRest.x) || !Object.is(y, blockedRest.y)) &&
+      segmentOnLand(config, terrain, ant.x, ant.y, x, y)) return direction(x - ant.x, y - ant.y);
   const field = distances(config, graph, gy * width + gx);
   const tx = Math.floor(ant.x / SUB), ty = Math.floor(ant.y / SUB), origin = field[ty * width + tx]!;
   if (origin < 0) return ZERO;
@@ -175,15 +183,44 @@ export function routeToward(state: SimState, ant: Ant, x: number, y: number, arr
     if (dx === 0 && dy === 0) continue;
     const nx = tx + dx, ny = ty + dy, tile = ny * width + nx;
     if (nx < 0 || ny < 0 || nx >= width || ny >= height || !graph.land[tile]) continue;
-    const d = field[tile]!, cx = tileCentre(nx), cy = tileCentre(ny);
+    const d = field[tile]!;
+    if (d < 0 || d >= origin || d > bestDistance) continue;
+    const cx = tileCentre(nx), cy = tileCentre(ny);
     const tie = (cx - x) ** 2 + (cy - y) ** 2;
     const preferred = bestTile < 0 || (ant.colony === 0 ? tile < bestTile : tile > bestTile);
-    if (d < 0 || d >= origin || d > bestDistance ||
-        (d === bestDistance && (tie > score || (tie === score && !preferred))) ||
+    if ((d === bestDistance && (tie > score || (tie === score && !preferred))) ||
         !segmentOnLand(config, terrain, ant.x, ant.y, cx, cy)) continue;
     bestDistance = d; score = tie; bestTile = tile;
   }
   return bestTile < 0 ? ZERO : direction(tileCentre(bestTile % width) - ant.x, tileCentre(Math.floor(bestTile / width)) - ant.y);
+}
+
+function pointStep(state: SimState, ant: Ant, speed: number, dx: number, dy: number, directRest?: Vec): Vec | undefined {
+  const length = Math.hypot(dx, dy), scale = length > speed ? speed / length : 1;
+  const x = dx * scale, y = dy * scale;
+  const { config, terrain } = state;
+  const width = config.mapWidth * SUB, height = config.mapHeight * SUB, speedSquared = speed ** 2;
+  const maxX = Math.ceil(x), minY = Math.floor(y) || 0, maxY = Math.ceil(y);
+  let bestX = 0, bestY = 0, bestErrorX = 0, bestErrorY = 0, found = false;
+  // At most four integer neighbours. Preserve the old comparator's exact
+  // left-associative arithmetic: sum subtraction changes floating-point ties.
+  // Set used to normalize -0 to +0, so keep that observable detail too.
+  for (let vx = Math.floor(x) || 0; vx <= maxX; vx++) {
+    const nextX = ant.x + vx;
+    if (nextX < 0 || nextX >= width) continue;
+    const errorX = (vx - x) ** 2, vxSquared = vx ** 2;
+    for (let vy = minY; vy <= maxY; vy++) {
+      const errorY = (vy - y) ** 2;
+      if (found && (errorX + errorY - bestErrorX - bestErrorY || vy - bestY || vx - bestX) >= 0) continue;
+      const nextY = ant.y + vy;
+      if (vxSquared + vy ** 2 > speedSquared || nextY < 0 || nextY >= height) continue;
+      // The rounded step can reuse the clear ray only if it lands exactly on the rest.
+      if ((directRest === undefined || !Object.is(nextX, directRest.x) || !Object.is(nextY, directRest.y)) &&
+          !segmentOnLand(config, terrain, ant.x, ant.y, nextX, nextY)) continue;
+      bestX = vx; bestY = vy; bestErrorX = errorX; bestErrorY = errorY; found = true;
+    }
+  }
+  return found ? { x: bestX, y: bestY } : undefined;
 }
 
 /** Point-rest walking chooses a terrain-safe integer step inside the speed disk.
@@ -192,32 +229,23 @@ export function routeToward(state: SimState, ant: Ant, x: number, y: number, arr
  */
 export function moveToPointRest(state: SimState, ant: Ant, rest: Vec, speed: number): void {
   const direct = segmentOnLand(state.config, state.terrain, ant.x, ant.y, rest.x, rest.y);
-  const heading = direct ? { x: rest.x - ant.x, y: rest.y - ant.y } : routeToward(state, ant, rest.x, rest.y, 0);
-  const choose = (dx: number, dy: number): Vec | undefined => {
-    const length = Math.hypot(dx, dy), scale = length > speed ? speed / length : 1;
-    const x = dx * scale, y = dy * scale;
-    let bestX = 0, bestY = 0, bestErrorX = 0, bestErrorY = 0, found = false;
-    // At most four integer neighbours. Preserve the old comparator's exact
-    // left-associative arithmetic: sum subtraction changes floating-point ties.
-    // Set used to normalize -0 to +0, so keep that observable detail too.
-    for (let vx = Math.floor(x) || 0; vx <= Math.ceil(x); vx++) {
-      for (let vy = Math.floor(y) || 0; vy <= Math.ceil(y); vy++) {
-        const errorX = (vx - x) ** 2, errorY = (vy - y) ** 2;
-        if (found && (errorX + errorY - bestErrorX - bestErrorY || vy - bestY || vx - bestX) >= 0) continue;
-        if (vx ** 2 + vy ** 2 > speed ** 2 ||
-            ant.x + vx < 0 || ant.x + vx >= state.config.mapWidth * SUB ||
-            ant.y + vy < 0 || ant.y + vy >= state.config.mapHeight * SUB ||
-            !segmentOnLand(state.config, state.terrain, ant.x, ant.y, ant.x + vx, ant.y + vy)) continue;
-        bestX = vx; bestY = vy; bestErrorX = errorX; bestErrorY = errorY; found = true;
-      }
-    }
-    return found ? { x: bestX, y: bestY } : undefined;
-  };
-  let delta = choose(heading.x, heading.y);
+  // At a reachable rest, the only candidate is zero and no fallback is needed.
+  if (direct && ant.x === rest.x && ant.y === rest.y) {
+    ant.vx = 0; ant.vy = 0;
+    ant.x += ant.vx; ant.y += ant.vy;
+    return;
+  }
+  let delta: Vec | undefined;
+  if (direct) {
+    delta = pointStep(state, ant, speed, rest.x - ant.x, rest.y - ant.y, rest);
+  } else {
+    const heading = routeToGoal(state, ant, rest.x, rest.y, 0, rest);
+    delta = pointStep(state, ant, speed, heading.x, heading.y);
+  }
   // At a sub-cell corner the lower flow-field neighbour can be hidden from the
   // current point. Return to this passable cell's centre before taking that edge.
   if (delta === undefined || (delta.x === 0 && delta.y === 0 && (ant.x !== rest.x || ant.y !== rest.y))) {
-    delta = choose(tileCentre(Math.floor(ant.x / SUB)) - ant.x, tileCentre(Math.floor(ant.y / SUB)) - ant.y);
+    delta = pointStep(state, ant, speed, tileCentre(Math.floor(ant.x / SUB)) - ant.x, tileCentre(Math.floor(ant.y / SUB)) - ant.y);
   }
   ant.vx = delta?.x ?? 0; ant.vy = delta?.y ?? 0;
   ant.x += ant.vx; ant.y += ant.vy;

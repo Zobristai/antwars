@@ -52,10 +52,20 @@ class SiteIndex {
   }
   hasNear(p: Vec): boolean {
     const cx = Math.floor(p.x / this.size), cy = Math.floor(p.y / this.size);
-    for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
-      const cell = this.cells.get(x + y * this.stride);
-      if (cell === undefined) continue;
-      for (const q of cell) if ((p.x - q.x) ** 2 + (p.y - q.y) ** 2 < this.size ** 2) return true;
+    // A repeated site or near duplicate often hits its own cell. The query is boolean only.
+    const radius2 = this.size ** 2;
+    const center = this.cells.get(cx + cy * this.stride);
+    if (center !== undefined) {
+      for (const q of center) if ((p.x - q.x) ** 2 + (p.y - q.y) ** 2 < radius2) return true;
+    }
+    for (let y = cy - 1; y <= cy + 1; y++) {
+      const row = y * this.stride;
+      for (let x = cx - 1; x <= cx + 1; x++) {
+        if (x === cx && y === cy) continue;
+        const cell = this.cells.get(x + row);
+        if (cell === undefined) continue;
+        for (const q of cell) if ((p.x - q.x) ** 2 + (p.y - q.y) ** 2 < radius2) return true;
+      }
     }
     return false;
   }
@@ -223,7 +233,15 @@ export function assignPointRests(state: SimState, goals: ReadonlyMap<number, Loc
   const groups = new Map<string, { anchor: Vec; ants: Ant[]; colony: number; component: number; area?: number }>();
   const rest = new Map<number, Vec>(), occupied = new SiteIndex(rules.minimumSpacing, w * SUB);
   const signature = JSON.stringify(rules);
-  for (const ant of [...state.ants].sort((a, b) => a.id - b.id)) {
+  // Spawn order is usually already the required stable id order. Never sort state in place.
+  let ordered = state.ants;
+  for (let i = 1; i < ordered.length; i++) {
+    if (ordered[i - 1]!.id > ordered[i]!.id) {
+      ordered = [...ordered].sort((a, b) => a.id - b.id);
+      break;
+    }
+  }
+  for (const ant of ordered) {
     const goal = goals.get(ant.id);
     if ((goal?.kind !== 'point' && goal?.kind !== 'mark') || goal.passingThrough === true) {
       // Combat temporarily overrides, but does not surrender, an existing resting destination.

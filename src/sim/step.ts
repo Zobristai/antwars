@@ -110,13 +110,13 @@ export function advanceSoftAnts(state: SimState, nativeDirections: ReadonlyMap<n
 }
 
 function* softAntSteps(state: SimState, nativeDirections: ReadonlyMap<number, Vec>, foraging: ReadonlySet<number>,
-  chains: PatrolChains | undefined, prepared: PointRestPreparation | undefined, detail: boolean, sliced: boolean) {
+  chains: PatrolChains | undefined, prepared: PointRestPreparation | undefined, detail: boolean, sliced: boolean, tickOnly = false) {
   const config = state.config, rules = config.softSeparation!;
   const patrol = config.patrolLinkTiles === undefined ? undefined : (chains ?? patrolChains(state));
   const ants = state.ants, n = ants.length;
   // The tick's own call keeps each origin by the ant's place in state.ants, and reads the frame's goals in place:
   // a retarget below replaces only the retargeted ant's own goal, after that ant's goal was read.
-  const origins = new Map<number, { x: number; y: number }>(), originList: Vec[] = detail ? [] : new Array(n);
+  const origins = new Map<number, { x: number; y: number }>(), originList: Vec[] = new Array(detail ? 0 : n);
   const decisionGoals = detail ? new Map(currentLocalGoals(state)) : currentLocalGoals(state);
   const pointRests = assignPointRests(state, decisionGoals, prepared);
   // Assigning rests never moves an ant. Save origins while splitting off the resting ants, in state order.
@@ -147,18 +147,20 @@ function* softAntSteps(state: SimState, nativeDirections: ReadonlyMap<number, Ve
   }
   const decisionArrival = clusterArrivals(freeAnts, decisionGoals, rules.arrivalLinkRadius);
   const restCount = restIndices === undefined ? 0 : restIndices.length;
+  const zeroDirection = 1, foodGoal = 2, notFoodGoal = 4;
+  const flags = new Uint8Array(n);
   let restGoals: ReturnType<typeof decisionGoals.get>[] | undefined;
-  let restArrived: Uint8Array | undefined;
   if (restCount > 0) {
     restGoals = new Array(restCount);
-    restArrived = new Uint8Array(restCount);
     for (let j = 0; j < restCount; j++) {
       const idx = restIndices![j]!, ant = ants[idx]!, id = ant.id, rest = rests![idx]!;
       const arrived = ant.x === rest.x && ant.y === rest.y;
       const goal = decisionGoals.get(id)!;
-      restGoals[j] = goal;
-      restArrived[j] = arrived ? 1 : 0;
-      decisionArrival.set(id, { key: goal.key, arrived, native: arrived,
+      // Moving to a rest bypasses retargeting; its movement flags are already final.
+      if (arrived) restGoals[j] = goal;
+      else flags[idx] = goal.kind === 'food' ? foodGoal : notFoodGoal;
+      // The tick reads rests by index, not through the diagnostic arrival map.
+      if (!tickOnly) decisionArrival.set(id, { key: goal.key, arrived, native: arrived,
         rootId: arrived ? id : null, parentId: null, hops: arrived ? 0 : null });
     }
   }
@@ -172,27 +174,26 @@ function* softAntSteps(state: SimState, nativeDirections: ReadonlyMap<number, Ve
   // small radius instead of the soldier personal space. Absent on stored matches.
   const settledLocalGuards = new Set<number>(), guardSettle = rules.guardSettle === true;
   // Only cache what the arrival pass already knows. With neither goal bit set, movement still looks it up if needed.
-  const zeroDirection = 1, foodGoal = 2, notFoodGoal = 4;
-  const flags = new Uint8Array(n);
   const hasForaging = foraging.size > 0;
-  if (arrivals.size > 0) {
+  if (arrivals.size > 0 || restCount > 0) {
     let restCursor = 0;
     for (let i = 0; i < n; i++) {
       const ant = ants[i]!, id = ant.id;
       let arrived: boolean;
       let goal: ReturnType<typeof decisionGoals.get>;
       if (restCursor < restCount && restIndices![restCursor] === i) {
-        arrived = restArrived![restCursor] !== 0;
-        goal = restGoals![restCursor];
-        restCursor++;
-        if (!arrived) { flags[i] = goal!.kind === 'food' ? foodGoal : notFoodGoal; continue; }
+        const j = restCursor++;
+        if (flags[i] !== 0) continue;
+        arrived = true;
+        goal = restGoals![j];
       } else {
         const arrival = arrivals.get(id);
         if (arrival === undefined || !arrival.arrived) continue;
         arrived = true;
         goal = decisionGoals.get(id);
       }
-      directions.set(id, ZERO);
+      // Movement consumes zeroDirection directly. Only exported frames need the map update.
+      if (!tickOnly) directions.set(id, ZERO);
       let dirZero = zeroDirection;
       if (patrol !== undefined && goal?.kind === 'mark'
         && goal.targetId === ant.patrolWaypoint && ant.claim !== undefined) {
@@ -204,16 +205,16 @@ function* softAntSteps(state: SimState, nativeDirections: ReadonlyMap<number, Ve
       if (hasForaging && goal?.kind === 'food' && !ant.carrying && ant.caste !== 'soldier'
         && !goal.nativeReached && foraging.has(id) && !(localRulesSide(state, ant.colony))) {
         directions.set(id, retargetClusterForager(state, ant));
-        retargeted.push(id);
+        if (!tickOnly) retargeted.push(id);
         dirZero = 0;
         const replacement = currentLocalGoals(state).get(id);
         goal = replacement;
         if (replacement === undefined) {
-          arrivals.delete(id);
+          if (!tickOnly) arrivals.delete(id);
           arrived = false;
         } else {
           arrived = replacement.nativeReached;
-          arrivals.set(id, { key: replacement.key, native: arrived, arrived,
+          if (!tickOnly) arrivals.set(id, { key: replacement.key, native: arrived, arrived,
             rootId: arrived ? id : null, parentId: null, hops: arrived ? 0 : null });
         }
       }
@@ -467,7 +468,7 @@ function* tickInPlace(
 
   if (softMode) {
     if (sliced) yield;
-    const frame = yield* softAntSteps(state, dirs, foraging, patrol, preparedPointRests, false, sliced);
+    const frame = yield* softAntSteps(state, dirs, foraging, patrol, preparedPointRests, false, sliced, true);
     observers?.settledLocalGuards?.({ tick, antIds: frame.settledLocalGuards });
   }
   keepOnHoldTiles(held);

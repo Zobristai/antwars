@@ -59,10 +59,14 @@ function rememberRole(state: SimState, ant: Ant): void {
 export function rebalanceRoles(state: SimState): void {
   const { config } = state;
   for (const colony of state.colonies) {
-    const colonyAnts = state.ants.filter((ant) => ant.colony === colony.id && ant.flyer !== true);
     const local = localRulesSide(state, colony.id);
-    for (const ant of colonyAnts) {
+    let colonySize = 0;
+    const members: Ant[] = [];
+    for (const ant of state.ants) {
+      if (ant.colony !== colony.id || ant.flyer === true) continue;
+      colonySize++;
       const held = ant.squad !== null || ant.claim !== undefined;
+      if (!held && !local) members.push(ant);
       if (held) {
         if ((ant as AssignedAnt).houseRoleHold !== undefined) (ant as AssignedAnt).houseRoleHold = undefined;
         if ((ant as AssignedAnt).houseIntentHold !== undefined) (ant as AssignedAnt).houseIntentHold = undefined;
@@ -72,18 +76,16 @@ export function rebalanceRoles(state: SimState): void {
     }
     // A seated side under the redesign's local ant rules has no colony planner.
     if (local) continue;
-    // Ants a count mark has claimed are directed by it, not the planner.
-    const members = colonyAnts.filter((ant) => ant.squad === null && ant.claim === undefined);
     const byQueen = (a: Ant, b: Ant): number =>
       distance(a.x, a.y, colony.queenX, colony.queenY) - distance(b.x, b.y, colony.queenX, colony.queenY) ||
       a.id - b.id;
 
     if (config.queenFounding !== undefined) {
       rebalanceQueenGuards(state, members, colony.id,
-        queenGuardTargets(colonyAnts.length, members.length, activeQueens(colony).length, config).assignedTarget);
+        queenGuardTargets(colonySize, members.length, activeQueens(colony).length, config).assignedTarget);
     } else {
     const guards = members.filter((ant) => ant.role === "guard");
-    const wantGuards = Math.min(guardBudget(colonyAnts.length, config), members.length);
+    const wantGuards = Math.min(guardBudget(colonySize, config), members.length);
     if (guards.length < wantGuards) {
       const candidates = members.filter((ant) => ant.role !== "guard").sort((a, b) => Number(roleHeld(state, a)) - Number(roleHeld(state, b)) || byQueen(a, b));
       for (const ant of candidates.slice(0, wantGuards - guards.length)) ant.role = "guard";

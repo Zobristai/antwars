@@ -9,6 +9,10 @@ interface Point extends Vec {
   readonly id: number; readonly soldier: boolean; readonly colony: number;
   /** Whether settledLocal and pointRests hold this ant, read once instead of per neighbour pair. */
   readonly local: boolean; readonly rest: boolean;
+  readonly cx: number; readonly cy: number;
+  // Built once, then read-only. Each point is in the full list and at most one caste list.
+  nextFull: Point | undefined; fullCount: number;
+  nextKind: Point | undefined; fineBase: number;
 }
 export interface SoftMetrics {
   antTicks: number; pushedAntTicks: number; increasedNativeDisplacement: number;
@@ -28,8 +32,14 @@ function contains(p: Vec, target: Area): boolean {
   return withinTiles(Math.floor(p.x / SUB), Math.floor(p.y / SUB), Math.floor(target.x / SUB), Math.floor(target.y / SUB), target.radius);
 }
 function cappedStep(delta: Vec, maximum: number): Vec {
-  const length = Math.hypot(delta.x, delta.y), scale = length > maximum ? maximum / length : 1;
-  return { x: Math.trunc(delta.x * scale), y: Math.trunc(delta.y * scale) };
+  const x = delta.x, y = delta.y;
+  // The half-cap square sits strictly inside the cap. Keep the original
+  // hypot and rounding at the boundary, including every diagonal close to it.
+  const half = maximum / 2;
+  if (Math.abs(x) < half && Math.abs(y) < half) return { x: Math.trunc(x), y: Math.trunc(y) };
+  const length = x === 0 ? Math.abs(y) : y === 0 ? Math.abs(x) : Math.hypot(x, y);
+  const scale = length > maximum ? maximum / length : 1;
+  return { x: Math.trunc(x * scale), y: Math.trunc(y * scale) };
 }
 function endpoint(state: SimState, p: Vec, delta: Vec): Vec {
   return { x: Math.max(0, Math.min(state.config.mapWidth * SUB - 1, p.x + delta.x)),
@@ -44,7 +54,7 @@ export function softMarkHeading(state: SimState, ant: Ant, mark: Mark, heading: 
   return contains(next, target) ? heading : inward;
 }
 interface CellTables {
-  full: (Point[] | undefined)[]; soldier: (Point[] | undefined)[]; worker: (Point[] | undefined)[];
+  full: (Point | undefined)[]; soldier: (Point | undefined)[]; worker: (Point | undefined)[];
   readonly touched: number[]; readonly fineTouched: number[];
 }
 const tables: CellTables = { full: [], soldier: [], worker: [], touched: [], fineTouched: [] };
@@ -69,12 +79,22 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
   // Each ant's own point, origin and result are held by its place in state.ants (ids are unique), not looked up by id.
   const ants = state.ants;
   const originOf: readonly Vec[] = origins instanceof Map ? ants.map(a => origins.get(a.id)!) : origins as readonly Vec[];
-  const own: Point[] = ants.map(a => ({ id: a.id, x: a.x, y: a.y, soldier: a.caste === "soldier", colony: a.colony,
-    local: settledLocal.size > 0 && settledLocal.has(a.id), rest: pointRests.size > 0 && pointRests.has(a.id) }));
-  // Id order; sorted only when the ants are not already in it.
-  const points = own.slice();
-  for (let i = 1; i < points.length; i++) if (points[i - 1]!.id > points[i]!.id) { points.sort((a, b) => a.id - b.id); break; }
   const cell = Math.max(rules.radius, rules.soldierRadius ?? rules.radius);
+  // Cache the full-cell coordinates on the snapshot for bucketing, queries and neighbour ordering.
+  // Check id order as we take the snapshot, avoiding another pass over the points.
+  const own: Point[] = [];
+  const hasLocal = settledLocal.size > 0, hasRests = pointRests.size > 0;
+  let ordered = true, previousId = -Infinity;
+  for (let i = 0; i < ants.length; i++) {
+    const a = ants[i]!, id = a.id, x = a.x, y = a.y;
+    if (id < previousId) ordered = false;
+    previousId = id;
+    own.push({ id, x, y, soldier: a.caste === "soldier", colony: a.colony,
+      cx: Math.floor(x / cell), cy: Math.floor(y / cell),
+      nextFull: undefined, fullCount: 1, nextKind: undefined, fineBase: 0,
+      local: hasLocal && settledLocal.has(id), rest: hasRests && pointRests.has(id) });
+  }
+  const points = ordered ? own : own.slice().sort((a, b) => a.id - b.id);
   // One number per cell: on-map cells and their neighbours, -1 up to one past the last row or column, are distinct.
   const stride = Math.floor((state.config.mapHeight * SUB - 1) / cell) + 3;
   // A worker's neighbours inside rules.radius are found from cells that wide; soldiers, whose reach can be
@@ -85,20 +105,44 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
   // The cell tables are kept between calls and emptied of the last call's cells first, so they hold exactly this call's buckets.
   const fineCells = fineCell > 0 ? (Math.floor((state.config.mapWidth * SUB - 1) / fineCell) + 3) * fineStride : 0;
   const scratch = cellTables(cells, fineCells);
+  // One bit per full-cell column, wrapping every 32 columns. Collisions only cause extra scans.
+  const soldierRows: number[] = [];
   const buckets = scratch.full, soldierBuckets = scratch.soldier, workerBuckets = scratch.worker, touched = scratch.touched, fineTouched = scratch.fineTouched;
-  for (const p of points) {
-    const key = (Math.floor(p.x / cell) + 1) * stride + Math.floor(p.y / cell) + 1;
-    const bucket = buckets[key]; if (bucket === undefined) { buckets[key] = [p]; touched.push(key); } else bucket.push(p);
+  // Prepend in reverse id order: identical scan order, without allocating arrays per occupied cell.
+  // The full list's head carries its length for neighbour metrics.
+  for (let j = points.length - 1; j >= 0; j--) {
+    const p = points[j]!;
+    const key = (p.cx + 1) * stride + p.cy + 1;
+    p.nextFull = buckets[key];
+    if (p.nextFull === undefined) touched.push(key);
+    else p.fullCount = p.nextFull.fullCount + 1;
+    buckets[key] = p;
     if (!(fineCell > 0)) continue;
-    if (p.soldier) { const list = soldierBuckets[key]; if (list === undefined) soldierBuckets[key] = [p]; else list.push(p); continue; }
-    const at = (Math.floor(p.x / fineCell) + 1) * fineStride + Math.floor(p.y / fineCell) + 1;
-    const list = workerBuckets[at]; if (list === undefined) { workerBuckets[at] = [p]; fineTouched.push(at); } else list.push(p);
+    if (p.soldier) {
+      p.nextKind = soldierBuckets[key];
+      soldierBuckets[key] = p;
+      if (p.nextKind === undefined) {
+        const x = p.cx, y = p.cy + 1;
+        const mask = (1 << (x - 1)) | (1 << x) | (1 << (x + 1));
+        for (let r = y - 1; r <= y + 1; r++) soldierRows[r] = (soldierRows[r] ?? 0) | mask;
+      }
+      continue;
+    }
+    // Cache the upper-left key of the worker's 3x3 scan while bucketing.
+    p.fineBase = Math.floor(p.x / fineCell) * fineStride + Math.floor(p.y / fineCell);
+    const at = p.fineBase + fineStride + 1;
+    p.nextKind = workerBuckets[at];
+    if (p.nextKind === undefined) fineTouched.push(at);
+    workerBuckets[at] = p;
   }
-  // A worker's neighbours in reach, as parallel columns (no object per pair); nearIdx orders them by nearOrder.
-  const nearOrder: number[] = [], nearOther: Point[] = [], nearDx: number[] = [], nearDy: number[] = [], nearD: number[] = [], nearR: number[] = [], nearIdx: number[] = [];
+  // Keys are x-major; retain the original y-then-x visit order.
+  const fineOffsets = [0, fineStride, 2 * fineStride, 1, fineStride + 1, 2 * fineStride + 1, 2, fineStride + 2, 2 * fineStride + 2];
+  // Keep the worker's neighbours in parallel columns, in full-cell and then id order.
+  const nearOrder: number[] = [], nearOther: Point[] = [], nearR: number[] = [];
   let nearCount = 0;
   const nearRadius = rules.radius, wideRadius = rules.soldierRadius ?? rules.radius, restPass = rules.restPass === true;
   const nearReach = (nearRadius + 1) * (nearRadius + 1), wideReach = (wideRadius + 1) * (wideRadius + 1);
+  const maxReach = Math.max(nearReach, wideReach);
   const marks = new Map(state.marks.map(m => [m.id, m]));
   const next: Vec[] = new Array(ants.length);
   const colonies = state.colonies.map((): SoftMetrics => ({ antTicks: 0, pushedAntTicks: 0,
@@ -106,57 +150,69 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
     maxTotalDisplacement: 0, maxCorrection: 0, neighbourChecks: 0 }));
   for (let i = 0; i < ants.length; i++) {
     const ant = ants[i]!, p = own[i]!, metrics = colonies[ant.colony]!;
-    const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
+    const cx = p.cx, cy = p.cy;
+    const fixedPost = !p.rest && settledGuards.size > 0 && settledGuards.has(ant.id);
+    // A fixed post contributes normally to every other ant's snapshot, but
+    // its own force is discarded. Retain the full-grid check count below.
+    const skipForce = fixedPost && !observe;
     let fx = 0, fy = 0, count = 0;
     if (!p.rest && fineCell > 0 && !p.soldier) {
       // The same neighbours in the same order as the full scan below: each one in reach is ordered by
       // its full cell's place in that scan, then by id, before its push is added.
       if (observe) {
         let checks = -1;
-        for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) checks += buckets[(x + 1) * stride + y + 1]?.length ?? 0;
+        for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) checks += buckets[(x + 1) * stride + y + 1]?.fullCount ?? 0;
         metrics.neighbourChecks += checks;
       }
       nearCount = 0;
+      const soldierReach = p.local ? nearReach : maxReach;
+      if (((soldierRows[cy + 1] ?? 0) & (1 << cx)) !== 0)
       for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
-        const bucket = soldierBuckets[(x + 1) * stride + y + 1]; if (bucket === undefined) continue;
-        for (let b = 0; b < bucket.length; b++) {
-          const other = bucket[b]!;
+        for (let other = soldierBuckets[(x + 1) * stride + y + 1]; other !== undefined; other = other.nextKind) {
           const dx = p.x - other.x, dy = p.y - other.y;
+          // Reject pairs outside both radii before checking the soldier's status.
+          const squared = dx * dx + dy * dy;
+          if (squared > soldierReach) continue;
           const small = p.local || (p.colony === other.colony && (other.local || (restPass && other.rest)));
+          if (squared > (small ? nearReach : wideReach)) continue;
           const radius = small ? nearRadius : wideRadius;
-          // Farther than radius + 1 (squared) is out of reach before Math.hypot is needed: hypot is then above radius.
-          if (dx * dx + dy * dy > (small ? nearReach : wideReach)) continue;
-          const d = Math.hypot(dx, dy);
-          if (d > radius) continue;
           nearOrder[nearCount] = ((y - cy + 1) * 3 + x - cx + 1) * 2 ** 32 + other.id; nearOther[nearCount] = other;
-          nearDx[nearCount] = dx; nearDy[nearCount] = dy; nearD[nearCount] = d; nearR[nearCount] = radius; nearCount++;
+          nearR[nearCount++] = radius;
         }
       }
-      const gx = Math.floor(p.x / fineCell), gy = Math.floor(p.y / fineCell);
-      for (let y = gy - 1; y <= gy + 1; y++) for (let x = gx - 1; x <= gx + 1; x++) {
-        const bucket = workerBuckets[(x + 1) * fineStride + y + 1]; if (bucket === undefined) continue;
-        for (let b = 0; b < bucket.length; b++) {
-          const other = bucket[b]!;
+      const base = p.fineBase;
+      for (let c = 0; c < fineOffsets.length; c++) {
+        for (let other = workerBuckets[base + fineOffsets[c]!]; other !== undefined; other = other.nextKind) {
           // own and the buckets hold the same point objects, one per ant.
           if (other === p) continue;
           const dx = p.x - other.x, dy = p.y - other.y;
           if (dx * dx + dy * dy > nearReach) continue;
-          const d = Math.hypot(dx, dy);
-          if (d > nearRadius) continue;
-          const at = (Math.floor(other.y / cell) - cy + 1) * 3 + Math.floor(other.x / cell) - cx + 1;
+          const at = (other.cy - cy + 1) * 3 + other.cx - cx + 1;
           nearOrder[nearCount] = at * 2 ** 32 + other.id; nearOther[nearCount] = other;
-          nearDx[nearCount] = dx; nearDy[nearCount] = dy; nearD[nearCount] = d; nearR[nearCount] = rules.radius; nearCount++;
+          nearR[nearCount++] = nearRadius;
         }
       }
-      // Insertion sort by order; every order is distinct (a cell place and a unique id), so this is the order sort gives.
-      for (let k = 0; k < nearCount; k++) {
+      // Most runs are already ordered within a bucket. Move only inverted entries,
+      // so the force loop can read consecutive pairs without a permutation table.
+      for (let k = 1; k < nearCount; k++) {
         const key = nearOrder[k]!;
+        if (nearOrder[k - 1]! <= key) continue;
+        const other = nearOther[k]!, radius = nearR[k]!;
         let j = k;
-        while (j > 0 && nearOrder[nearIdx[j - 1]!]! > key) { nearIdx[j] = nearIdx[j - 1]!; j--; }
-        nearIdx[j] = k;
+        do {
+          nearOrder[j] = nearOrder[j - 1]!;
+          nearOther[j] = nearOther[j - 1]!;
+          nearR[j] = nearR[j - 1]!;
+          j--;
+        } while (j > 0 && nearOrder[j - 1]! > key);
+        nearOrder[j] = key; nearOther[j] = other; nearR[j] = radius;
       }
       for (let k = 0; k < nearCount; k++) {
-        const n = nearIdx[k]!, other = nearOther[n]!, dx = nearDx[n]!, dy = nearDy[n]!, d = nearD[n]!, radius = nearR[n]!;
+        const other = nearOther[k]!, radius = nearR[k]!;
+        // Points are snapshots: recompute the differences rather than storing three more columns.
+        const dx = p.x - other.x, dy = p.y - other.y;
+        const d = dx === 0 ? Math.abs(dy) : dy === 0 ? Math.abs(dx) : Math.hypot(dx, dy);
+        if (d > radius) continue;
         count++;
         if (d === 0) {
           const sign = p.id < other.id ? -1 : 1;
@@ -168,21 +224,33 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
           fx += weight * dx / d; fy += weight * dy / d;
         }
       }
-    } else if (!p.rest) for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+    } else if (!p.rest) {
+      // A soldier's radius is independent of its neighbour. Even for workers
+      // the primary distance bound can be applied before testing the pair.
+      const fixedWide = p.soldier && !p.local;
+      const variable = !p.soldier && !p.local;
+      const reach = variable ? maxReach : fixedWide ? wideReach : nearReach;
+      for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
       const bucket = buckets[(x + 1) * stride + y + 1]; if (bucket === undefined) continue;
-      for (const other of bucket) {
-        if (other.id === p.id) continue;
-        metrics.neighbourChecks++;
+      // Only the centre bucket contains self.
+      metrics.neighbourChecks += bucket.fullCount - (x === cx && y === cy ? 1 : 0);
+      if (skipForce) continue;
+      for (let other: Point | undefined = bucket; other !== undefined; other = other.nextFull) {
+        if (other === p) continue;
         const dx = p.x - other.x, dy = p.y - other.y;
+        const squared = dx * dx + dy * dy;
+        if (squared > reach) continue;
         // A settled local guard, and a same-colony worker meeting one, use the small radius:
         // guards stop shoving each other and carriers can still reach the nest.
         // So does a worker meeting its own colony's point-resting soldier, so the fixed rest
         // does not hold a passing forager at the soldier-radius edge.
-        const small = p.local || (!p.soldier && p.colony === other.colony && (other.local
-          || (rules.restPass === true && other.soldier && other.rest)));
-        const radius = !small && (p.soldier || other.soldier) ? rules.soldierRadius ?? rules.radius : rules.radius;
-        if (dx * dx + dy * dy > (radius + 1) * (radius + 1)) continue;
-        const d = Math.hypot(dx, dy);
+        let radius = fixedWide ? wideRadius : nearRadius;
+        if (variable) {
+          const wide = other.soldier && !(p.colony === other.colony && (other.local || (restPass && other.rest)));
+          if (squared > (wide ? wideReach : nearReach)) continue;
+          radius = wide ? wideRadius : nearRadius;
+        }
+        const d = dx === 0 ? Math.abs(dy) : dy === 0 ? Math.abs(dx) : Math.hypot(dx, dy);
         if (d > radius) continue;
         count++;
         if (d === 0) {
@@ -196,13 +264,18 @@ export function applySoftSeparation(state: SimState, origins: ReadonlyMap<number
         }
       }
     }
-    const scale = count === 0 ? 0 : rules.strength / count;
+    }
     const origin = originOf[i]!;
-    const combined = cappedStep({ x: p.x - origin.x + fx * scale, y: p.y - origin.y + fy * scale }, p.rest ? Math.min(rules.maxStep, speedPerTick(state.config)) : rules.maxStep);
-    // A guard at its current post stays put, but remains in the local snapshot:
-    // travelers still spread around it and can pass through, never body-vetoed.
-    let candidate = !p.rest && settledGuards.has(ant.id) ? origin : endpoint(state, origin, combined);
-    const target = p.rest ? undefined : area(state, ant, ant.claim === undefined ? undefined : marks.get(ant.claim), chains);
+    if (skipForce) { next[i] = origin; continue; }
+    const scale = count === 0 ? 0 : rules.strength / count;
+    // A guard still contributes to the snapshot and check counts, but its step
+    // is discarded and its origin cannot cross a target boundary.
+    let candidate = origin;
+    if (!fixedPost) {
+      const combined = cappedStep({ x: p.x - origin.x + fx * scale, y: p.y - origin.y + fy * scale }, p.rest ? Math.min(rules.maxStep, speedPerTick(state.config)) : rules.maxStep);
+      candidate = endpoint(state, origin, combined);
+    }
+    const target = p.rest || fixedPost || !p.soldier ? undefined : area(state, ant, ant.claim === undefined ? undefined : marks.get(ant.claim), chains);
     if (target !== undefined && contains(origin, target) && !contains(candidate, target)) {
       const inward = cappedStep(velocity(direction(target.x - origin.x, target.y - origin.y), rules.maxStep), rules.maxStep);
       candidate = endpoint(state, origin, inward);

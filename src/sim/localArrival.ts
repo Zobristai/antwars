@@ -60,12 +60,15 @@ function idKey(cache: Map<number, string>, colony: number, id: number, key: () =
   return (colony === 0 || colony === 1) && cacheable(id) ? cachedKey(cache, colony * KEY_RANGE + id, key) : key();
 }
 function record(state: SimState, ant: Ant, goal: LocalGoal): void { frameOf(state)?.set(ant.id, goal); }
-export function notePoint(state: SimState, ant: Ant, x: number, y: number, force = false): void {
-  if (frameOf(state) === undefined) return;
-  const old = readLocalGoal(state, ant);
-  if (!force && old?.x === x && old.y === y) return;
+export function notePoint(state: SimState, ant: Ant, x: number, y: number, force = false, distanceSquared?: number): void {
+  const frame = frameOf(state);
+  if (frame === undefined) return;
+  if (!force) {
+    const old = frame.get(ant.id);
+    if (old?.x === x && old.y === y) return;
+  }
   record(state, ant, { key: pairKey(pointKeys, ant.colony, x, y, () => `${ant.colony}/point/${x},${y}`), kind: 'point', x, y,
-    nativeReached: (ant.x - x) ** 2 + (ant.y - y) ** 2 <= state.config.softSeparation!.arrivalSubunits ** 2 });
+    nativeReached: (distanceSquared ?? ((ant.x - x) ** 2 + (ant.y - y) ** 2)) <= state.config.softSeparation!.arrivalSubunits ** 2 });
 }
 /** Food occupies an original physical cell; a finer obstacle still vetoes reaching across it. */
 export function foodWithinReach(state: SimState, ant: Ant, tile: number): boolean {
@@ -206,8 +209,17 @@ function cellKey(cx: number, cy: number): number { return (cx + 1) * 131_072 + c
  * Root/parent/hop values are witnesses of a current chain, never assigned positions.
  */
 export function clusterArrivals(ants: readonly Ant[], goals: ReadonlyMap<number, LocalGoal>, radius: number): Map<number, LocalArrival> {
-  const ordered = [...ants].sort((a, b) => a.id - b.id), buckets = new Map<number, Ant[]>();
-  const result = new Map<number, LocalArrival>(), queue: Ant[] = [];
+  // Filtering ants in id order leaves them sorted; fall back to the stable sort on any inversion.
+  let ordered = ants;
+  for (let i = 1; i < ants.length; i++) {
+    if (ants[i - 1]!.id <= ants[i]!.id) continue;
+    ordered = [...ants].sort((a, b) => a.id - b.id);
+    break;
+  }
+  const buckets = new Map<number, Ant[]>();
+  // Only this pass owns the fresh records during construction; callers still see LocalArrival.
+  type DraftArrival = { -readonly [K in keyof LocalArrival]: LocalArrival[K] };
+  const result = new Map<number, DraftArrival>(), queue: Ant[] = [];
   for (const ant of ordered) {
     const goal = goals.get(ant.id); if (goal === undefined) continue;
     result.set(ant.id, { key: goal.key, arrived: goal.nativeReached, native: goal.nativeReached,
@@ -228,7 +240,10 @@ export function clusterArrivals(ants: readonly Ant[], goals: ReadonlyMap<number,
         if (other.colony !== ant.colony || (other.x - ant.x) ** 2 + (other.y - ant.y) ** 2 > reach) continue;
         const candidate = result.get(other.id);
         if (candidate === undefined || candidate.arrived || candidate.key !== own.key) continue;
-        result.set(other.id, { ...candidate, arrived: true, rootId: own.rootId, parentId: ant.id, hops: own.hops! + 1 });
+        candidate.arrived = true;
+        candidate.rootId = own.rootId;
+        candidate.parentId = ant.id;
+        candidate.hops = own.hops! + 1;
         queue.push(other);
       }
     }

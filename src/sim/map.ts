@@ -468,15 +468,16 @@ export class GridTracker {
     }
     // The update's merge walk needs ascending ids in both this sync and the previous one.
     const colonies = state.colonies.length;
+    let copyFrom = 0;
     if (!ascending || !this.prevAscending || mapWidth !== this.width || mapHeight !== this.height || colonies !== this.colonyCount) {
       this.fullBuild(mapWidth, mapHeight, colonies, ants, cur);
     }
-    else this.update(ants, cur);
+    else copyFrom = this.update(ants, cur);
     this.prevAscending = ascending;
     // Keep this sync as the next one's previous state (swap the tile buffers).
     const prev = this.prevAnts;
-    prev.length = n;
-    for (let i = 0; i < n; i += 1) prev[i] = ants[i]!;
+    if (prev.length !== n) prev.length = n;
+    for (let i = copyFrom; i < n; i += 1) prev[i] = ants[i]!;
     this.curTiles = this.prevTiles;
     this.prevTiles = cur;
     this.generation += 1;
@@ -513,7 +514,8 @@ export class GridTracker {
     }
   }
 
-  private update(ants: readonly Ant[], tiles: Int32Array): void {
+  /** Returns the first index whose ant reference needs copying to prevAnts. */
+  private update(ants: readonly Ant[], tiles: Int32Array): number {
     const dense = this.dense, mark = this.dirtyMark, list = this.dirtyList, byColony = this.counts.byColony, total = this.counts.total;
     const prev = this.prevAnts, prevTiles = this.prevTiles, pn = prev.length, n = ants.length;
     const stamp = ++this.stamp;
@@ -527,7 +529,16 @@ export class GridTracker {
       byColony[ant.colony]![tile] -= 1;
       total[tile] -= 1;
     };
-    let i = 0, j = 0;
+    // Until a roster change, matching references need only a tile check,
+    // not an id merge or a write back to prevAnts. Often this is the whole list.
+    const common = Math.min(n, pn);
+    let i = 0;
+    while (i < common && ants[i] === prev[i]) {
+      if (tiles[i] !== prevTiles[i]) { leave(prevTiles[i]!, prev[i]!); enter(tiles[i]!); }
+      i += 1;
+    }
+    const copyFrom = i;
+    let j = i;
     while (i < n || j < pn) {
       const ant = i < n ? ants[i]! : undefined, was = j < pn ? prev[j]! : undefined;
       if (was !== undefined && (ant === undefined || was.id < ant.id)) { leave(prevTiles[j]!, was); j += 1; continue; }
@@ -536,7 +547,7 @@ export class GridTracker {
       i += 1;
       j += 1;
     }
-    if (dirty === 0) return;
+    if (dirty === 0) return copyFrom;
     for (let k = 0; k < dirty; k += 1) {
       const tile = list[k]!;
       dense[tile] = undefined;
@@ -552,6 +563,7 @@ export class GridTracker {
       byColony[ants[k]!.colony]![tile] += 1;
       total[tile] += 1;
     }
+    return copyFrom;
   }
 }
 
@@ -669,6 +681,15 @@ function noEnemyIn(state: SimState, counts: ColonyCounts, colony: ColonyId, tx: 
   const { mapWidth, mapHeight } = state.config;
   const own = counts.byColony[colony]!, total = counts.total;
   const x0 = Math.max(0, tx - r), x1 = Math.min(mapWidth - 1, tx + r), y0 = Math.max(0, ty - r), y1 = Math.min(mapHeight - 1, ty + r);
+  // The usual three-column reach needs no inner loop. Keep the same
+  // clipped rows and stop at the first tile with an enemy.
+  if (x1 - x0 === 2 && Number.isInteger(x0)) {
+    for (let y = y0; y <= y1; y += 1) {
+      const at = y * mapWidth + x0;
+      if (total[at] !== own[at] || total[at + 1] !== own[at + 1] || total[at + 2] !== own[at + 2]) return false;
+    }
+    return true;
+  }
   for (let y = y0; y <= y1; y += 1) for (let x = x0, at = y * mapWidth; x <= x1; x += 1) if (total[at + x] !== own[at + x]) return false;
   return true;
 }
