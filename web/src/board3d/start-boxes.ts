@@ -8,6 +8,19 @@ import { visibleStartBoxes, type StartBoxSetup, type VisibleStartBox } from "../
 import type { Ground } from "./ground.ts";
 import { gridScale } from "../grid-scale.ts";
 
+/**
+ * A start box is a marking, not held land: its border is dashed between solid corners, so it can't be read as the
+ * continuous line that ends a colony's territory. In coarse tiles along each side: the solid run at each corner, then
+ * gaps and dashes counted from both corners towards the middle.
+ */
+export const START_BOX_DASH = { corner: 3, gap: 1, dash: 2 } as const;
+
+/** Whether the border is drawn at fine tile `i` of a side `length` fine tiles long, at grid scale `scale`. */
+export function startBoxDashOn(i: number, length: number, scale: number): boolean {
+  const fromCorner = Math.min(i, length - 1 - i) / scale - START_BOX_DASH.corner;
+  return fromCorner < 0 || fromCorner % (START_BOX_DASH.gap + START_BOX_DASH.dash) >= START_BOX_DASH.gap;
+}
+
 /** Minimum coverage on the actual render buffer, not CSS/device pixels. */
 export const OPENING_OUTLINE_PIXELS = 2;
 export interface OutlineProjection {
@@ -74,6 +87,8 @@ export class StartBoxes3D {
       material.backFaceCulling = false;
       material.alpha = 0.85;
       mesh.material = material;
+      // The dashes are vertex alpha on the unchanged border strips.
+      mesh.hasVertexAlpha = true;
       mesh.isPickable = false;
       mesh.setEnabled(false);
       return mesh;
@@ -90,12 +105,13 @@ export class StartBoxes3D {
     if (!setup) return;
     const scale = gridScale(setup);
     for (const box of this.boxes) {
-      const positions: number[] = [], indices: number[] = [];
+      const positions: number[] = [], indices: number[] = [], colors: number[] = [];
       const rise = 0.035 * scale;
-      const strip = (x: number, y: number, width: number, height: number): void => {
+      const strip = (x: number, y: number, width: number, height: number, on: boolean): void => {
         const start = positions.length / 3;
         for (const [tx, ty] of [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]) {
           positions.push(tx!, this.ground.heightAt(tx!, ty!) + rise, setup.mapH - ty!);
+          colors.push(1, 1, 1, on ? 1 : 0);
         }
         indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
       };
@@ -103,16 +119,19 @@ export class StartBoxes3D {
       const baseWidth = Math.min(0.16 * scale, box.width / 2, box.height / 2);
       const width = projection ? openingOutlineWidth(box, baseWidth, projection) : baseWidth;
       for (let dx = 0; dx < box.width; dx++) {
-        strip(box.x + dx, box.y, 1, width);
-        strip(box.x + dx, box.y + box.height - width, 1, width);
+        const on = startBoxDashOn(dx, box.width, scale);
+        strip(box.x + dx, box.y, 1, width, on);
+        strip(box.x + dx, box.y + box.height - width, 1, width, on);
       }
       for (let dy = 0; dy < box.height; dy++) {
-        strip(box.x, box.y + dy, width, 1);
-        strip(box.x + box.width - width, box.y + dy, width, 1);
+        const on = startBoxDashOn(dy, box.height, scale);
+        strip(box.x, box.y + dy, width, 1, on);
+        strip(box.x + box.width - width, box.y + dy, width, 1, on);
       }
       const data = new VertexData();
       data.positions = positions;
       data.indices = indices;
+      data.colors = colors;
       data.applyToMesh(this.meshes[box.colony], true);
       this.meshes[box.colony].setEnabled(true);
     }

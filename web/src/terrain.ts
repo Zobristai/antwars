@@ -59,6 +59,61 @@ export class WaterMask {
   }
 }
 
+/** The shore field's texels per tile, and its reach from the water's edge in tiles: near on both sides, far over water. */
+export const SHORE_RES = 4, SHORE_NEAR = 2, SHORE_FAR = 6;
+
+/**
+ * How far each point is from the water's edge, measured from the exact water mask (RGBA, SHORE_RES texels a tile).
+ * R: signed and crisp, 0..1 for SHORE_NEAR tiles inland to SHORE_NEAR tiles over the water, so the edge itself stays on
+ * the tiles. G: 0..1 for 0 to SHORE_FAR tiles out, softened so the depths round the tiles' corners. The board's own
+ * side is no shore.
+ */
+export function shoreField(water: WaterMask): Uint8Array {
+  const W = water.width * SHORE_RES, H = water.height * SHORE_RES, none = 1e4;
+  const wet = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    wet[y * W + x] = water.data[((y / SHORE_RES | 0) * water.width + (x / SHORE_RES | 0)) * 4] === 255 ? 1 : 0;
+  }
+  // Each texel's distance down its own column to the nearest texel of the other kind, then the nearest across columns.
+  const column = new Float32Array(W * H).fill(none);
+  for (const [from, to, step] of [[0, H, 1], [H - 1, -1, -1]] as const) {
+    for (let y = from + step; y !== to; y += step) for (let x = 0; x < W; x++) {
+      const i = y * W + x, last = i - step * W;
+      if (wet[i] !== wet[last]) column[i] = 1;
+      else column[i] = Math.min(column[i]!, column[last]! + 1);
+    }
+  }
+  const out = new Uint8Array(W * H * 4);
+  let far = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, here = wet[i]!, reach = (here ? SHORE_FAR : SHORE_NEAR) * SHORE_RES;
+    let best = column[i]! ** 2;
+    const from = Math.max(-reach, -x), to = Math.min(reach, W - 1 - x);
+    for (let dx = from; dx <= to; dx++) {
+      const drop = wet[i + dx] === here ? column[i + dx]! : 0;
+      best = Math.min(best, dx * dx + drop * drop);
+    }
+    // Between texel centres the edge lies half a texel short of the other kind.
+    const tiles = (Math.sqrt(best) - 0.5) / SHORE_RES;
+    out[i * 4] = Math.round(255 * (0.5 + Math.min(SHORE_NEAR, tiles) * (here ? 0.5 : -0.5) / SHORE_NEAR));
+    far[i] = here ? Math.min(SHORE_FAR, tiles) : 0;
+    out[i * 4 + 3] = 255;
+  }
+  // Along each row, then each column, twice; past its own end a line goes on as the texel being softened.
+  for (const [stride, length] of [[1, W], [W, H], [1, W], [W, H]] as const) {
+    const soft = new Float32Array(W * H);
+    for (let i = 0; i < far.length; i++) {
+      const at = Math.floor(i / stride) % length;
+      let sum = 0;
+      for (let k = -2; k <= 2; k++) sum += at + k >= 0 && at + k < length ? far[i + k * stride]! : far[i]!;
+      soft[i] = sum / 5;
+    }
+    far = soft;
+  }
+  for (let i = 0; i < far.length; i++) out[i * 4 + 1] = Math.round(255 * far[i]! / SHORE_FAR);
+  return out;
+}
+
 /** Static, quiet blue water: distinct from earth and colony cyan, with no moving camera or waves. */
 export const WATER_GLSL = /* glsl */ `
 vec3 awWaterColour(vec2 tile) {

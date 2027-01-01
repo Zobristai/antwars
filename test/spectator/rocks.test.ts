@@ -12,10 +12,11 @@ import { decodeMessage, encodeMessage, GRID_SCALE_STREAM_VERSION, type StreamSet
 import { packMessages, unpackMessages } from "../../src/live/snapshot.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
 import { Ground } from "../../web/src/board3d/ground.ts";
-import { Rocks3D } from "../../web/src/board3d/rocks.ts";
+import { PALE, PALEST, Rocks3D, STONE_TRIANGLES, rockLit, stonesIn } from "../../web/src/board3d/rocks.ts";
 import { WaterMask } from "../../web/src/terrain.ts";
 import { terrainPhaseFixture, terrainRecordingName } from "../../web/capture/terrain.ts";
 import { playable } from "../playable.ts";
+import { STEPPE_LOOK } from "../../web/src/ui/steppe-look.ts";
 import { rules27Redesign } from "../rules27.ts";
 
 let engine: NullEngine, scene: Scene;
@@ -23,6 +24,10 @@ beforeEach(() => {
   engine = new NullEngine(); scene = new Scene(engine);
 });
 afterEach(() => { vi.restoreAllMocks(); scene.dispose(); engine.dispose(); });
+
+/** Three vertices a triangle, three numbers a vertex. */
+const STONE_NUMBERS = STONE_TRIANGLES * 9;
+const stones = (rocks: readonly (readonly number[])[]) => rocks.reduce((n, r) => n + stonesIn(r[2]!, r[3]!), 0);
 
 function fixture(mapId: string, base: SimConfig = rulesConfig("redesign")) {
   const state = createMatch(7001, playable({ ...base, terrain: { ...base.terrain!, mapId } }));
@@ -77,9 +82,10 @@ describe.each(MAPS)("$name rocks", map => {
     expect(uploads).toHaveBeenCalledTimes(1);
     const positions = rocks.mesh.getVerticesData("position")!;
     const footprints = setup.terrain!.rocks!;
-    expect(positions.length).toBe(footprints.length * 216);
-    for (const [i, [x, y, w, h, appearance]] of footprints.entries()) {
-      for (let at = i * 216; at < (i + 1) * 216; at += 3) {
+    expect(positions.length).toBe(stones(footprints) * STONE_NUMBERS);
+    let at = 0;
+    for (const [x, y, w, h, appearance] of footprints) {
+      for (const end = at + stonesIn(w, h) * STONE_NUMBERS; at < end; at += 3) {
         expect(positions[at]!).toBeGreaterThanOrEqual(x); expect(positions[at]!).toBeLessThanOrEqual(x + w);
         const ty = setup.mapH - positions[at + 2]!;
         expect(ty).toBeGreaterThanOrEqual(y); expect(ty).toBeLessThanOrEqual(y + h);
@@ -98,7 +104,7 @@ describe.each(MAPS)("$name rocks", map => {
     const changed: NonNullable<StreamSetup["terrain"]> = { mapId: map.id, mapName: map.name, water: [], rocks: [[3, 4, 1, 3, 77]] };
     frame.board!.setup = { ...setup, terrain: changed };
     rocks.update(frame); ground.update(frame, 2);
-    expect(rocks.mesh.getVerticesData("position")!.length).toBe(216);
+    expect(rocks.mesh.getVerticesData("position")!.length).toBe(3 * STONE_NUMBERS);
     expect(Array.from(ground.water.data).filter((v, i) => i % 4 === 1 && v !== 0)).toHaveLength(3);
     const previous = [...rocks.mesh.getVerticesData("position")!];
     frame.board!.setup = { ...setup, terrain: { ...changed, rocks: [[3, 4, 1, 3, 15]] } };
@@ -152,7 +158,7 @@ it.each([2, 4])("keeps scaled rock footprints and every local coordinate at scal
   const ground = new Ground(scene, W, H), rocks = new Rocks3D(scene, ground);
   rocks.update(frame);
   expect(rocks.mesh.isEnabled()).toBe(true);
-  expect(rocks.mesh.getVerticesData("position")).toHaveLength(216);
+  expect(rocks.mesh.getVerticesData("position")).toHaveLength(3 * STONE_NUMBERS);
 });
 
 it("keeps rock clusters exact across tile boundaries in the existing RGBA terrain texture", () => {
@@ -179,6 +185,27 @@ const winding = (a: Vec, b: Vec, c: Vec): Vec => {
   return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
 };
 
+it("keeps every stone's own tone but tones down a face the sun would bleach nearly white", () => {
+  const { frame } = fixture("open-field"), look = STEPPE_LOOK.board3d;
+  const list = Array.from({ length: 64 }, (_, i) => [(i % 8) * 8, Math.floor(i / 8) * 8, 1 + i % 6, 1 + (i >> 3) % 6, (i * 37) & 255] as [number, number, number, number, number]);
+  frame.board!.setup = { ...frame.board!.setup, mapW: 64, mapH: 64, terrain: { mapId: "bright", mapName: "Bright", water: [], rocks: list } };
+  const rocks = new Rocks3D(scene, new Ground(scene, 64, 64));
+  rocks.update(frame);
+  const own = [...rocks.mesh.getVerticesData("color")!];
+  rocks.setLook(look); rocks.update(frame);
+  const drawn = rocks.mesh.getVerticesData("color")!, normals = rocks.mesh.getVerticesData("normal")!;
+  let bleached = 0;
+  for (let v = 0; v < own.length / 4; v++) {
+    const lit = rockLit(look, normals[v * 3]!, normals[v * 3 + 1]!, normals[v * 3 + 2]!), before = own[v * 4]! * lit, after = drawn[v * 4]! * lit;
+    // Most faces keep their tone; the sunniest stay pale, in their own hue, and short of white.
+    if (before <= PALE) expect(after).toBeCloseTo(before, 5);
+    else { expect(after).toBeGreaterThanOrEqual(PALE - 1e-5); expect(after).toBeLessThan(PALEST); }
+    for (let k = 1; k < 3; k++) expect(drawn[v * 4 + k]! / drawn[v * 4]!).toBeCloseTo(own[v * 4 + k]! / own[v * 4]!, 5);
+    if (before > 1) bleached++;
+  }
+  expect(bleached).toBeGreaterThan(0);
+});
+
 describe("3D rock faces point outward", () => {
   it("anchors the winding convention on Babylon's own front-facing box", () => {
     const box = CreateBox("winding-anchor", { size: 2 }, scene);
@@ -189,18 +216,19 @@ describe("3D rock faces point outward", () => {
     }
   });
 
-  /** Every triangle of every rock faces away from that rock's interior (vertex mean), by winding and by uploaded normal. */
+  /** Every triangle of every stone faces away from that stone's interior (vertex mean), by winding and by uploaded normal. */
   function expectOutward(rocks: Rocks3D, count: number) {
     const positions = rocks.mesh.getVerticesData("position")!, normals = rocks.mesh.getVerticesData("normal")!;
-    expect(positions.length).toBe(count * 216);
-    for (let rock = 0; rock < count; rock++) {
-      const first = rock * 72, interior: [number, number, number] = [0, 0, 0];
-      for (let v = first; v < first + 72; v++) for (let k = 0; k < 3; k++) interior[k] += positions[v * 3 + k]! / 72;
-      for (let v = first; v < first + 72; v += 3) {
+    const vertices = STONE_TRIANGLES * 3;
+    expect(positions.length).toBe(count * STONE_NUMBERS);
+    for (let stone = 0; stone < count; stone++) {
+      const first = stone * vertices, interior: [number, number, number] = [0, 0, 0];
+      for (let v = first; v < first + vertices; v++) for (let k = 0; k < 3; k++) interior[k] += positions[v * 3 + k]! / vertices;
+      for (let v = first; v < first + vertices; v += 3) {
         const [a, b, c] = [vertex(positions, v), vertex(positions, v + 1), vertex(positions, v + 2)];
         const out = sub(centroid(a, b, c), interior);
-        expect(dot(winding(a, b, c), out), `rock ${rock} triangle ${(v - first) / 3}`).toBeGreaterThan(0);
-        for (let k = 0; k < 3; k++) expect(dot(vertex(normals, v + k), out), `rock ${rock} normal ${v - first + k}`).toBeGreaterThan(0);
+        expect(dot(winding(a, b, c), out), `stone ${stone} triangle ${(v - first) / 3}`).toBeGreaterThan(0);
+        for (let k = 0; k < 3; k++) expect(dot(vertex(normals, v + k), out), `stone ${stone} normal ${v - first + k}`).toBeGreaterThan(0);
       }
     }
   }
@@ -211,7 +239,7 @@ describe("3D rock faces point outward", () => {
     expect(footprints.some(r => (r[4] & 128) === 0)).toBe(true);
     const rocks = new Rocks3D(scene, new Ground(scene, setup.mapW, setup.mapH));
     rocks.update(frame);
-    expectOutward(rocks, footprints.length);
+    expectOutward(rocks, stones(footprints));
   });
 
   it("for mirrored and unmirrored rocks across rotations, scales and footprint sizes", () => {
@@ -226,6 +254,6 @@ describe("3D rock faces point outward", () => {
     frame.board!.setup = { ...frame.board!.setup, mapW: W, mapH: H, terrain: { mapId: "winding", mapName: "Winding", water: [], rocks: list } };
     const rocks = new Rocks3D(scene, new Ground(scene, W, H));
     rocks.update(frame);
-    expectOutward(rocks, list.length);
+    expectOutward(rocks, stones(list));
   });
 });

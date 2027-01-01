@@ -12,12 +12,12 @@ import { referenceTile } from "../../src/sim/gridScale.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
 import { Camera, fightLane, queensBox } from "../../web/src/camera.ts";
 import { boardBox, fitTilted, groundAt, project, viewPose } from "../../web/src/board3d/view.ts";
-import { COLONY_RGB, Ground, EDGE_FADE_START_TILES, OFFBOARD_BRIGHTNESS } from "../../web/src/board3d/ground.ts";
+import { COLONY_RGB, Ground, EDGE_FADE_START_TILES, OFFBOARD_BRIGHTNESS, OFFBOARD_DROP_TILES } from "../../web/src/board3d/ground.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { heightAt } from "../../web/src/board3d/noise.ts";
 import { foundingFrame, fitFoundingPose } from "../../web/src/board3d/queen-framing.ts";
 import { Words } from "../../web/src/words.ts";
-import { WaterMask, mirrorAxis, onBoard } from "../../web/src/terrain.ts";
+import { SHORE_RES, WaterMask, mirrorAxis, onBoard, shoreField } from "../../web/src/terrain.ts";
 import { CAPTURE_ATTEMPTS, alternateTerrainTick, assertTerrainScene, auditCaptureErrors, boardEdgeTiles, defaultMarginCoverage, edgeStepCheck, judgeRenderedPair, marginPairProblems, offboardScreenProbes, retryBlankCapture, selectRenderedPair, spreadQueenFixture, terrainCaptureKey, terrainEvidenceStatus, terrainFixture, type CaptureResult } from "../../web/capture/terrain.ts";
 
 import { BlankPrimaryBoardError, settle3DBoard } from "../../web/capture/colony-scale.ts";
@@ -45,6 +45,20 @@ it("reflects continuous coordinates at all sides/corners, repeating without wrap
   }
   for (const [x, y] of [[-0.01, 0], [64, 20], [10, 48], [NaN, 1], [1, Infinity]]) expect(onBoard(x!, y!, 64, 48)).toBe(false);
   expect(onBoard(0, 0, 64, 48)).toBe(true);
+});
+
+it.each([{ side: "left", x: 0 }, { side: "right", x: 6 }])("keeps water at the $side side deepest at that side, and off the other side", ({ x }) => {
+  const water = new WaterMask(8, 6), width = water.width * SHORE_RES;
+  water.update({ mapId: "side", mapName: "Side", water: [[x, 0, 2, 6]] });
+  const field = shoreField(water);
+  for (let row = 0; row < water.height * SHORE_RES; row++) {
+    // Each texel's softened depth, from the water's side of the board to the other.
+    const depths = Array.from({ length: width }, (_, i) => field[(row * width + i) * 4 + 1]!);
+    if (x > 0) depths.reverse();
+    expect(depths).toEqual([...depths].sort((a, b) => b - a));
+    expect(depths[0]).toBeGreaterThan(depths[1]!);
+    expect(depths.at(-1)).toBe(0);
+  }
 });
 
 it("builds live-layout fixtures from actual no-input simulation steps, never joining agents or inventing a late snapshot", () => {
@@ -417,7 +431,7 @@ describe.each(MAPS)("$name", (map) => {
     expect(ground.water.data.every((v) => v === 0)).toBe(true);
   });
 
-  it("flattens the exterior, keeps its step/fade, draws no ring actors/marks/labels and is not pickable", () => {
+  it("drops the exterior to its flat backdrop, keeps its step/fade, draws no ring actors/marks/labels and is not pickable", () => {
     const f = frameFor(map.id), { mapW: W, mapH: H } = f.board!.setup;
     const ground = new Ground(scene, W, H); ground.update(f, 0);
     // The whole ring adds precisely one non-pickable terrain mesh, never actor/label layers.
@@ -425,7 +439,7 @@ describe.each(MAPS)("$name", (map) => {
     for (const [x, y] of [[-2, 12], [W + 2, 12], [20, -2], [20, H + 2], [-2, -2], [W + 2, H + 2]]) {
       const hit = new Ray(new Vector3(x!, 10, H - y!), new Vector3(0, -1, 0)).intersectsMesh(ground.mesh);
       expect(hit.hit).toBe(true);
-      expect(hit.pickedPoint!.y).toBeCloseTo(0, 10);
+      expect(hit.pickedPoint!.y).toBeCloseTo(-OFFBOARD_DROP_TILES, 10);
       expect(onBoard(hit.pickedPoint!.x, H - hit.pickedPoint!.z, W, H)).toBe(false);
     }
     expect(ground.heightAt(12, 12)).toBeCloseTo(heightAt(12, 12), 6);

@@ -1,9 +1,9 @@
 /**
  * The 3D board's ants (from the earlier Babylon.js prototype's ants, its second style,
  * the look of its hero still): code-built 3D meshes drawn with thin instances (one
- * draw per colony, plus one per colony for corpses). Body: abdomen in the colony colour, pale
- * chitin waist, thorax and head, thin legs and antennae, all from spheres and tubes built here;
- * no image or model files. The walk cycle runs in the vertex shader (a material plugin): legs in
+ * draw per colony, plus one per colony for corpses). Body: a plated gaster in the colony colour, pale
+ * chitin waist, thorax and head with dark eyes, dark tapering legs, thin antennae, all from spheres and
+ * tubes built here and shaded per pixel (AntPlugin); no image or model files. The walk cycle runs in the vertex shader (a material plugin): legs in
  * two alternating tripods swing about their hips and lift on the forward stroke, the gaster
  * sways and the antennae sweep, with each ant's phase advanced by the distance it actually
  * moved, so feet keep pace with the ground. Squad ants are tinted toward their agent's hue at all
@@ -11,16 +11,15 @@
  * every other ant is dimmed. A flyer has the worker's body with pale wings, in
  * herds of their own by wing pose: folded on its back when grounded or locked out, raised and swept
  * back when flying, spread to the sides when hovering. An airborne flyer is drawn above the ground,
- * legs still, over a dark shadow disc where it actually is.
+ * legs still, over a soft shadow where it actually is; every body on the ground stands on the same
+ * shadow, so it sits on the earth at every quality tier.
  */
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
-import { FresnelParameters } from "@babylonjs/core/Materials/fresnelParameters.js";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
-import { CreateDisc } from "@babylonjs/core/Meshes/Builders/discBuilder.js";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder.js";
 import { CreateTorus } from "@babylonjs/core/Meshes/Builders/torusBuilder.js";
 import { CreateTube } from "@babylonjs/core/Meshes/Builders/tubeBuilder.js";
@@ -42,7 +41,7 @@ const HIP_Y = 0.17;
 /** Radians of leg swing either side of rest. */
 const SWING = 0.42;
 
-/** Eight flat-shaded triangles: enough facets for a green crumb at phone size, without
+/** Eight triangles shaded as one rounded seed: enough for a green crumb at phone size, without
  * the sphere builder's 144 triangles per crumb. Shared by piles and carried food. */
 export function buildCrumbGeometry(radius = 1, x = 0, y = 0): VertexData {
   const vertices = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]];
@@ -52,42 +51,121 @@ export function buildCrumbGeometry(radius = 1, x = 0, y = 0): VertexData {
     const v = vertices[index]!;
     indices.push(indices.length);
     positions.push(v[0]! * radius + x, v[1]! * radius + y, v[2]! * radius);
+    // Each corner's normal points straight out of it, so the eight faces shade as one rounded seed.
+    normals.push(v[0]!, v[1]!, v[2]!);
   }
-  VertexData.ComputeNormals(positions, indices, normals);
   const vd = new VertexData();
   vd.positions = positions; vd.indices = indices; vd.normals = normals;
   return vd;
 }
 
-class WalkPlugin extends MaterialPluginBase {
-  constructor(material: Material) {
-    super(material, "AntwarWalk", 200, { AW_WALK: false });
+/** Each ring of the soft shadow: its radius as a fraction of the whole, and its darkness there. */
+const SHADOW_RINGS = [[0.42, 1], [0.72, 0.5], [1, 0]] as const;
+const SHADOW_SIDES = 14;
+
+/**
+ * The soft shadow every body stands on, for a body one unit long, flat on y 0: an oval a little wider than its feet and
+ * jaws, darkest under the middle and fading to nothing, as the sky's light does under a low body.
+ */
+function buildShadowGeometry(): VertexData {
+  const positions = [0, 0, 0], normals = [0, 1, 0], colors = [1, 1, 1, 1], indices: number[] = [];
+  SHADOW_RINGS.forEach(([radius, dark], ring) => {
+    for (let i = 0; i < SHADOW_SIDES; i++) {
+      const angle = (i / SHADOW_SIDES) * 2 * Math.PI;
+      positions.push(Math.cos(angle) * radius * 0.72, 0, Math.sin(angle) * radius * 0.54);
+      normals.push(0, 1, 0);
+      colors.push(1, 1, 1, dark);
+      const here = 1 + ring * SHADOW_SIDES + i, next = 1 + ring * SHADOW_SIDES + (i + 1) % SHADOW_SIDES;
+      if (ring === 0) indices.push(0, next, here);
+      else indices.push(here - SHADOW_SIDES, next, here, here - SHADOW_SIDES, next - SHADOW_SIDES, next);
+    }
+  });
+  const vd = new VertexData();
+  vd.positions = positions; vd.indices = indices; vd.normals = normals; vd.colors = colors;
+  (vd as unknown as { aLeg: number[] }).aLeg = new Array((positions.length / 3) * 2).fill(0);
+  return vd;
+}
+
+/** Where the gaster's plates start behind the waist, and each plate's length, in ant lengths (buildAntGeometry's gaster). */
+const PLATES_FROM = -0.06, PLATE = 0.106;
+
+/**
+ * An ant's surface, drawn per pixel over its vertex colours so it costs no triangles: the gaster's overlapping plates,
+ * two dark eyes, legs darker toward the foot, and a darker contour that keeps one ant apart from the next in a crowd.
+ */
+const SURFACE = `
+if (vAnt.w > -5.5) {
+  float part = vAnt.w;
+  if (abs(part - 2.0) < 0.25) {
+    // Each plate's hind edge bows back along the spine, and its shade falls on the next.
+    float plate = (${PLATES_FROM.toFixed(3)} - vAnt.x + 1.3 * vAnt.z * vAnt.z) / ${PLATE.toFixed(3)};
+    float along = fract(plate);
+    // A seam thinner than a pixel fades out instead of shimmering.
+    float px = fwidth(plate);
+    float seam = smoothstep(0.84 - px, 0.93, along) * clamp(0.35 / px, 0.0, 1.0);
+    baseColor.rgb *= mix(1.18, 0.8, along * along) * (1.0 - 0.5 * seam);
+  } else if (abs(part - 5.0) < 0.25) {
+    vec3 eye = vec3(vAnt.x - 0.305, (vAnt.y - 0.235) * 0.8, abs(vAnt.z) - vEye) / 0.034;
+    baseColor.rgb = mix(vec3(0.05, 0.04, 0.035), baseColor.rgb, smoothstep(0.75, 1.1, length(eye)));
+  } else if (abs(abs(part) - 1.0) < 0.25) {
+    baseColor.rgb *= mix(1.15, 0.6, smoothstep(0.08, 0.34, abs(vAnt.z)));
+  }
+  float facing = max(dot(viewDirectionW, normalW), 0.0);
+  baseColor.rgb *= mix(0.34, 1.0, smoothstep(0.05, 0.62, facing));
+}`;
+
+/** The ants' shared surface, and for the herds the walk, bite and wing cycles; a queen stands still on her nest (walks false). */
+export class AntPlugin extends MaterialPluginBase {
+  private readonly walks: boolean;
+  constructor(material: Material, walks = true) {
+    super(material, "AntwarAnt", 200, { AW_ANT: false, AW_WALK: false });
+    this.walks = walks;
     this._enable(true);
   }
   override prepareDefines(defines: MaterialDefines): void {
-    defines.AW_WALK = true;
+    defines.AW_ANT = true;
+    defines.AW_WALK = this.walks;
   }
   override getClassName(): string {
-    return "AntwarWalkPlugin";
+    return "AntwarAntPlugin";
   }
   override getAttributes(attributes: string[]): void {
-    attributes.push("aWalk", "aLeg", "aBite", "aHead", "aWing");
+    attributes.push("aLeg");
+    if (this.walks) attributes.push("aWalk", "aBite", "aHead", "aWing");
   }
   override getUniforms() {
     return { ubo: [] };
   }
   override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
-    if (shaderType !== "vertex") return null;
+    if (shaderType !== "vertex") return {
+      CUSTOM_FRAGMENT_DEFINITIONS: `
+#ifdef AW_ANT
+varying vec4 vAnt;
+varying float vEye;
+#endif`,
+      CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
+#ifdef AW_ANT${SURFACE}
+#endif`,
+    };
     return {
       CUSTOM_VERTEX_DEFINITIONS: `
+#ifdef AW_ANT
+attribute vec2 aLeg;
+// The point on the resting ant and its part tag; the eyes' distance from the head's middle.
+varying vec4 vAnt;
+varying float vEye;
+#endif
 #ifdef AW_WALK
 attribute float aWalk;
-attribute vec2 aLeg;
 attribute float aBite;
 attribute vec2 aHead;
 attribute float aWing;
 #endif`,
       CUSTOM_VERTEX_UPDATE_POSITION: `
+#ifdef AW_ANT
+vAnt = vec4(position, aLeg.x);
+vEye = aLeg.y;
+#endif
 #ifdef AW_WALK
 if (abs(aLeg.x) > 0.5 && abs(aLeg.x) < 1.5) {
   float ph = aWalk + (aLeg.x > 0.0 ? 0.0 : 3.14159265);
@@ -150,7 +228,7 @@ interface Part {
   leg: [number, number];
 }
 
-/** Shared tessellation for workers, soldiers and corpses: 912 triangles per ant at every tier. */
+/** Shared tessellation for workers, soldiers and corpses: 752 triangles per ant at every tier. */
 export const LITE_SEGMENTS = 4;
 export const LITE_TUBE_SEGMENTS = 3;
 
@@ -168,6 +246,24 @@ const WINGS: Record<WingPose, readonly (readonly [number, number, number, number
 };
 const WING_COLOR: [number, number, number] = [0.9, 0.95, 1];
 
+/** A leg's radius at the hip, the knee and the foot, in ant lengths. */
+const LEG_RADII = [0.028, 0.023, 0.011];
+
+/** Draws an ellipsoid gaster, rx its half-length, out to a blunt point behind: each ring scaled, its normals with it. */
+function taperGaster(mesh: Mesh, rx: number): void {
+  const p = mesh.getVerticesData(VertexBuffer.PositionKind)!, n = mesh.getVerticesData(VertexBuffer.NormalKind)!;
+  for (let i = 0; i < p.length; i += 3) {
+    const t = p[i]! / rx, k = 1 - 0.16 * (1 - t) * (1 - t) * 0.5 - 0.06 * t;
+    const dk = (0.16 * (1 - t) - 0.06) / rx;
+    const ny = n[i + 1]! / k, nz = n[i + 2]! / k, nx = n[i]! - dk * (p[i + 1]! * ny + p[i + 2]! * nz);
+    const l = Math.hypot(nx, ny, nz);
+    p[i + 1]! *= k; p[i + 2]! *= k;
+    n[i] = nx / l; n[i + 1] = ny / l; n[i + 2] = nz / l;
+  }
+  mesh.updateVerticesData(VertexBuffer.PositionKind, p);
+  mesh.updateVerticesData(VertexBuffer.NormalKind, n);
+}
+
 /**
  * One ant along +x, one unit long, feet at y 0: vertex colours, and per-vertex part tags in aLeg.
  * wings: a flyer's wings in that pose, rooted on the thorax; null for a worker or soldier.
@@ -176,18 +272,21 @@ export function buildAntGeometry(scene: Scene, accent: readonly number[], dull: 
   const parts: Part[] = [];
   const chitin: [number, number, number] = [0.86, 0.81, 0.73];
   const chitinShade: [number, number, number] = [0.62, 0.57, 0.5];
-  const ell = (name: string, x: number, y: number, rx: number, ry: number, rz: number, color: [number, number, number], tag = 0) => {
-    const m = CreateSphere(name, { diameterX: rx * 2, diameterY: ry * 2, diameterZ: rz * 2, segments }, scene);
+  const ell = (name: string, x: number, y: number, rx: number, ry: number, rz: number, color: [number, number, number], tag = 0, eye = 0, rings = segments) => {
+    const m = CreateSphere(name, { diameterX: rx * 2, diameterY: ry * 2, diameterZ: rz * 2, segments: rings }, scene);
     m.position.set(x, y, 0);
-    parts.push({ mesh: m, color, leg: [tag, 0] });
+    parts.push({ mesh: m, color, leg: [tag, eye] });
   };
   const a = (k: number): [number, number, number] => [accent[0]! * k, accent[1]! * k, accent[2]! * k];
   // Proportions follow web/src/ants.ts's drawing (abdomen, waist, thorax, head along the body axis).
-  ell("abdomen", -0.27, 0.2, 0.235, 0.15, 0.155, a(0.8), 2);
-  ell("band", -0.27, 0.205, 0.2, 0.152, 0.157, a(0.55), 2);
-  ell("petiole", -0.04, 0.17, 0.045, 0.045, 0.04, chitinShade);
-  ell("thorax", 0.07, 0.19, 0.13, 0.085, 0.08, soldier ? a(0.75) : chitin);
-  ell("head", 0.27, 0.2, soldier ? 0.14 : 0.1, 0.085, soldier ? 0.15 : 0.095, soldier ? a(1) : chitin, 5);
+  const body = soldier ? a(0.75) : chitin;
+  ell("abdomen", -0.2925, 0.2, 0.2125, 0.15, 0.168, a(0.8), 2);
+  taperGaster(parts[0]!.mesh, 0.2125);
+  // The waist's two small parts take half the rings of the large ones.
+  ell("petiole", -0.065, 0.165, 0.032, 0.055, 0.036, chitinShade, 0, 0, segments >> 1);
+  ell("propodeum", 0.01, 0.18, 0.075, 0.068, 0.058, body, 0, 0, segments >> 1);
+  ell("thorax", 0.115, 0.195, 0.09, 0.085, 0.08, body);
+  ell("head", 0.27, 0.2, soldier ? 0.14 : 0.1, 0.085, soldier ? 0.15 : 0.095, soldier ? a(1) : chitin, 5, soldier ? 0.118 : 0.072);
   for (const side of [-1, 1]) {
     const hinge = soldier ? 0.12 : 0.055;
     const jaw = CreateTube("mandible", { path: [new Vector3(0.34, 0.2, side * hinge), new Vector3(0.48, 0.2, side * (soldier ? 0.13 : 0.075)), new Vector3(0.55, 0.2, side * 0.015)], radius: soldier ? 0.032 : 0.022, tessellation: tubeSegments }, scene);
@@ -201,18 +300,17 @@ export function buildAntGeometry(scene: Scene, accent: readonly number[], dull: 
   // Legs: three a side from the thorax; tripods L1 R2 L3 against R1 L2 R3.
   const tucked = wings === "swept" || wings === "spread";
   const hips = [0.13, 0.07, 0.01];
+  // Dark legs in the colony's shade stand out on the pale soil.
+  const legColor: [number, number, number] = [0.3 + 0.22 * accent[0]!, 0.23 + 0.22 * accent[1]!, 0.18 + 0.22 * accent[2]!];
   hips.forEach((hx, i) => {
     for (const side of [-1, 1]) {
       const group = (i % 2 === 0 ? 1 : -1) * side;
       const knee = new Vector3(hx + (1 - i) * (tucked ? 0.06 : 0.12), 0.3, side * (tucked ? 0.11 : 0.2));
       const foot = new Vector3(hx + (1 - i) * (tucked ? 0.12 : 0.26), tucked ? 0.14 : 0, side * (tucked ? 0.14 : 0.36));
-      const t = CreateTube("leg", { path: [new Vector3(hx, HIP_Y, side * 0.04), knee, foot], radius: 0.021, tessellation: tubeSegments, cap: Mesh.CAP_END }, scene);
-      parts.push({ mesh: t, color: chitinShade, leg: [tucked ? 0 : group, hx] });
+      const t = CreateTube("leg", { path: [new Vector3(hx, HIP_Y, side * 0.04), knee, foot], radiusFunction: (point) => LEG_RADII[point]!, tessellation: tubeSegments, cap: Mesh.CAP_END }, scene);
+      parts.push({ mesh: t, color: legColor, leg: [tucked ? 0 : group, hx] });
     }
   });
-  // Abdomen bands: a slightly larger dark ring segment reads as segmentation.
-  parts[1]!.mesh.scaling.set(0.35, 1, 1);
-  parts[1]!.mesh.position.x = -0.16;
   // Wings: thin ellipsoids from a root on the thorax, long axis a, flat face up as near as a allows.
   if (wings) for (const side of [-1, 1]) for (const [length, width, out, rise] of WINGS[wings]) {
     const m = CreateSphere("wing", { diameterX: length, diameterY: 0.012, diameterZ: width, segments }, scene);
@@ -268,9 +366,12 @@ class Herd {
   color: Float32Array | null = null;
   capacity = 0;
   private readonly tinted: boolean;
+  /** Whether its bodies walk, bite and beat wings (AntPlugin); a shadow does not, so it uploads none of that. */
+  private readonly posed: boolean;
 
-  constructor(scene: Scene, name: string, vd: VertexData, material: StandardMaterial, mapW: number, mapH: number, tinted = false) {
+  constructor(scene: Scene, name: string, vd: VertexData, material: StandardMaterial, mapW: number, mapH: number, tinted = false, posed = true) {
     this.tinted = tinted;
+    this.posed = posed;
     this.mesh = new Mesh(name, scene);
     vd.applyToMesh(this.mesh, false);
     const leg = (vd as unknown as { aLeg: number[] }).aLeg;
@@ -302,10 +403,12 @@ class Herd {
     const head = new Float32Array(cap * 2); head.set(this.head); this.head = head;
     this.capacity = cap;
     this.mesh.thinInstanceSetBuffer("matrix", this.matrices, 16, false);
-    this.mesh.thinInstanceSetBuffer("aWalk", this.walk, 1, false);
-    this.mesh.thinInstanceSetBuffer("aWing", this.wing, 1, false);
-    this.mesh.thinInstanceSetBuffer("aBite", this.bite, 1, false);
-    this.mesh.thinInstanceSetBuffer("aHead", this.head, 2, false);
+    if (this.posed) {
+      this.mesh.thinInstanceSetBuffer("aWalk", this.walk, 1, false);
+      this.mesh.thinInstanceSetBuffer("aWing", this.wing, 1, false);
+      this.mesh.thinInstanceSetBuffer("aBite", this.bite, 1, false);
+      this.mesh.thinInstanceSetBuffer("aHead", this.head, 2, false);
+    }
     if (this.tinted) {
       const c = new Float32Array(cap * 4).fill(1);
       if (this.color) c.set(this.color);
@@ -318,10 +421,12 @@ class Herd {
     this.mesh.thinInstanceCount = n;
     if (n > 0) {
       this.mesh.thinInstanceBufferUpdated("matrix");
-      this.mesh.thinInstanceBufferUpdated("aWalk");
-      this.mesh.thinInstanceBufferUpdated("aBite");
-      this.mesh.thinInstanceBufferUpdated("aWing");
-      this.mesh.thinInstanceBufferUpdated("aHead");
+      if (this.posed) {
+        this.mesh.thinInstanceBufferUpdated("aWalk");
+        this.mesh.thinInstanceBufferUpdated("aBite");
+        this.mesh.thinInstanceBufferUpdated("aWing");
+        this.mesh.thinInstanceBufferUpdated("aHead");
+      }
       if (this.color) this.mesh.thinInstanceBufferUpdated("color");
     }
     // Keep the layer's isVisible switch independent of whether there is anything to draw.
@@ -360,7 +465,7 @@ export class Ants3D {
   private soldiers: Herd[];
   private crumbs: Herd;
   private dead: Herd[];
-  /** Live workers then soldiers, one herd per colony each: index colony + caste * colonies. The shadow casters. */
+  /** Live workers then soldiers, one herd per colony each: index colony + caste * colonies. */
   private readonly herds: Herd[];
   /** Flyers by wing pose and colony: landed (grounded or locked out), flying, hovering, each one herd per colony. */
   private readonly flyers: Herd[];
@@ -369,8 +474,10 @@ export class Ants3D {
   private readonly drawnLifts = new Map<number, number>();
   /** herds then flyers, indexed by each ant's group. */
   private readonly bodies: Herd[];
-  /** A dark disc on the ground under each airborne flyer, where the ant actually is. */
+  /** A soft shadow on the ground under each airborne flyer, where the ant actually is. */
   private readonly shadows: Herd;
+  /** The same soft shadow under every body on the ground, corpses included; no shadow map, so every quality tier has it. */
+  private readonly contacts: Herd;
   private groups = new Uint8Array(0);
   private readonly counts: Uint32Array;
   private readonly at: Uint32Array;
@@ -406,13 +513,12 @@ export class Ants3D {
       return m;
     };
     const liveMat = mk("ant", 0.55);
-    new WalkPlugin(liveMat);
-    // A tighter, brighter chitin highlight and a warm Fresnel rim (built-in emissive Fresnel).
-    liveMat.specularPower = 90;
-    liveMat.specularColor = new Color3(0.8, 0.74, 0.66);
-    liveMat.emissiveFresnelParameters = new FresnelParameters({ leftColor: new Color3(0.32, 0.22, 0.12), rightColor: new Color3(0, 0, 0), bias: 0.15, power: 2.2 });
+    new AntPlugin(liveMat);
+    // A tighter, brighter chitin highlight.
+    liveMat.specularPower = 60;
+    liveMat.specularColor = new Color3(0.6, 0.57, 0.52);
     const deadMat = mk("corpse", 0.1);
-    new WalkPlugin(deadMat);
+    new AntPlugin(deadMat);
     deadMat.emissiveColor = new Color3(0.12, 0.1, 0.08);
     deadMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
     deadMat.disableDepthWrite = true;
@@ -426,22 +532,20 @@ export class Ants3D {
       new Herd(scene, `flyers-${wings === "folded" ? "landed" : wings === "swept" ? "flying" : "hovering"}${c}`,
         buildAntGeometry(scene, colonyRgb[c]!, false, Math.min(segments, LITE_SEGMENTS), false, LITE_TUBE_SEGMENTS, wings), liveMat, W, H, true)));
     this.bodies = [...this.herds, ...this.flyers];
-    const shadowMat = new StandardMaterial("flyer-shadow", scene);
+    const shadowMat = new StandardMaterial("soft-shadow", scene);
     shadowMat.disableLighting = true;
     shadowMat.diffuseColor = new Color3(0, 0, 0);
-    shadowMat.emissiveColor = new Color3(0.05, 0.04, 0.03);
-    shadowMat.alpha = 0.4;
+    // Shaded earth, not black: where a crowd's shadows overlap they settle at this colour.
+    shadowMat.emissiveColor = new Color3(0.19, 0.145, 0.1);
+    shadowMat.alpha = 0.8;
     shadowMat.zOffset = -1;
     shadowMat.disableDepthWrite = true;
     shadowMat.backFaceCulling = false;
-    const disc = CreateDisc("flyer-shadow-geo", { radius: 0.4, tessellation: 20 }, scene);
-    disc.rotation.x = Math.PI / 2;
-    disc.bakeCurrentTransformIntoVertices();
-    const dvd = VertexData.ExtractFromMesh(disc);
-    disc.dispose();
-    dvd.colors = Array.from({ length: (dvd.positions!.length / 3) * 4 }, () => 1);
-    (dvd as unknown as { aLeg: number[] }).aLeg = Array.from({ length: (dvd.positions!.length / 3) * 2 }, () => 0);
-    this.shadows = new Herd(scene, "flyer-shadows", dvd, shadowMat, W, H);
+    const soft = buildShadowGeometry();
+    this.shadows = new Herd(scene, "flyer-shadows", soft, shadowMat, W, H, false, false);
+    this.contacts = new Herd(scene, "contact-shadows", soft, shadowMat, W, H, true, false);
+    // Drawn before the see-through corpses, rings and sparks, whatever the camera's side.
+    for (const { mesh } of [this.shadows, this.contacts]) { mesh.hasVertexAlpha = true; mesh.alphaIndex = 0; }
     // One batched faceted green crumb, held in front of a worker's head; soldiers never carry.
     const cvd = buildCrumbGeometry(0.16, 0.48, 0.24);
     cvd.colors = new Array((cvd.positions!.length / 3) * 4).fill(1);
@@ -473,13 +577,28 @@ export class Ants3D {
     return [...this.live.map((h) => h.mesh), ...this.soldiers.map((h) => h.mesh), ...this.flyers.map((h) => h.mesh), ...this.dead.map((h) => h.mesh)];
   }
 
-  /** Only live workers and soldiers cast shadows; corpses remain in the visible layer. */
+  /** Every live ant standing on the ground casts a shadow: workers, soldiers and landed flyers. A flyer in the air has its disc instead; corpses cast none. */
   get casters(): Mesh[] {
-    return this.herds.map((h) => h.mesh);
+    return [...this.herds, ...this.flyers.slice(0, this.live.length)].map((h) => h.mesh);
   }
 
   setVisible(on: boolean) {
-    for (const m of [...this.meshes, this.rings.mesh, this.crumbs.mesh, this.shadows.mesh]) m.isVisible = on;
+    for (const m of [...this.meshes, this.rings.mesh, this.crumbs.mesh, this.shadows.mesh, this.contacts.mesh]) m.isVisible = on;
+  }
+
+  /**
+   * Lays a soft shadow at tile x, y under the body size tiles long whose matrix is body's b-th, at its size and turn: on
+   * the relief, or a nest mound under any part of it, tilted with it and just clear of it, so a bump under a soldier's
+   * wide shadow does not cut it. full: the body's length once grown.
+   */
+  private layShadow(herd: Herd, k: number, body: Herd, b: number, size: number, x: number, y: number, full = size) {
+    const lie = this.ground.lieAt(x, y, full * 0.5), riseX = lie[1]!, riseZ = lie[2]!, o = k * 16, m = herd.matrices;
+    // The body's own turn, without a corpse's flip onto its back.
+    const c = body.matrices[b * 16]!, s = -body.matrices[b * 16 + 2]!;
+    m[o] = c; m[o + 1] = c * riseX - s * riseZ; m[o + 2] = -s; m[o + 3] = 0;
+    m[o + 4] = 0; m[o + 5] = size; m[o + 6] = 0; m[o + 7] = 0;
+    m[o + 8] = s; m[o + 9] = s * riseX + c * riseZ; m[o + 10] = c; m[o + 11] = 0;
+    m[o + 12] = x; m[o + 13] = lie[0]! + 0.05 * size; m[o + 14] = this.ground.mapH - y; m[o + 15] = 1;
   }
 
   /** highlight: agent whose squad leads and is ringed, every other ant dimmed (-1 none); hues: each agent's hue by index (squads.ts agentHues); fallen: the colonies whose ants are dimmed as fallen. */
@@ -509,11 +628,12 @@ export class Ants3D {
     this.rings.ensure(ringCount);
     this.crumbs.ensure(carrying);
     this.shadows.ensure(airborne);
+    this.contacts.ensure(n + frame.corpses.length);
     const herds = this.bodies;
     for (let i = 0; i < herds.length; i++) herds[i]!.ensure(counts[i]!);
     const at = this.at;
     at.fill(0);
-    let r = 0, carried = 0, shade = 0;
+    let r = 0, carried = 0, shade = 0, contact = 0;
     this.stamp++;
     for (let i = 0; i < n; i++) {
       const c = frame.colony[i]!;
@@ -542,20 +662,22 @@ export class Ants3D {
       const drawX = position?.x ?? x, drawY = position?.y ?? y;
       const rotation = pose?.rotation ?? frame.drawRotation?.[i] ?? frame.rotation[i]!;
       // Standing height: the relief, or a nest mound's surface under any part of the body (ground.ts standAt).
-      const gy = this.ground.standAt(drawX, drawY, size * grow * BODY_REACH);
+      const relief = this.ground.heightAt(drawX, drawY), gy = this.ground.standAt(drawX, drawY, size * grow * BODY_REACH, relief);
       // An airborne flyer is drawn AIR_LIFT_3D_TILES above the ground at its position, legs still, its shadow below.
       const flyer = group >= 2 * colonies ? flyerOf(frame, i) : null;
       const f = flyer && this.flight.forFlyer(id, flyer.state);
       const by = gy + 0.02 + (f ? f.height * (AIR_LIFT_3D_TILES - 0.02) + size * f.bob : 0);
       // Published for the fight effects, which sit on the relief at the contact: the mound's rise and the flight lift.
-      const lift = gy - this.ground.heightAt(drawX, drawY) + (f && f.height > 0 ? by - gy : 0);
+      const rise = gy - relief;
+      const lift = rise + (f && f.height > 0 ? by - gy : 0);
       if (lift > 0) this.drawnLifts.set(id, lift);
       herd.wing[k] = !aloft || !f ? 0 : f.look === 2 ? (f.frame === 0 ? 0 : 0.65) : [0.95, 0, -0.48][f.frame]!;
       writeMatrix(herd.matrices, k * 16, size * grow, rotation, drawX, by, this.ground.mapH - drawY, false);
       herd.walk[k] = aloft ? 0 : g.ph;
-      if (f && f.height > 0) {
-        const sx = frame.x[i]!, sy = frame.y[i]!;
-        writeMatrix(this.shadows.matrices, shade++ * 16, size * grow, rotation, sx, this.ground.standAt(sx, sy, size * grow * BODY_REACH) + 0.03, this.ground.mapH - sy, false);
+      if (f && f.height > 0) this.layShadow(this.shadows, shade++, herd, k, size * grow, frame.x[i]!, frame.y[i]!, size);
+      else {
+        this.contacts.color![contact * 4 + 3] = 1;
+        this.layShadow(this.contacts, contact++, herd, k, size * grow, drawX, drawY, size);
       }
       herd.bite[k] = pose?.jawOpen ?? 0;
       herd.head[k * 2] = (pose?.headOffset ?? 0) / (size * grow);
@@ -623,8 +745,12 @@ export class Ants3D {
       const color = herd.color!, ci = j * 4;
       color[ci] = color[ci + 1] = color[ci + 2] = 1;
       color[ci + 3] = 0.9 * (1 - t);
+      // The shadow fades with its corpse.
+      this.contacts.color![contact * 4 + 3] = 1 - t;
+      this.layShadow(this.contacts, contact++, herd, j, size, x, z);
     }
     for (let c = 0; c < colonies; c++) this.dead[c]!.commit(cc[c]!);
+    this.contacts.commit(contact);
     this.bites.publishContacts(L, this.drawnLifts);
   }
 }

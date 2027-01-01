@@ -29,7 +29,7 @@ const digest = (bytes: string | Uint8Array) => createHash("sha256").update(bytes
 const sourcePaths = ["web/src/board3d/nests.ts", "web/src/board3d/main3d.ts", "test/spectator/queen-scale3d.test.ts", "test/spectator/queen-scale3d-stills.ts", "package-lock.json"];
 const sources = Object.fromEntries(sourcePaths.map(path => [path, digest(readFileSync(path))]));
 const instrumentation: { match: string; replacement: string }[] = [
-  { match: "const quality = new QualityController(startTier({ coarsePointer: matchMedia(\"(pointer: coarse)\").matches, shortSide: Math.min(w, h) }));",
+  { match: "const quality = new QualityController(startTier({ coarsePointer: matchMedia(\"(pointer: coarse)\").matches, shortSide: Math.min(w, h) }), window.devicePixelRatio > 1);",
     replacement: "const quality = new QualityController(Number(params.get('auditTier')));" },
   { match: "  nests.update(streamQueens(head.full!));", replacement: "  nests.update(streamQueens(head.full!));\n  const auditInitialAntLength = ants.lengthTiles; let auditRefits = 0, auditAreaRefits = 0;" },
   { match: "    squads.resize(w);", replacement: "    squads.resize(w); auditRefits++;" },

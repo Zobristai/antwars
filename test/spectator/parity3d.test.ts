@@ -12,6 +12,7 @@ import { STORY_MARK_MS } from "../../web/src/effects.ts";
 import { COLONY_RGB, Ground } from "../../web/src/board3d/ground.ts";
 import { Ants3D, buildAntGeometry } from "../../web/src/board3d/ants3d.ts";
 import { Food3D } from "../../web/src/board3d/food3d.ts";
+import { Nests } from "../../web/src/board3d/nests.ts";
 import { MARKER_FRAMES, MarkerSpecs3D, markerParticles, type ProjectToRef } from "../../web/src/board3d/markers3d.ts";
 import { patchTarget } from "../../web/capture/board-parity.ts";
 
@@ -68,7 +69,7 @@ describe("3D economy from the streamed board", () => {
 });
 
 describe("3D parity geometry and reuse budgets", () => {
-  it("keeps both crumb batches at eight outward-facing, flat-shaded triangles with their original radius/offset", () => {
+  it("keeps both crumb batches at eight outward-facing triangles, shaded round, with their original radius/offset", () => {
     const food = new Food3D(scene, ground);
     new Ants3D(scene, ground, 0.5, COLONY_RGB);
     for (const [mesh, radius, cx, cy] of [[food.mesh, 1, 0, 0], [m("carried-food"), 0.16, 0.48, 0.24]] as const) {
@@ -82,7 +83,7 @@ describe("3D parity geometry and reuse budgets", () => {
       }
     }
   });
-  it("uses the shared 912-triangle geometry without losing soldier caste details", () => {
+  it("uses the shared 752-triangle geometry without losing soldier caste details", () => {
     new Ants3D(scene, ground, 0.5, COLONY_RGB);
     const worker = buildAntGeometry(scene, COLONY_RGB[0], false, 4, false, 3);
     expect(m("ants0").getTotalIndices()).toBe(worker.indices!.length);
@@ -99,6 +100,20 @@ describe("3D parity geometry and reuse budgets", () => {
       if (x > 0.2 && x < 0.4 && Math.abs(z) > 0.12 && colors[i * 4] === COLONY_RGB[0][0]) wideHead = true;
     }
     expect(leftJaw && rightJaw && wideHead).toBe(true);
+  });
+  // Regression caught: one kind of ant left out of the plates, eyes and contour the others have.
+  it("draws workers, soldiers, flyers, corpses and queens with one surface, their parts tagged for it", () => {
+    new Ants3D(scene, ground, 0.5, COLONY_RGB);
+    new Nests(scene, ground, { queens: [[384, 896], [1664, 896]] }, 0.5, COLONY_RGB);
+    for (const name of ["ants0", "soldiers0", "flyers-landed0", "flyers-flying0", "flyers-hovering0", "corpses0", "queen0"]) {
+      expect(m(name).material!.pluginManager!.getPlugin("AntwarAnt"), name).toBeTruthy();
+      const tags = m(name).getVerticesData("aLeg")!;
+      const parts = new Set(Array.from(tags).filter((_, i) => i % 2 === 0));
+      expect([2, 5].every((part) => parts.has(part)), `${name}: a gaster and a head`).toBe(true);
+      // The eyes stand inside the head's half-width.
+      const eye = tags[Array.from(tags).findIndex((v, i) => i % 2 === 0 && v === 5) + 1]!;
+      expect(eye).toBeGreaterThan(0.05); expect(eye).toBeLessThan(name === "soldiers0" ? 0.15 : 0.095);
+    }
   });
   it("reuses each shared-rule tile record across zoom, amount changes, depletion and regrowth", () => {
     const f = new Frame(); f.board = board(); f.board.food[19] = 7;
@@ -341,7 +356,7 @@ describe("capture and frame wiring", () => {
   it("wires the layers and true selected squad into each frame, including catch-up without rendering", () => {
     const src = readFileSync("web/src/board3d/main3d.ts", "utf8");
     const beforeRender = src.slice(src.indexOf("const step ="), src.indexOf("if (render) {"));
-    for (const update of ["food.update(shown, tilePx)", "markers.update(shown, toScreenRef)", "battles.update(shown, tilePx)", "ants.update(shown, selected"]) expect(beforeRender).toContain(update);
+    for (const update of ["food.update(shown, tilePx)", "markers.update(shown, toScreenRef)", "battles.update(shown, tilePx", "ants.update(shown, selected"]) expect(beforeRender).toContain(update);
     expect(beforeRender).toContain("const selected = squads.selected");
     expect(src).toContain("pixi.stage.addChild(markers.layer, cues.layer, words.layer");
     expect(src).toContain("placeMarks: markers.shown");

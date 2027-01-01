@@ -26,6 +26,7 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js";
+import { ColorCurves } from "@babylonjs/core/Materials/colorCurves.js";
 import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration.js";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -62,13 +63,15 @@ import { boardLook, type BoardLook } from "../board-look.ts";
 import { Ants3D } from "./ants3d.ts";
 import { Battles3D } from "./effects3d.ts";
 import { Food3D } from "./food3d.ts";
+import { Grass3D } from "./grass.ts";
 import { Rocks3D } from "./rocks.ts";
 import { StartBoxes3D, phoneOpeningOutline } from "./start-boxes.ts";
 import { BoardMarkers3D, type ScreenPoint } from "./markers3d.ts";
 import { Nests } from "./nests.ts";
 import { gridScale } from "../grid-scale.ts";
-import { FOV, MIN_RADIUS, antTiles, fallPose, lerpPose, pickNearest, poseAfterResize, viewPose, viewTilePx, type Pose, type ViewName } from "./view.ts";
-import { QualityController, TIERS, WINDOW, median, startTier } from "./quality.ts";
+import { FOV, MIN_RADIUS, antTiles, fallPose, groundBox, lerpPose, pickNearest, poseAfterResize, viewPose, viewTilePx, type Pose, type ViewName } from "./view.ts";
+import { fitShadow, shadowGround } from "./shadow-fit.ts";
+import { QualityController, SHARP_PIXELS, TIERS, WINDOW, median, startTier } from "./quality.ts";
 import { onBoard } from "../terrain.ts";
 
 /** Internal resolution is capped at a 2560 px long side. */
@@ -136,12 +139,12 @@ export async function start3d(client: Client3d): Promise<void> {
   const capture = params.has("capture");
   let w = window.innerWidth;
   let h = window.innerHeight;
-  let resolution = internalResolution(w, h);
   const realNow: RealNow | null = window.__antwarRealNow ? realTimeSource() : null;
   const clock = createClock();
   // Capture reads pixels back; a live viewer's frames do neither (the readback and a preserved buffer cost frame time).
   const measuring = gpuReadback(params);
-  const quality = new QualityController(startTier({ coarsePointer: matchMedia("(pointer: coarse)").matches, shortSide: Math.min(w, h) }));
+  const quality = new QualityController(startTier({ coarsePointer: matchMedia("(pointer: coarse)").matches, shortSide: Math.min(w, h) }), window.devicePixelRatio > 1);
+  let resolution = internalResolution(w, h, quality.sharp);
   const sampleQuality = createQualitySampler(quality);
   let qualityResets = 0;
 
@@ -289,6 +292,7 @@ export async function start3d(client: Client3d): Promise<void> {
   const ants = new Ants3D(scene, ground, antScale(), colours);
   const battles = new Battles3D(scene, ground);
   const food = new Food3D(scene, ground);
+  const grass = new Grass3D(scene, ground);
   const rocks = new Rocks3D(scene, ground);
   const startBoxes = new StartBoxes3D(scene, ground, colours);
   const nests = new Nests(scene, ground, setup, ants.lengthTiles, colours);
@@ -305,21 +309,13 @@ export async function start3d(client: Client3d): Promise<void> {
   key.diffuse = new Color3(1.0, 0.76, 0.5);
   key.specular = new Color3(1.0, 0.85, 0.65);
   key.intensity = 2.3;
-  key.position = new Vector3(W / 2, 0, H / 2).subtract(keyDir.scale(Math.max(W, H) * 1.2));
   key.autoUpdateExtends = false;
-  key.autoCalcShadowZBounds = true;
-  const ext = Math.hypot(W, H) * 0.62;
-  key.orthoLeft = -ext;
-  key.orthoRight = ext;
-  key.orthoTop = ext;
-  key.orthoBottom = -ext;
   const shadows = new ShadowGenerator(2048, key);
   shadows.usePercentageCloserFiltering = true;
-  shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-  shadows.bias = 0.002;
-  shadows.normalBias = 0.01;
   shadows.darkness = 0.12;
-  for (const m of [...ants.casters, ...nests.casters]) shadows.addShadowCaster(m, false);
+  for (const m of [...ants.casters, ...nests.casters, grass.mesh]) shadows.addShadowCaster(m, false);
+  // Ants shade one another, so a swarm has depth instead of reading as one flat patch.
+  for (const m of ants.meshes) m.receiveShadows = true;
   let nestCasters = nests.casters.length;
 
   // One orbit camera for both views; the toggle moves it to the chosen view's pose.
@@ -349,6 +345,24 @@ export async function start3d(client: Client3d): Promise<void> {
     cam.inertialAlphaOffset = cam.inertialBetaOffset = cam.inertialRadiusOffset = cam.inertialPanningX = cam.inertialPanningY = 0;
   };
   centreOnRef = (tx, ty) => applyPose({ alpha: cam.alpha, beta: cam.beta, radius: cam.radius, target: [tx, 0, H - ty] });
+  /** The board's window on screen, which the shadow map is fitted to: read when the board is fitted to it, not every frame. */
+  let stage = overlays.boardArea(w, h);
+  /** Everything that casts a shadow stands between these heights, in physical tiles: the relief's lowest, and its highest with a boulder on it. */
+  const SHADOW_LOW = -2, SHADOW_HIGH = 5;
+  const fitShadows = () => {
+    if (!key.shadowEnabled) return;
+    const box = shadowGround(groundBox(camPose(), w, h, stage), W, H, 4 * scale);
+    const fit = fitShadow(key.direction.asArray() as [number, number, number], box, SHADOW_LOW * scale, SHADOW_HIGH * scale, shadows.mapSize);
+    key.position.set(...fit.position);
+    key.orthoRight = fit.halfWidth;
+    key.orthoLeft = -fit.halfWidth;
+    key.orthoTop = fit.halfHeight;
+    key.orthoBottom = -fit.halfHeight;
+    key.shadowMinZ = 0;
+    key.shadowMaxZ = fit.depth;
+    // No normal bias: it shrinks each facet of a boulder on its own, and the light leaks through the cracks.
+    shadows.bias = 0.1 * scale / fit.depth;
+  };
   const camPose = (): Pose => ({ alpha: cam.alpha, beta: cam.beta, radius: cam.radius, target: [cam.target.x, cam.target.y, cam.target.z] });
   /** The zoom limits cover both views' defaults, so the camera never clamps a default pose. */
   const setLimits = () => {
@@ -375,13 +389,13 @@ export async function start3d(client: Client3d): Promise<void> {
   pipeline.bloomEnabled = true;
   pipeline.bloomThreshold = 1.0;
   pipeline.bloomWeight = 0.55;
-  pipeline.bloomKernel = 48;
-  pipeline.bloomScale = 0.5;
   pipeline.imageProcessingEnabled = true;
   const ip = pipeline.imageProcessing;
   // No tone mapping: it darkens the territory tint, which is game information.
   ip.toneMappingEnabled = false;
   ip.contrast = 1.08;
+  const curves = new ColorCurves();
+  ip.colorCurves = curves;
   ip.vignetteEnabled = true;
   ip.vignetteWeight = 1.6;
   ip.vignetteStretch = 0.4;
@@ -391,7 +405,7 @@ export async function start3d(client: Client3d): Promise<void> {
   // The board look (board-look.ts), set by the HUD, relights the board and recolours its ground and boulders, which
   // then cast shadows; the plain values return when it clears.
   const currentLight = {
-    key: key.diffuse.clone(), keyIntensity: key.intensity, fill: fill.diffuse.clone(), fillGround: fill.groundColor.clone(),
+    direction: key.direction.clone(), key: key.diffuse.clone(), keyIntensity: key.intensity, fill: fill.diffuse.clone(), fillGround: fill.groundColor.clone(),
     fillIntensity: fill.intensity, darkness: shadows.darkness, contrast: ip.contrast, vignette: ip.vignetteWeight,
   };
   let lookShown: BoardLook | null = null;
@@ -400,9 +414,10 @@ export async function start3d(client: Client3d): Promise<void> {
     const look = lookShown?.board3d;
     const light = look?.light;
     ground.relook();
-    rocks.setColour(look?.rock ?? null);
+    rocks.setLook(look ?? null);
     if (look) shadows.addShadowCaster(rocks.mesh, false);
     else shadows.removeShadowCaster(rocks.mesh, false);
+    key.direction = light ? new Vector3(...light.direction).normalize() : currentLight.direction.clone();
     key.diffuse = light ? new Color3(...light.key) : currentLight.key.clone();
     key.intensity = light?.keyIntensity ?? currentLight.keyIntensity;
     fill.diffuse = light ? new Color3(...light.fill) : currentLight.fill.clone();
@@ -410,15 +425,25 @@ export async function start3d(client: Client3d): Promise<void> {
     fill.intensity = light?.fillIntensity ?? currentLight.fillIntensity;
     shadows.darkness = light?.shadowDarkness ?? currentLight.darkness;
     ip.contrast = light?.contrast ?? currentLight.contrast;
+    curves.globalSaturation = light?.saturation ?? 0;
+    ip.colorCurvesEnabled = light !== undefined;
     ip.vignetteWeight = light?.vignetteWeight ?? currentLight.vignette;
   };
 
   const applyTier = () => {
     const t = TIERS[quality.tier]!;
-    pipeline.samples = t.msaa;
+    // Twice the pixels each way already smooth an edge: half the samples then still gives twice as many per CSS pixel.
+    pipeline.samples = quality.sharp ? Math.min(t.msaa, 2) : t.msaa;
+    // The glow keeps its size on screen, and its buffers their cost, however many pixels are drawn.
+    const density = Math.max(1, resolution);
+    pipeline.bloomScale = 0.5 / density;
+    pipeline.bloomKernel = 48 * density;
     pipeline.bloomEnabled = t.bloom;
     shadows.mapSize = t.shadowMap;
+    shadows.filteringQuality = quality.tier === 0 ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_MEDIUM;
     key.shadowEnabled = t.shadows;
+    // Grass is scenery: the tiers that drop the shadows drop it too.
+    grass.on = t.shadows;
     scaleEngine();
   };
   applyTier();
@@ -478,6 +503,13 @@ export async function start3d(client: Client3d): Promise<void> {
   /** Changes whenever the camera or the screen does, so the markers and badges are re-placed (the prototype's stale-label bug). */
   const viewKey = () => `${w}x${h}:${cam.alpha.toFixed(3)},${cam.beta.toFixed(3)},${cam.radius.toFixed(2)},${cam.target.x.toFixed(2)},${cam.target.z.toFixed(2)}`;
 
+  /** The quality stepped down: the board and its overlay draw at the density it now has. */
+  const applyQuality = () => {
+    resolution = internalResolution(w, h, quality.sharp);
+    applyTier();
+    pixi.renderer.resize(w, h, resolution);
+  };
+
   let resized = true;
   // A moved HUD window (scrolling or stacked layout changes) refits the board even when the browser window keeps its size.
   window.addEventListener("resize", () => { resized = true; areaStale = true; });
@@ -490,13 +522,14 @@ export async function start3d(client: Client3d): Promise<void> {
     const before = camPose();
     w = window.innerWidth;
     h = window.innerHeight;
-    resolution = internalResolution(w, h);
+    resolution = internalResolution(w, h, quality.sharp);
     sizeCanvas();
     scaleEngine();
     engine.resize();
     pixi.renderer.resize(w, h, resolution);
     viewport = new Viewport(0, 0, 1, 1).toGlobal(w, h);
-    fitCam.resize(w, h, overlays.boardArea(w, h));
+    stage = overlays.boardArea(w, h);
+    fitCam.resize(w, h, stage);
     words.resize({ w, h });
     squads.resize(w);
     ants.lengthTiles = antScale();
@@ -515,7 +548,8 @@ export async function start3d(client: Client3d): Promise<void> {
   const refitArea = () => {
     areaStale = false;
     const before = camPose();
-    fitCam.resize(w, h, overlays.boardArea(w, h));
+    stage = overlays.boardArea(w, h);
+    fitCam.resize(w, h, stage);
     ants.lengthTiles = antScale();
     nests.lengthTiles = ants.lengthTiles;
     const next = openingDefaultPose(viewName);
@@ -738,11 +772,12 @@ export async function start3d(client: Client3d): Promise<void> {
     }
     // The board's state moves every frame, drawn or not, so a catch-up without drawing ends where a drawn one would.
     if (boardLook() !== lookShown) relook();
-    ground.update(shown, frames.time);
     rocks.update(shown);
     const selected = squads.selected;
     // Projected first: an ant biting a queen aims at her ring as the camera draws it now (ants.queenRing).
     projectNow();
+    const tilePx = tilePxAt(cam.target.x, H - cam.target.z);
+    ground.update(shown, frames.time, tilePx);
     ants.update(shown, selected, agentHues(board?.agents ?? []), fallWindow(frame));
     projectNow();
     const outlineBufferW = engine.getRenderWidth(), outlineBufferH = engine.getRenderHeight();
@@ -756,11 +791,11 @@ export async function start3d(client: Client3d): Promise<void> {
     // The layout keeps the labels and badges clear of the panels and of the nests.
     const blocked = [...(overlaysOn ? overlays.blocked() : []), ...(board ? nestRects(streamQueens(board), board.setup.overrunRadiusTiles, toScreen) : [])];
     lastBlocked = blocked;
-    const tilePx = tilePxAt(cam.target.x, H - cam.target.z);
     nests.update(shown.board ? streamQueens(shown.board) : []);
     while (nestCasters < nests.casters.length) shadows.addShadowCaster(nests.casters[nestCasters++]!, false);
     food.update(shown, tilePx);
-    battles.update(shown, tilePx);
+    grass.update(shown, tilePx);
+    battles.update(shown, tilePx, ants.lengthTiles);
     markers.update(shown, toScreenRef);
     // The queen bite cues are placed first, clear of the panels, and reserved: the marks' labels and badges keep clear of them.
     const placementView = `${viewKey()}:${overlaysOn}`;
@@ -796,6 +831,7 @@ export async function start3d(client: Client3d): Promise<void> {
     }
     const t2 = realNow?.() ?? 0;
     if (render || frames.landed) {
+      fitShadows();
       scene.render();
       const o0 = clock.now();
       pixi.renderer.render(pixi.stage);
@@ -808,7 +844,7 @@ export async function start3d(client: Client3d): Promise<void> {
     if (render || frames.landed || clipSubstep) {
       const reconnectCatchUp = !input.recorded && playback.resets > 1 && playback.resets !== qualityResets;
       qualityResets = playback.resets;
-      if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyTier();
+      if (sampleQuality(clock.now(), reconnectCatchUp, { seeking, landed: frames.landed }) === "step") applyQuality();
       if (frameTimesOn) frameTimes = frameTimeLine();
     }
     const t3 = realNow?.() ?? 0;
@@ -992,8 +1028,9 @@ export async function start3d(client: Client3d): Promise<void> {
   }
 }
 
-function internalResolution(w: number, h: number): number {
-  return Math.min(1, MAX_INTERNAL_LONG_SIDE / Math.max(w, h));
+/** Pixels drawn per CSS pixel: the screen's own density up to SHARP_PIXELS while the quality is sharp, otherwise one. */
+function internalResolution(w: number, h: number, sharp: boolean): number {
+  return Math.min(sharp ? Math.min(window.devicePixelRatio, SHARP_PIXELS) : 1, MAX_INTERNAL_LONG_SIDE / Math.max(w, h));
 }
 
 /** True for one of the overlay panels' own rects (they sit in the placer as obstacles, not labels). */

@@ -73,7 +73,8 @@ describe("four colonies' 3D territory data", () => {
       const owner = FOUR[i]!;
       expect(bytes[i * 4]).toBe(owner === 0 ? NEUTRAL_LEVEL : COLONY_LEVEL[owner - 1]);
       expect(bytes[i * 4 + 2]).toBe(owner === 0 ? 0 : 255);
-      expect(bytes[i * 4 + 3]).toBe(255);
+      // Alpha: the tile's depth inside its owner's land, none on neutral ground.
+      expect(bytes[i * 4 + 3]! > 0).toBe(owner !== 0);
     }
     expect(new Set(COLONY_LEVEL).size).toBe(4);
   });
@@ -101,7 +102,7 @@ describe("four colonies' 3D territory data", () => {
     const after = FOUR.map(o => (o === 3 ? 0 : o));
     const bytes = upload(frame(4, after));
     for (let i = 0; i < W * H; i++) {
-      if (FOUR[i] === 3) expect([...bytes.subarray(i * 4, i * 4 + 4)]).toEqual([NEUTRAL_LEVEL, 0, 0, 255]);
+      if (FOUR[i] === 3) expect([...bytes.subarray(i * 4, i * 4 + 4)]).toEqual([NEUTRAL_LEVEL, 0, 0, 0]);
     }
     const edges = (x: number, y: number) => bytes[(y * W + x) * 4 + 1];
     expect(edges(0, 0)).toBe(0); // colony 0 above colony 2's former tile
@@ -176,9 +177,13 @@ describe("four colonies' 3D ground shader", () => {
   it("keeps a two-colony match's ground code byte for byte, plain and on the steppe look", () => {
     // Measured on the program branch before four colonies (f631c26d498dd0716b416193abb79ac93e2f6884), rated names.
     // The third hash was measured again when a comment in that code was reworded; its statements are unchanged.
+    // The steppe look's first two were measured again when held land's wash took its depth from the land's edge, and all
+    // three when its water took its depth from the shore field and its sun after lighting. Both looks' third was measured
+    // again when the ground beyond the playable rectangle became a bank of earth. The steppe look's first was measured
+    // again when the bank's shade on the water was written with its smoothstep bounds in ascending order.
     const before = {
-      plain: ["aefb0a4950297f153843c6b6182218dd11e05433666ba2d109cba617374c2ca9", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "31d9aa85af4170a532824e1580c8dcc2e24e56050ed2a5d62ad0c3e43fa1926e"],
-      steppe: ["044ccc760e01c9be8fd9a4c2b4749c704212d6e20954cf818f45977b764d9c57", "9bc75b0131eebb2b5c2a1bb49bf8af4955b531b7a3f9bbac3e675e51170e61f6", "31d9aa85af4170a532824e1580c8dcc2e24e56050ed2a5d62ad0c3e43fa1926e"],
+      plain: ["851beecb3236490898b3a21e1d2383ebf8e5da14c22b3b4bd45cba46039c56b1", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "93e7f702d98e5667029cec8210014da4fd1f843df95bd3c54c1c9fcd84ad95f4"],
+      steppe: ["a80ea85b4877a14a51cffad567494fa36e74ebb6fabec8efb47581f2392593f0", "7d8a4529dace928ad074790efb42333622170e24848a9889bd715e68436815b3", "7c5707e4446d295dd76c97192abaea8450d48903f55b48a5d71718286f848afc"],
     };
     const hashes = () => {
       const code = ground.plugin.getCustomCode("fragment")!;

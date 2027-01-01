@@ -13,7 +13,7 @@ import { Ray } from "@babylonjs/core/Culling/ray.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { mirrorAxis } from "../../web/src/terrain.ts";
 import { Frame, TRAIL_RES } from "../../web/src/buffer.ts";
-import { CLEAR_RGB, COLONY_RGB, EDGE_FADE_START_TILES, FRONT_HALF_WIDTH, Ground, OFFBOARD_BRIGHTNESS, OFFBOARD_FLATTEN_TILES, TRAIL_CELL_WIDTH } from "../../web/src/board3d/ground.ts";
+import { CLEAR_RGB, COLONY_RGB, EDGE_FADE_START_TILES, FRONT_HALF_WIDTH, Ground, OFFBOARD_BRIGHTNESS, OFFBOARD_DROP_TILES, OFFBOARD_FLATTEN_TILES, TRAIL_CELL_WIDTH } from "../../web/src/board3d/ground.ts";
 import { heightAt, soilAt } from "../../web/src/board3d/noise.ts";
 
 describe("even 3D soil", () => {
@@ -130,8 +130,9 @@ describe("3D ownership and trail uploads", () => {
       const bytes = upload as Uint8Array;
       for (let i = 0; i < W * H; i++) {
         expect(bytes[i * 4 + 2]).toBe(owners[i] === 0 ? 0 : 255);
-        // R: 255 colony 0, 0 colony 1, 128 neutral; A always 255; G holds the opponent-edge flags below.
-        expect([bytes[i * 4], bytes[i * 4 + 3]]).toEqual([[128, 255, 0][owners[i]!], 255]);
+        // R: 255 colony 0, 0 colony 1, 128 neutral; A: the depth inside the owner's land, here one tile of
+        // OWNED_DEPTH_TILES for every owned tile and none on neutral ground; G holds the opponent-edge flags below.
+        expect([bytes[i * 4], bytes[i * 4 + 3]]).toEqual([[128, 255, 0][owners[i]!], owners[i] === 0 ? 0 : 64]);
       }
     }
     expect((a.mock.calls[0]![0] as Uint8Array)[1]).toBe(2); // colony 0's right edge
@@ -149,7 +150,28 @@ describe("3D ownership and trail uploads", () => {
     ground.update(f, 3500);
     expect(a).toHaveBeenCalledTimes(2);
     const neutral = a.mock.calls[1]![0] as Uint8Array;
-    for (let i = 0; i < W * H; i++) expect([...neutral.subarray(i * 4, i * 4 + 4)]).toEqual([128, 0, 0, 255]);
+    for (let i = 0; i < W * H; i++) expect([...neutral.subarray(i * 4, i * 4 + 4)]).toEqual([128, 0, 0, 0]);
+  });
+
+  it("tells each owned tile's depth inside its owner's land, from any other owner's tile and not from the board's edge", () => {
+    const f = frame();
+    // Colony 0 holds the whole board but its last column, which colony 1 holds from the top to a neutral bottom tile.
+    f.territoryA.fill(1);
+    for (let y = 0; y < H; y++) f.territoryA[y * W + W - 1] = y === H - 1 ? 0 : 2;
+    const upload = textureSpy(ground.plugin.textures.a);
+    ground.update(f, 0);
+    const bytes = upload.mock.calls[0]![0] as Uint8Array;
+    const depth = (x: number, y: number) => bytes[(y * W + x) * 4 + 3];
+    // Tiles in from the rival column: 1, 2, 3, then OWNED_DEPTH_TILES (4) and no deeper, whatever the row or board edge.
+    for (let y = 0; y < H; y++) expect([0, 1, 2, 3, 4, 5, 6].map(x => depth(x, y))).toEqual([255, 255, 255, 255, 191, 128, 64]);
+    // The rival column is one tile deep beside colony 0; the neutral tile has no depth.
+    expect([0, 1, 2, 3].map(y => depth(W - 1, y))).toEqual([64, 64, 64, 0]);
+    // A diagonal step counts root two: a lone neutral tile's diagonal neighbours.
+    f.territoryA = new Uint8Array(W * H).fill(1);
+    f.territoryA[W + 2] = 0;
+    ground.update(f, 1);
+    const around = upload.mock.calls[1]![0] as Uint8Array;
+    expect([around[1 * 4 + 3], around[2 * 4 + 3], around[(3 * W + 2) * 4 + 3]]).toEqual([90, 64, 128]);
   });
 
   it("flags only exact opposing edges, including corners and all four sides of an owned tile", () => {
@@ -234,6 +256,14 @@ describe("extended 3D ground geometry", () => {
   });
 });
 
+it("drops the sun's glints on the water from far out and draws them in full close up", () => {
+  const scaled = new Ground(scene, W, H, 2), glint = (tilePx?: number) => { scaled.update(frame(), 0, tilePx); return scaled.plugin.values.glint; };
+  // The whole board: 2 px a tile at 1280 wide for four colonies, up to 11 on a full 1920 by 1080 screen for two.
+  expect([2, 5, 11].map(glint)).toEqual([0, 0, 0]);
+  expect(glint(20)).toBeGreaterThan(0);
+  expect([30, 100, undefined].map(glint)).toEqual([1, 1, 1]);
+});
+
 describe("plain exterior and unchanged playable relief", () => {
   it.each([[64, 48, 1], [128, 128, 1], [192, 144, 3]])("preserves every in-bounds vertex and normal on %sx%s at scale %s", (width, height, scale) => {
     const backdrop = new Ground(scene, width, height, scale);
@@ -294,10 +324,10 @@ describe("plain exterior and unchanged playable relief", () => {
     }
   });
 
-  it.each([1, 3])("joins all sides/corners continuously and becomes exactly flat after two physical tiles, scale %s", (scale) => {
+  it.each([1, 3])("joins all sides/corners continuously and falls to an exactly flat backdrop after two physical tiles, scale %s", (scale) => {
     const width = 64 * scale, height = 48 * scale;
     const backdrop = new Ground(scene, width, height, scale);
-    const band = OFFBOARD_FLATTEN_TILES * scale;
+    const band = OFFBOARD_FLATTEN_TILES * scale, floor = -OFFBOARD_DROP_TILES * scale;
     const renderedHeight = (x: number, y: number) => {
       const hit = new Ray(new Vector3(x, 20 * scale, height - y), new Vector3(0, -1, 0)).intersectsMesh(backdrop.mesh);
       expect(hit.hit).toBe(true);
@@ -306,11 +336,11 @@ describe("plain exterior and unchanged playable relief", () => {
     for (const [x, y, dx, dy] of [[0, 12 * scale, -1, 0], [width, 12 * scale, 1, 0], [20 * scale, 0, 0, -1], [20 * scale, height, 0, 1], [0, 0, -1, -1], [width, height, 1, 1]]) {
       const edge = renderedHeight(x!, y!);
       expect(renderedHeight(x! + dx! * 1e-6, y! + dy! * 1e-6)).toBeCloseTo(edge, 5);
-      for (const distance of [band, band + scale, backdrop.margin]) expect(renderedHeight(x! + dx! * distance, y! + dy! * distance)).toBeCloseTo(0, 10);
-      // Vertex-aligned transition samples follow the smooth taper, not reflected relief.
+      for (const distance of [band, band + scale, backdrop.margin]) expect(renderedHeight(x! + dx! * distance, y! + dy! * distance)).toBeCloseTo(floor, 10);
+      // Vertex-aligned transition samples follow the smooth fall to the backdrop, not reflected relief.
       for (const tiles of [1 / 3, 1, 5 / 3]) {
-        const t = tiles / OFFBOARD_FLATTEN_TILES;
-        expect(renderedHeight(x! + dx! * tiles * scale, y! + dy! * tiles * scale)).toBeCloseTo(edge * (1 - t * t * (3 - 2 * t)), 5);
+        const t = tiles / OFFBOARD_FLATTEN_TILES, fall = t * t * (3 - 2 * t);
+        expect(renderedHeight(x! + dx! * tiles * scale, y! + dy! * tiles * scale)).toBeCloseTo(edge * (1 - fall) + floor * fall, 4);
       }
     }
     const positions = backdrop.mesh.getVerticesData("position")!, normals = backdrop.mesh.getVerticesData("normal")!;
@@ -319,7 +349,7 @@ describe("plain exterior and unchanged playable relief", () => {
       const x = positions[k]!, y = height - positions[k + 2]!;
       if (Math.max(-x, x - width, -y, y - height) > band) {
         flatVertices++;
-        if (positions[k + 1] !== 0 || Math.abs(normals[k]!) > 1e-7 || Math.abs(normals[k + 1]! - 1) > 1e-7 || Math.abs(normals[k + 2]!) > 1e-7) mismatches++;
+        if (positions[k + 1] !== floor || Math.abs(normals[k]!) > 1e-7 || Math.abs(normals[k + 1]! - 1) > 1e-7 || Math.abs(normals[k + 2]!) > 1e-7) mismatches++;
       }
     }
     expect(flatVertices).toBeGreaterThan(1000);
@@ -417,7 +447,7 @@ describe("3D ground shader wiring (not rendered pixels)", () => {
   it("fills exact tile owners without warped edges and blends complete fills only over time", () => {
     const samplers: string[] = [];
     ground.plugin.getSamplers(samplers);
-    expect(samplers).toEqual(["uA", "uB", "uTrail", "uSoil", "uWater", "uFog"]);
+    expect(samplers).toEqual(["uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog", "uDetail"]);
     expect(ground.plugin.getCustomCode("vertex")).toBeNull();
     const code = ground.plugin.getCustomCode("fragment")!;
     const defs = code.CUSTOM_FRAGMENT_DEFINITIONS!;

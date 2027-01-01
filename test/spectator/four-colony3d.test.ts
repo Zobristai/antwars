@@ -160,7 +160,7 @@ describe.each([[2, COLONY_RGB], [4, RGB4]] as const)("the ants of a %i-colony ma
     }
     // Per colony: workers, soldiers, flyers in three wing poses (landed, flying, hovering) and corpses.
     expect(ants.meshes).toHaveLength(6 * colonies);
-    expect(ants.casters).toHaveLength(2 * colonies);
+    expect(ants.casters).toHaveLength(3 * colonies);
   });
 
   it("draws every colony's corpse on its back in that colony's dulled colour, fading with its age", () => {
@@ -388,7 +388,7 @@ describe("a two-colony match on the 3D board", () => {
     // As the flyer build built them: its flyer herds and their shadows follow the soldiers.
     expect(scene.meshes.slice(before).map((mesh) => mesh.name))
       .toEqual(["ants0", "ants1", "soldiers0", "soldiers1", "flyers-landed0", "flyers-landed1", "flyers-flying0", "flyers-flying1",
-        "flyers-hovering0", "flyers-hovering1", "flyer-shadows", "carried-food", "rings", "corpses0", "corpses1"]);
+        "flyers-hovering0", "flyers-hovering1", "flyer-shadows", "contact-shadows", "carried-food", "rings", "corpses0", "corpses1"]);
     const boxes = new StartBoxes3D(scene, ground, COLONY_RGB);
     expect(boxes.meshes.map((mesh) => mesh.name)).toEqual(["start-box-0", "start-box-1"]);
   });

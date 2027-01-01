@@ -14,10 +14,14 @@ export interface BoardLook3d {
    * colony count (2 when omitted, or 4).
    */
   readonly ground: (point: "definitions" | "diffuse" | "beforeFog", current: string, colonies?: number) => string;
+  /** How much of the ground at physical tile (x, y) is grass, 0 to 1: where the board stands its tufts (board3d/grass.ts). */
+  readonly grass: (x: number, y: number) => number;
   /** The boulders' colour; under a look they also cast shadows. */
   readonly rock: Rgb;
-  /** The key and fill lights, the shadows' darkness and the image pass's contrast and vignette (board3d/main3d.ts). */
+  /** The key and fill lights, the shadows' darkness and the image pass's contrast, saturation and vignette (board3d/main3d.ts). */
   readonly light: {
+    /** Which way the key light shines, in world axes (x east, y up, z north); any length. */
+    readonly direction: readonly [number, number, number];
     readonly key: Rgb;
     readonly keyIntensity: number;
     readonly fill: Rgb;
@@ -25,6 +29,8 @@ export interface BoardLook3d {
     readonly fillIntensity: number;
     readonly shadowDarkness: number;
     readonly contrast: number;
+    /** -100 (grey) to 100, 0 leaving colours as they are. */
+    readonly saturation: number;
     readonly vignetteWeight: number;
   };
 }

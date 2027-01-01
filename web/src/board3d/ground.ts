@@ -27,9 +27,10 @@ import { TRAIL_RES, trailTexels, type Frame } from "../buffer.ts";
 import { FOG_ALPHA } from "../team-view.ts";
 import { boardLook } from "../board-look.ts";
 import { colonyRgb } from "../colony-palette.ts";
+import { DETAIL_GLSL, DETAIL_TILES, groundDetail } from "./ground-detail.ts";
 import { heightAt, soilAt } from "./noise.ts";
-import { COLONY_LEVEL, NEUTRAL_LEVEL, laterColonies } from "./owner-levels.ts";
-import { WATER_GLSL, WaterMask, mirrorAxis } from "../terrain.ts";
+import { COLONY_LEVEL, NEUTRAL_LEVEL, OWNED_DEPTH_TILES, laterColonies } from "./owner-levels.ts";
+import { SHORE_RES, WATER_GLSL, WaterMask, mirrorAxis, shoreField } from "../terrain.ts";
 import type { Clip } from "../words.ts";
 
 /** The rated names' colours (colony-palette.ts gives the match's own). */
@@ -47,11 +48,18 @@ export const TRAIL_CELL_WIDTH = 0.8;
 export const OFFBOARD_BRIGHTNESS = 0.75;
 /** Keep a crisp playable edge; the broad atmospheric fade starts beyond this short outside band. */
 export const EDGE_FADE_START_TILES = 1.5;
+/** CSS px per physical tile up to which the sun's glints on the water are not drawn, and from which they are in full: from far out they shrink to streaks that read as rain. */
+export const GLINT_PX = { none: 24, full: 56 } as const;
 /** Fixed outer subdivisions per side: extending the backdrop must not multiply the dense mesh/texture budget. */
 const OUTER_STEPS = 16;
 
-/** The exterior joins the edge continuously, then becomes a flat, featureless backdrop. */
+/** The exterior joins the edge continuously and, across this band, falls away to a flat, featureless backdrop. */
 export const OFFBOARD_FLATTEN_TILES = 2;
+/**
+ * The land is a raised piece of earth: across that band its surround falls this many physical tiles below the relief's
+ * datum, so the playable rectangle ends at a bank, and the flat backdrop lies at its foot.
+ */
+export const OFFBOARD_DROP_TILES = 4;
 
 /** Dense playable relief and its short transition; coarse flat ground beyond it. */
 function groundAxis(length: number, per: number, denseMargin: number, margin: number): number[] {
@@ -63,21 +71,23 @@ function groundAxis(length: number, per: number, denseMargin: number, margin: nu
   ];
 }
 
-/** Fractional vertex index on a nonuniform axis, clamped to its actual mesh extent. */
+/**
+ * Fractional vertex index on a nonuniform axis, clamped to its actual mesh extent. Nearly every query is on the board,
+ * whose cells are all as wide as the middle one, so its cell is worked out from that width and only checked.
+ */
 function gridIndex(axis: readonly number[], value: number): number {
+  const last = axis.length - 1, mid = last >> 1, start = axis[mid]!;
   if (value <= axis[0]!) return 0;
-  if (value >= axis[axis.length - 1]!) return axis.length - 1;
-  let lo = 0, hi = axis.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >>> 1;
-    if (axis[mid]! <= value) lo = mid;
-    else hi = mid;
-  }
-  return lo + (value - axis[lo]!) / (axis[hi]! - axis[lo]!);
+  if (value >= axis[last]!) return last;
+  let lo = Math.max(0, Math.min(last - 1, mid + Math.floor((value - start) / (axis[mid + 1]! - start))));
+  while (axis[lo]! > value) lo--;
+  while (axis[lo + 1]! <= value) lo++;
+  return lo + (value - axis[lo]!) / (axis[lo + 1]! - axis[lo]!);
 }
 
 /**
- * GLSL-100: R owner, G opposing-edge bits (left/right/up/down), B owned coverage, A opaque. For a match of two colonies
+ * GLSL-100: R owner, G opposing-edge bits (left/right/up/down), B owned coverage, A depth inside the owner's land
+ * (OWNED_DEPTH_TILES). For a match of two colonies
  * the code is exactly the two-colony ground's; a four-colony match's also colours colonies 2 and 3.
  */
 const defs = (colonies: number) => /* glsl */ `
@@ -88,6 +98,7 @@ uniform sampler2D uTrail;
 uniform sampler2D uSoil;
 uniform sampler2D uWater;
 uniform sampler2D uFog;
+uniform sampler2D uDetail;
 ${WATER_GLSL}
 vec3 awColony(vec4 s) {
 ${colonies > 2 ? laterColonies("uC2", "uC3") : ""}  return mix(uC1, uC0 * 0.85, step(0.75, s.r));
@@ -167,7 +178,7 @@ export const CLEAR_RGB = [0x12 / 255, 0x17 / 255, 0x19 / 255] as const;
 
 // Fade gradually beyond the clear playable-edge step, not in a narrow strip at the mesh's far end.
 // The extended mesh ends outside the default/Whole board frame, where it matches the clear colour.
-const EMISSIVE = /* glsl */ `
+export const EMISSIVE = /* glsl */ `
 #ifdef AW_GROUND
 vec2 awEdgeUV = vec2(vPositionW.x, uMap.y - vPositionW.z) / uMap;
 vec2 awEdge = max(max(-awEdgeUV, awEdgeUV - 1.0), 0.0) * uMap;
@@ -177,22 +188,33 @@ if (uFogOn > 0.5 && awEdgeUV.x >= 0.0 && awEdgeUV.y >= 0.0 && awEdgeUV.x < 1.0 &
   float awUnseen = 1.0 - texture2D(uFog, (awFogCell + 0.5) / uMap).r;
   color.rgb = mix(color.rgb, vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}), ${FOG_ALPHA.toFixed(2)} * awUnseen);
 }
+// The bank beyond the playable rectangle: cut earth in faint layers, darkening with depth into the page background at its foot.
+if (max(awEdge.x, awEdge.y) > 0.0) {
+  float awDeep = clamp(-vPositionW.y / max(uDrop, 0.001), 0.0, 1.0);
+  float awLayers = 0.88 + 0.12 * sin(vPositionW.y * 22.0 / max(uDrop, 0.001) + 1.2 * sin(vPositionW.x * 0.13 + vPositionW.z * 0.09));
+  color.rgb = mix(color.rgb * awLayers * (1.0 - 0.45 * awDeep), vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}), smoothstep(0.5, 1.0, awDeep));
+}
 color.rgb = mix(color.rgb, vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}), smoothstep(${EDGE_FADE_START_TILES.toFixed(2)}, uMargin, max(awEdge.x, awEdge.y)));
 #endif
 `;
 
-class GroundPlugin extends MaterialPluginBase {
+export class GroundPlugin extends MaterialPluginBase {
   values = {
     blend: 0,
     time: 0,
+    glint: 1,
     trails: 1,
     front: 1,
     fog: 0,
   };
-  textures: { a: Texture; b: Texture; trail: Texture; soil: Texture; water: Texture; fog: Texture };
+  textures: { a: Texture; b: Texture; trail: Texture; soil: Texture; water: Texture; shore: Texture; fog: Texture; detail: Texture };
   map: [number, number];
   margin: number;
   soilMargin: number;
+  /** How far below the relief's datum the backdrop lies, in world units (OFFBOARD_DROP_TILES physical tiles). */
+  drop = 0;
+  /** The side, in tiles, of one repeat of the fine surface (ground-detail.ts). */
+  grain = DETAIL_TILES;
   /** The in-bounds mean soil colour, derived again whenever the soil is baked again (Ground.relook). */
   offboardSoil: readonly [number, number, number];
   /** The match's colony count, from its setup (Ground.update): 2, or 4 in a four-colony match. */
@@ -220,7 +242,7 @@ class GroundPlugin extends MaterialPluginBase {
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push("uA", "uB", "uTrail", "uSoil", "uWater", "uFog");
+    samplers.push("uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog", "uDetail");
   }
 
   override getUniforms() {
@@ -229,9 +251,12 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uMap", size: 2, type: "vec2" },
         { name: "uMargin", size: 1, type: "float" },
         { name: "uSoilMargin", size: 1, type: "float" },
+        { name: "uDrop", size: 1, type: "float" },
+        { name: "uGrain", size: 1, type: "float" },
         { name: "uBlend", size: 1, type: "float" },
         { name: "uTrails", size: 1, type: "float" },
         { name: "uTime", size: 1, type: "float" },
+        { name: "uGlint", size: 1, type: "float" },
         { name: "uFrontOn", size: 1, type: "float" },
         { name: "uFogOn", size: 1, type: "float" },
         { name: "uC0", size: 3, type: "vec3" },
@@ -241,8 +266,9 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uOffboardSoil", size: 3, type: "vec3" },
       ],
       fragment: `#ifdef AW_GROUND
-uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uBlend; uniform float uTrails; uniform float uTime;
+uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uDrop; uniform float uGrain; uniform float uBlend; uniform float uTrails; uniform float uTime;
 uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3; uniform vec3 uOffboardSoil;
+uniform float uGlint;
 #endif`,
     };
   }
@@ -252,9 +278,12 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
     ubo.updateFloat2("uMap", this.map[0], this.map[1], "");
     ubo.updateFloat("uMargin", this.margin);
     ubo.updateFloat("uSoilMargin", this.soilMargin);
+    ubo.updateFloat("uDrop", this.drop);
+    ubo.updateFloat("uGrain", this.grain);
     ubo.updateFloat("uBlend", v.blend);
     ubo.updateFloat("uTrails", v.trails);
     ubo.updateFloat("uTime", v.time);
+    ubo.updateFloat("uGlint", v.glint);
     ubo.updateFloat("uFogOn", v.fog);
     ubo.updateFloat("uFrontOn", v.front);
     ubo.updateFloat3("uC0", ...colonyRgb(0), "");
@@ -267,7 +296,9 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
     ubo.setTexture("uTrail", this.textures.trail);
     ubo.setTexture("uSoil", this.textures.soil);
     ubo.setTexture("uWater", this.textures.water);
+    ubo.setTexture("uShore", this.textures.shore);
     ubo.setTexture("uFog", this.textures.fog);
+    ubo.setTexture("uDetail", this.textures.detail);
   }
 
   override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
@@ -275,9 +306,9 @@ uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1
     const look = boardLook()?.board3d;
     const n = this.colonies, definitions = defs(n);
     if (look) {
-      return { CUSTOM_FRAGMENT_DEFINITIONS: look.ground("definitions", definitions, n), CUSTOM_FRAGMENT_UPDATE_DIFFUSE: look.ground("diffuse", diffuse(n), n), CUSTOM_FRAGMENT_BEFORE_FOG: look.ground("beforeFog", EMISSIVE, n) };
+      return { CUSTOM_FRAGMENT_DEFINITIONS: look.ground("definitions", definitions, n), CUSTOM_FRAGMENT_UPDATE_DIFFUSE: look.ground("diffuse", diffuse(n), n), CUSTOM_FRAGMENT_BEFORE_LIGHTS: DETAIL_GLSL, CUSTOM_FRAGMENT_BEFORE_FOG: look.ground("beforeFog", EMISSIVE, n) };
     }
-    return { CUSTOM_FRAGMENT_DEFINITIONS: definitions, CUSTOM_FRAGMENT_UPDATE_DIFFUSE: diffuse(n), CUSTOM_FRAGMENT_BEFORE_FOG: EMISSIVE };
+    return { CUSTOM_FRAGMENT_DEFINITIONS: definitions, CUSTOM_FRAGMENT_UPDATE_DIFFUSE: diffuse(n), CUSTOM_FRAGMENT_BEFORE_LIGHTS: DETAIL_GLSL, CUSTOM_FRAGMENT_BEFORE_FOG: EMISSIVE };
   }
 }
 
@@ -299,17 +330,33 @@ export function screenClip(vp: Matrix, viewport: Viewport): Clip {
 /** A nest mound as drawn: a half-ellipsoid centred at x, y (tiles) on base (world y), radius and height in world units. */
 export interface Mound { x: number; y: number; base: number; radius: number; height: number }
 
+/** Whether a mound lies within reach tiles of a tile point. Every ant asks this of every mound on every frame, so it takes no root. */
+function touches(m: Mound, tx: number, ty: number, reach: number): boolean {
+  const dx = tx - m.x, dy = ty - m.y, r = m.radius + reach;
+  return dx * dx + dy * dy < r * r;
+}
+
+/** The height at a tile point where the ground is y high, or a mound's surface there where it is higher, read reach tiles nearer its top. */
+function standOn(m: Mound, tx: number, ty: number, reach: number, y: number): number {
+  if (!touches(m, tx, ty, reach)) return y;
+  const dx = tx - m.x, dy = ty - m.y, d = Math.max(0, Math.sqrt(dx * dx + dy * dy) - reach) / m.radius;
+  return Math.max(y, m.base + m.height * Math.sqrt(1 - d * d));
+}
+
 export class Ground {
   readonly mesh: Mesh;
   readonly plugin: GroundPlugin;
   private dataA: Uint8Array;
   private dataB: Uint8Array;
+  /** Scratch for writeTerritory: each tile's depth inside its owner's land, in tiles. */
+  private depth: Float32Array;
   private trailData: Uint8Array;
   private texA: RawTexture;
   private texB: RawTexture;
   private trailTex: RawTexture;
   readonly water: WaterMask;
   private waterTex: RawTexture;
+  private shoreTex: RawTexture;
   private fogData: Uint8Array;
   private fogTex: RawTexture;
   private keyFog: object | null = null;
@@ -338,7 +385,12 @@ export class Ground {
   /** Bakes the soil again into its texture, with the board look current then. */
   private rebake: () => void;
   /** Each drawn nest mound (nests.ts), keyed per queen: centre in tiles, base height (world y), radius and height. */
-  private mounds = new Map<string, Mound>();
+  private readonly mounds = new Map<string, Mound>();
+  /** The same mounds in a row: every ant goes through them on every frame. */
+  private moundRow: Mound[] = [];
+  /** lieAt's vertices by reach, three numbers each (NaN until measured), and its answer. */
+  private readonly lies = new Map<number, Float32Array>();
+  private readonly lie = new Float64Array(3);
 
   constructor(scene: Scene, mapW: number, mapH: number, readonly physicalScale = 1) {
     this.mapW = mapW;
@@ -393,7 +445,8 @@ export class Ground {
     const renderHeight = (x: number, y: number): number => {
       const distance = Math.max(-x, x - mapW, -y, y - mapH, 0) / physicalScale;
       const t = Math.min(1, distance / OFFBOARD_FLATTEN_TILES);
-      return t === 1 ? 0 : heightAt(Math.max(0, Math.min(mapW, x)) / physicalScale, Math.max(0, Math.min(mapH, y)) / physicalScale) * physicalScale * (1 - t * t * (3 - 2 * t));
+      const fall = t * t * (3 - 2 * t), floor = -OFFBOARD_DROP_TILES * physicalScale;
+      return t === 1 ? floor : heightAt(Math.max(0, Math.min(mapW, x)) / physicalScale, Math.max(0, Math.min(mapH, y)) / physicalScale) * physicalScale * (1 - fall) + floor * fall;
     };
 
     // Mesh: a grid in world space (x = tile x, y up, z = mapH - tile y; Babylon is left-handed, so this keeps screen right = +x and up = +z looking down).
@@ -490,6 +543,7 @@ export class Ground {
 
     this.dataA = new Uint8Array(mapW * mapH * 4);
     this.dataB = new Uint8Array(mapW * mapH * 4);
+    this.depth = new Float32Array(mapW * mapH);
     this.trailData = new Uint8Array(mapW * TRAIL_RES * mapH * TRAIL_RES * 4);
     const mk = (d: Uint8Array, w: number, h: number) => {
       const t = RawTexture.CreateRGBATexture(d, w, h, scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
@@ -501,8 +555,14 @@ export class Ground {
     this.trailTex = mk(this.trailData, mapW * TRAIL_RES, mapH * TRAIL_RES);
     this.water = new WaterMask(mapW, mapH);
     this.waterTex = mk(this.water.data, mapW, mapH);
+    // All zero is a board with no water (shoreField); update measures the shore once the map is known.
+    this.shoreTex = mk(new Uint8Array(mapW * SHORE_RES * mapH * SHORE_RES * 4), mapW * SHORE_RES, mapH * SHORE_RES);
     this.fogData = new Uint8Array(mapW * mapH * 4);
     this.fogTex = mk(this.fogData, mapW, mapH);
+
+    const detail = groundDetail();
+    const detailTex = RawTexture.CreateRGBATexture(detail.data, detail.size, detail.size, scene, true, false, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+    detailTex.wrapU = detailTex.wrapV = Texture.WRAP_ADDRESSMODE;
 
     const mat = new StandardMaterial("ground", scene);
     mat.diffuseColor = new Color3(1, 1, 1);
@@ -510,7 +570,9 @@ export class Ground {
     // unchanged for ants/nests. Water shares this material, so loses this lobe too;
     // its animated diffuse colour remains in the ground plugin.
     mat.specularColor = new Color3(0, 0, 0);
-    this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, fog: this.fogTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
+    this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, shore: this.shoreTex, fog: this.fogTex, detail: detailTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
+    this.plugin.grain = DETAIL_TILES * physicalScale;
+    this.plugin.drop = OFFBOARD_DROP_TILES * physicalScale;
     this.mesh.material = mat;
     this.mesh.isPickable = false;
     this.mesh.freezeWorldMatrix();
@@ -527,8 +589,11 @@ export class Ground {
 
   /** Original ground height (world y), including its mirrored exterior query envelope. */
   heightAt(tx: number, ty: number): number {
-    const fx = gridIndex(this.xs, tx);
-    const fy = gridIndex(this.ys, ty);
+    return this.heightIn(gridIndex(this.xs, tx), gridIndex(this.ys, ty));
+  }
+
+  /** heightAt by fractional vertex index (gridIndex). */
+  private heightIn(fx: number, fy: number): number {
     const i = Math.min(this.gw - 2, Math.floor(fx));
     const j = Math.min(this.gh - 2, Math.floor(fy));
     const u = fx - i;
@@ -568,27 +633,86 @@ export class Ground {
   }
 
   /** Record (or move) a nest mound the ants stand on; nests.ts keeps it in step with the mound it draws. */
-  setMound(key: string, mound: Mound): void { this.mounds.set(key, mound); }
+  setMound(key: string, mound: Mound): void {
+    if (this.mounds.get(key) === mound) return;
+    this.mounds.set(key, mound);
+    this.moundRow = [...this.mounds.values()];
+  }
   /** Forget a mound that is no longer drawn. */
-  removeMound(key: string): void { this.mounds.delete(key); }
+  removeMound(key: string): void {
+    if (this.mounds.delete(key)) this.moundRow = [...this.mounds.values()];
+  }
 
   /**
    * The height (world y) a body standing at tx, ty is drawn at: the relief, or a nest mound's surface where it is higher.
    * reach is the body's half-extent in tiles: the mound is read at the body's edge nearest its top, so a body on a slope
-   * clears the mound everywhere, not just at its centre. Elsewhere this is exactly heightAt.
+   * clears the mound everywhere, not just at its centre. Elsewhere this is exactly relief,
+   * heightAt there, which a caller that has already read it passes.
    */
-  standAt(tx: number, ty: number, reach = 0): number {
-    let y = this.heightAt(tx, ty);
-    for (const m of this.mounds.values()) {
-      const d = Math.max(0, Math.hypot(tx - m.x, ty - m.y) - reach) / m.radius;
-      if (d < 1) y = Math.max(y, m.base + m.height * Math.sqrt(1 - d * d));
-    }
+  standAt(tx: number, ty: number, reach = 0, relief = this.heightAt(tx, ty)): number {
+    let y = relief;
+    for (const m of this.moundRow) y = standOn(m, tx, ty, reach, y);
     return y;
   }
 
   /**
+   * How a flat shape reach tiles either way lies on the ground at a tile point: a height clear of the bumps under it, and
+   * the rise per tile toward +x and toward -y. The relief never changes, so each vertex is measured once per reach, and
+   * between vertices the lie is bilinear, as heightAt is. Over a nest mound it is measured where it is instead. The next call
+   * overwrites the answer.
+   */
+  lieAt(tx: number, ty: number, reach: number): Float64Array {
+    const { lie, gw } = this, fx = gridIndex(this.xs, tx), fy = gridIndex(this.ys, ty);
+    let onMound = false, middle = 0, east = 0, west = 0, north = 0, south = 0;
+    for (const m of this.moundRow) {
+      if (!touches(m, tx, ty, reach)) continue;
+      if (!onMound) {
+        onMound = true;
+        middle = this.heightIn(fx, fy);
+        east = this.heightIn(gridIndex(this.xs, tx + reach), fy); west = this.heightIn(gridIndex(this.xs, tx - reach), fy);
+        north = this.heightIn(fx, gridIndex(this.ys, ty - reach)); south = this.heightIn(fx, gridIndex(this.ys, ty + reach));
+      }
+      middle = standOn(m, tx, ty, 0, middle);
+      east = standOn(m, tx + reach, ty, 0, east); west = standOn(m, tx - reach, ty, 0, west);
+      north = standOn(m, tx, ty - reach, 0, north); south = standOn(m, tx, ty + reach, 0, south);
+    }
+    if (onMound) { this.lay(reach, middle, east, west, north, south); return lie; }
+    const sheet = this.lies.get(reach) ?? this.newLies(reach);
+    const i = Math.min(gw - 2, Math.floor(fx)), j = Math.min(this.gh - 2, Math.floor(fy)), u = fx - i, v = fy - j;
+    const a = (j * gw + i) * 3, c = a + gw * 3, wa = (1 - u) * (1 - v), wb = u * (1 - v), wc = (1 - u) * v, wd = u * v;
+    if (Number.isNaN(sheet[a]! + sheet[a + 3]! + sheet[c]! + sheet[c + 3]!)) {
+      for (const [vx, vy] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]] as const) {
+        const x = this.xs[vx]!, y = this.ys[vy]!;
+        this.lay(reach, this.heightAt(x, y), this.heightAt(x + reach, y), this.heightAt(x - reach, y), this.heightAt(x, y - reach), this.heightAt(x, y + reach));
+        sheet.set(lie, (vy * gw + vx) * 3);
+      }
+    }
+    lie[0] = sheet[a]! * wa + sheet[a + 3]! * wb + sheet[c]! * wc + sheet[c + 3]! * wd;
+    lie[1] = sheet[a + 1]! * wa + sheet[a + 4]! * wb + sheet[c + 1]! * wc + sheet[c + 4]! * wd;
+    lie[2] = sheet[a + 2]! * wa + sheet[a + 5]! * wb + sheet[c + 2]! * wc + sheet[c + 5]! * wd;
+    return lie;
+  }
+
+  private newLies(reach: number): Float32Array {
+    // One reach per caste at the ants' drawn length, which changes only with the board's size on screen.
+    if (this.lies.size > 3) this.lies.clear();
+    const sheet = new Float32Array(this.gw * this.gh * 3).fill(NaN);
+    this.lies.set(reach, sheet);
+    return sheet;
+  }
+
+  /** lieAt's answer from the ground's height under the shape's middle and under each of its sides. */
+  private lay(reach: number, middle: number, east: number, west: number, north: number, south: number): void {
+    this.lie[0] = Math.max(middle, (east + west) / 2, (north + south) / 2);
+    this.lie[1] = (east - west) / (2 * reach);
+    this.lie[2] = (north - south) / (2 * reach);
+  }
+
+  /**
    * 3D-only tile data: the owner's level (COLONY_LEVEL), exact edge bits against any other colony's tiles, owned
-   * coverage, opaque alpha. Owners: 0 neutral, colony + 1.
+   * coverage, and in alpha the tile's depth inside its owner's land: the distance in tiles (two chamfer passes, a
+   * diagonal step counting root two) from its centre to the nearest tile of another owner or of none, up to
+   * OWNED_DEPTH_TILES; 0 on neutral ground. The board's own edge is not an end of the land. Owners: 0 neutral, colony + 1.
    */
   private writeTerritory(out: Uint8Array, owners: Uint8Array): void {
     const W = this.mapW;
@@ -608,21 +732,50 @@ export class Ground {
       out[i * 4] = owner === 0 ? NEUTRAL_LEVEL : COLONY_LEVEL[owner - 1]!;
       out[i * 4 + 1] = edges;
       out[i * 4 + 2] = owner === 0 ? 0 : 255;
-      out[i * 4 + 3] = 255;
+    }
+    const depth = this.depth;
+    const step = (i: number, j: number, cost: number) => Math.min(depth[i]!, (owners[j] === owners[i] ? depth[j]! : 0) + cost);
+    for (let i = 0; i < W * H; i++) {
+      const x = i % W;
+      depth[i] = owners[i] === 0 ? 0 : OWNED_DEPTH_TILES;
+      if (owners[i] === 0) continue;
+      if (x > 0) depth[i] = step(i, i - 1, 1);
+      if (i >= W) {
+        depth[i] = step(i, i - W, 1);
+        if (x > 0) depth[i] = step(i, i - W - 1, Math.SQRT2);
+        if (x + 1 < W) depth[i] = step(i, i - W + 1, Math.SQRT2);
+      }
+    }
+    for (let i = W * H - 1; i >= 0; i--) {
+      const x = i % W;
+      if (owners[i] !== 0) {
+        if (x + 1 < W) depth[i] = step(i, i + 1, 1);
+        if (i + W < W * H) {
+          depth[i] = step(i, i + W, 1);
+          if (x + 1 < W) depth[i] = step(i, i + W + 1, Math.SQRT2);
+          if (x > 0) depth[i] = step(i, i + W - 1, Math.SQRT2);
+        }
+      }
+      out[i * 4 + 3] = Math.round((255 * depth[i]!) / OWNED_DEPTH_TILES);
     }
   }
 
-  update(frame: Frame, timeMs: number): void {
+  /** tilePx at the camera target in CSS px, as the food takes it, so a sharper screen shows the same water. */
+  update(frame: Frame, timeMs: number, tilePx = Infinity): void {
     const v = this.plugin.values;
     v.blend = frame.blend;
     v.time = timeMs / 1000;
+    v.glint = Math.min(1, Math.max(0, (tilePx * this.physicalScale - GLINT_PX.none) / (GLINT_PX.full - GLINT_PX.none)));
     // The colony count is the setup's (2, or 4 in a four-colony match); a change builds the ground's shader again.
     const colonies = frame.board?.setup.queens.length;
     if (colonies !== undefined && colonies !== this.plugin.colonies) {
       this.plugin.colonies = colonies;
       this.mesh.material?.markAsDirty(Material.MiscDirtyFlag);
     }
-    if (this.water.update(frame.board?.setup.terrain)) this.waterTex.update(this.water.data);
+    if (this.water.update(frame.board?.setup.terrain)) {
+      this.waterTex.update(this.water.data);
+      this.shoreTex.update(shoreField(this.water));
+    }
     if (this.keyA !== frame.territoryA || this.keyB !== frame.territoryB) {
       this.writeTerritory(this.dataA, frame.territoryA);
       this.writeTerritory(this.dataB, frame.territoryB);

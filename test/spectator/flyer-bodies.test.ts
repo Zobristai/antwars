@@ -122,8 +122,8 @@ function drawn(name: string) {
   });
 }
 
-/** An instance's length along its own x, y and z axes. */
-const sizeOf = (m: readonly number[]) => [0, 4, 8].map((o) => Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!));
+/** An instance's lengths along its own x, y and z axes as seen from straight above: a shadow lies tilted with the ground. */
+const planOf = (m: readonly number[]) => [0, 4, 8].map((o) => Math.hypot(m[o]!, m[o + 2]!));
 /** The look whose wings a herd's own mesh has: spread, raised or folded, by their reach in ant lengths. */
 function wings(name: string): string {
   const at = mesh(name).getVerticesData("position")!, part = mesh(name).getVerticesData("aLeg")!;
@@ -165,9 +165,9 @@ function check(ants: Ants3D, frame: Frame): Set<Look> {
   airborne.forEach(([i, body], k) => {
     const shadow = shadows[k]!;
     expect(shadow.x).toBeCloseTo(frame.x[i]!, 4); expect(shadow.y).toBeCloseTo(frame.y[i]!, 4);
-    expect(shadow.lift).toBeCloseTo(0.03, 4);
+    expect(shadow.lift).toBeGreaterThan(0); expect(shadow.lift).toBeLessThan(AIR_LIFT_3D_TILES / 3);
     expect(turn(shadow.rotation, body.rotation)).toBeCloseTo(0, 5);
-    sizeOf(shadow.matrix).forEach((size, axis) => expect(size).toBeCloseTo(sizeOf(body.matrix)[axis]!, 5));
+    planOf(shadow.matrix).forEach((size, axis) => expect(size).toBeCloseTo(planOf(body.matrix)[axis]!, 5));
   });
   return looks;
 }
