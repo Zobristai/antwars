@@ -41,7 +41,7 @@ const HIP_Y = 0.17;
 /** Radians of leg swing either side of rest. */
 const SWING = 0.42;
 
-/** Eight flat-shaded triangles: enough facets for a green crumb at phone size, without
+/** Eight triangles shaded as one rounded seed: enough for a green crumb at phone size, without
  * the sphere builder's 144 triangles per crumb. Shared by piles and carried food. */
 export function buildCrumbGeometry(radius = 1, x = 0, y = 0): VertexData {
   const vertices = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]];
@@ -51,8 +51,9 @@ export function buildCrumbGeometry(radius = 1, x = 0, y = 0): VertexData {
     const v = vertices[index]!;
     indices.push(indices.length);
     positions.push(v[0]! * radius + x, v[1]! * radius + y, v[2]! * radius);
+    // Each corner's normal points straight out of it, so the eight faces shade as one rounded seed.
+    normals.push(v[0]!, v[1]!, v[2]!);
   }
-  VertexData.ComputeNormals(positions, indices, normals);
   const vd = new VertexData();
   vd.positions = positions; vd.indices = indices; vd.normals = normals;
   return vd;

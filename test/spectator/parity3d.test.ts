@@ -69,7 +69,7 @@ describe("3D economy from the streamed board", () => {
 });
 
 describe("3D parity geometry and reuse budgets", () => {
-  it("keeps both crumb batches at eight outward-facing, flat-shaded triangles with their original radius/offset", () => {
+  it("keeps both crumb batches at eight outward-facing triangles, shaded round, with their original radius/offset", () => {
     const food = new Food3D(scene, ground);
     new Ants3D(scene, ground, 0.5, COLONY_RGB);
     for (const [mesh, radius, cx, cy] of [[food.mesh, 1, 0, 0], [m("carried-food"), 0.16, 0.48, 0.24]] as const) {
