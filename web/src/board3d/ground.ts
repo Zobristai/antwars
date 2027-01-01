@@ -52,8 +52,13 @@ export const GLINT_PX = { none: 24, full: 56 } as const;
 /** Fixed outer subdivisions per side: extending the backdrop must not multiply the dense mesh/texture budget. */
 const OUTER_STEPS = 16;
 
-/** The exterior joins the edge continuously, then becomes a flat, featureless backdrop. */
+/** The exterior joins the edge continuously and, across this band, falls away to a flat, featureless backdrop. */
 export const OFFBOARD_FLATTEN_TILES = 2;
+/**
+ * The land is a raised piece of earth: across that band its surround falls this many physical tiles below the relief's
+ * datum, so the playable rectangle ends at a bank, and the flat backdrop lies at its foot.
+ */
+export const OFFBOARD_DROP_TILES = 4;
 
 /** Dense playable relief and its short transition; coarse flat ground beyond it. */
 function groundAxis(length: number, per: number, denseMargin: number, margin: number): number[] {
@@ -180,6 +185,12 @@ if (uFogOn > 0.5 && awEdgeUV.x >= 0.0 && awEdgeUV.y >= 0.0 && awEdgeUV.x < 1.0 &
   float awUnseen = 1.0 - texture2D(uFog, (awFogCell + 0.5) / uMap).r;
   color.rgb = mix(color.rgb, vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}), ${FOG_ALPHA.toFixed(2)} * awUnseen);
 }
+// The bank beyond the playable rectangle: cut earth in faint layers, darkening with depth into the page background at its foot.
+if (max(awEdge.x, awEdge.y) > 0.0) {
+  float awDeep = clamp(-vPositionW.y / max(uDrop, 0.001), 0.0, 1.0);
+  float awLayers = 0.88 + 0.12 * sin(vPositionW.y * 22.0 / max(uDrop, 0.001) + 1.2 * sin(vPositionW.x * 0.13 + vPositionW.z * 0.09));
+  color.rgb = mix(color.rgb * awLayers * (1.0 - 0.45 * awDeep), vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}), smoothstep(0.5, 1.0, awDeep));
+}
 color.rgb = mix(color.rgb, vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}), smoothstep(${EDGE_FADE_START_TILES.toFixed(2)}, uMargin, max(awEdge.x, awEdge.y)));
 #endif
 `;
@@ -197,6 +208,8 @@ class GroundPlugin extends MaterialPluginBase {
   map: [number, number];
   margin: number;
   soilMargin: number;
+  /** How far below the relief's datum the backdrop lies, in world units (OFFBOARD_DROP_TILES physical tiles). */
+  drop = 0;
   /** The in-bounds mean soil colour, derived again whenever the soil is baked again (Ground.relook). */
   offboardSoil: readonly [number, number, number];
   /** The match's colony count, from its setup (Ground.update): 2, or 4 in a four-colony match. */
@@ -233,6 +246,7 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uMap", size: 2, type: "vec2" },
         { name: "uMargin", size: 1, type: "float" },
         { name: "uSoilMargin", size: 1, type: "float" },
+        { name: "uDrop", size: 1, type: "float" },
         { name: "uBlend", size: 1, type: "float" },
         { name: "uTrails", size: 1, type: "float" },
         { name: "uTime", size: 1, type: "float" },
@@ -246,7 +260,7 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uOffboardSoil", size: 3, type: "vec3" },
       ],
       fragment: `#ifdef AW_GROUND
-uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uBlend; uniform float uTrails; uniform float uTime;
+uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uDrop; uniform float uBlend; uniform float uTrails; uniform float uTime;
 uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3; uniform vec3 uOffboardSoil;
 uniform float uGlint;
 #endif`,
@@ -258,6 +272,7 @@ uniform float uGlint;
     ubo.updateFloat2("uMap", this.map[0], this.map[1], "");
     ubo.updateFloat("uMargin", this.margin);
     ubo.updateFloat("uSoilMargin", this.soilMargin);
+    ubo.updateFloat("uDrop", this.drop);
     ubo.updateFloat("uBlend", v.blend);
     ubo.updateFloat("uTrails", v.trails);
     ubo.updateFloat("uTime", v.time);
@@ -404,7 +419,8 @@ export class Ground {
     const renderHeight = (x: number, y: number): number => {
       const distance = Math.max(-x, x - mapW, -y, y - mapH, 0) / physicalScale;
       const t = Math.min(1, distance / OFFBOARD_FLATTEN_TILES);
-      return t === 1 ? 0 : heightAt(Math.max(0, Math.min(mapW, x)) / physicalScale, Math.max(0, Math.min(mapH, y)) / physicalScale) * physicalScale * (1 - t * t * (3 - 2 * t));
+      const fall = t * t * (3 - 2 * t), floor = -OFFBOARD_DROP_TILES * physicalScale;
+      return t === 1 ? floor : heightAt(Math.max(0, Math.min(mapW, x)) / physicalScale, Math.max(0, Math.min(mapH, y)) / physicalScale) * physicalScale * (1 - fall) + floor * fall;
     };
 
     // Mesh: a grid in world space (x = tile x, y up, z = mapH - tile y; Babylon is left-handed, so this keeps screen right = +x and up = +z looking down).
@@ -525,6 +541,7 @@ export class Ground {
     // its animated diffuse colour remains in the ground plugin.
     mat.specularColor = new Color3(0, 0, 0);
     this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, shore: this.shoreTex, fog: this.fogTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
+    this.plugin.drop = OFFBOARD_DROP_TILES * physicalScale;
     this.mesh.material = mat;
     this.mesh.isPickable = false;
     this.mesh.freezeWorldMatrix();

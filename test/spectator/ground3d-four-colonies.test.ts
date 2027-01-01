@@ -178,10 +178,11 @@ describe("four colonies' 3D ground shader", () => {
     // Measured on the program branch before four colonies (f631c26d498dd0716b416193abb79ac93e2f6884), rated names.
     // The third hash was measured again when a comment in that code was reworded; its statements are unchanged.
     // The steppe look's first two were measured again when held land's wash took its depth from the land's edge, and all
-    // three when its water took its depth from the shore field and its sun after lighting.
+    // three when its water took its depth from the shore field and its sun after lighting. Both looks' third was measured
+    // again when the ground beyond the playable rectangle became a bank of earth.
     const before = {
-      plain: ["aefb0a4950297f153843c6b6182218dd11e05433666ba2d109cba617374c2ca9", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "31d9aa85af4170a532824e1580c8dcc2e24e56050ed2a5d62ad0c3e43fa1926e"],
-      steppe: ["10f529b320370e26fc7a602b96cad1179fad9adcab14180c398858a09e76a4b2", "7d8a4529dace928ad074790efb42333622170e24848a9889bd715e68436815b3", "37410c1179bc6a811d40b3f307ad5a64bb12f58bab6a8d418f321240a521a156"],
+      plain: ["aefb0a4950297f153843c6b6182218dd11e05433666ba2d109cba617374c2ca9", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "93e7f702d98e5667029cec8210014da4fd1f843df95bd3c54c1c9fcd84ad95f4"],
+      steppe: ["10f529b320370e26fc7a602b96cad1179fad9adcab14180c398858a09e76a4b2", "7d8a4529dace928ad074790efb42333622170e24848a9889bd715e68436815b3", "7c5707e4446d295dd76c97192abaea8450d48903f55b48a5d71718286f848afc"],
     };
     const hashes = () => {
       const code = ground.plugin.getCustomCode("fragment")!;

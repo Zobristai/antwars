@@ -12,7 +12,7 @@ import { referenceTile } from "../../src/sim/gridScale.ts";
 import { Frame, Playback } from "../../web/src/buffer.ts";
 import { Camera, fightLane, queensBox } from "../../web/src/camera.ts";
 import { boardBox, fitTilted, groundAt, project, viewPose } from "../../web/src/board3d/view.ts";
-import { COLONY_RGB, Ground, EDGE_FADE_START_TILES, OFFBOARD_BRIGHTNESS } from "../../web/src/board3d/ground.ts";
+import { COLONY_RGB, Ground, EDGE_FADE_START_TILES, OFFBOARD_BRIGHTNESS, OFFBOARD_DROP_TILES } from "../../web/src/board3d/ground.ts";
 import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { heightAt } from "../../web/src/board3d/noise.ts";
 import { foundingFrame, fitFoundingPose } from "../../web/src/board3d/queen-framing.ts";
@@ -417,7 +417,7 @@ describe.each(MAPS)("$name", (map) => {
     expect(ground.water.data.every((v) => v === 0)).toBe(true);
   });
 
-  it("flattens the exterior, keeps its step/fade, draws no ring actors/marks/labels and is not pickable", () => {
+  it("drops the exterior to its flat backdrop, keeps its step/fade, draws no ring actors/marks/labels and is not pickable", () => {
     const f = frameFor(map.id), { mapW: W, mapH: H } = f.board!.setup;
     const ground = new Ground(scene, W, H); ground.update(f, 0);
     // The whole ring adds precisely one non-pickable terrain mesh, never actor/label layers.
@@ -425,7 +425,7 @@ describe.each(MAPS)("$name", (map) => {
     for (const [x, y] of [[-2, 12], [W + 2, 12], [20, -2], [20, H + 2], [-2, -2], [W + 2, H + 2]]) {
       const hit = new Ray(new Vector3(x!, 10, H - y!), new Vector3(0, -1, 0)).intersectsMesh(ground.mesh);
       expect(hit.hit).toBe(true);
-      expect(hit.pickedPoint!.y).toBeCloseTo(0, 10);
+      expect(hit.pickedPoint!.y).toBeCloseTo(-OFFBOARD_DROP_TILES, 10);
       expect(onBoard(hit.pickedPoint!.x, H - hit.pickedPoint!.z, W, H)).toBe(false);
     }
     expect(ground.heightAt(12, 12)).toBeCloseTo(heightAt(12, 12), 6);

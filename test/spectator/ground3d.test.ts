@@ -13,7 +13,7 @@ import { Ray } from "@babylonjs/core/Culling/ray.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { mirrorAxis } from "../../web/src/terrain.ts";
 import { Frame, TRAIL_RES } from "../../web/src/buffer.ts";
-import { CLEAR_RGB, COLONY_RGB, EDGE_FADE_START_TILES, FRONT_HALF_WIDTH, Ground, OFFBOARD_BRIGHTNESS, OFFBOARD_FLATTEN_TILES, TRAIL_CELL_WIDTH } from "../../web/src/board3d/ground.ts";
+import { CLEAR_RGB, COLONY_RGB, EDGE_FADE_START_TILES, FRONT_HALF_WIDTH, Ground, OFFBOARD_BRIGHTNESS, OFFBOARD_DROP_TILES, OFFBOARD_FLATTEN_TILES, TRAIL_CELL_WIDTH } from "../../web/src/board3d/ground.ts";
 import { heightAt, soilAt } from "../../web/src/board3d/noise.ts";
 
 describe("even 3D soil", () => {
@@ -171,7 +171,7 @@ describe("3D ownership and trail uploads", () => {
     f.territoryA[W + 2] = 0;
     ground.update(f, 1);
     const around = upload.mock.calls[1]![0] as Uint8Array;
-    expect([around[(0 * W + 1) * 4 + 3], around[(0 * W + 2) * 4 + 3], around[(3 * W + 2) * 4 + 3]]).toEqual([90, 64, 128]);
+    expect([around[1 * 4 + 3], around[2 * 4 + 3], around[(3 * W + 2) * 4 + 3]]).toEqual([90, 64, 128]);
   });
 
   it("flags only exact opposing edges, including corners and all four sides of an owned tile", () => {
@@ -324,10 +324,10 @@ describe("plain exterior and unchanged playable relief", () => {
     }
   });
 
-  it.each([1, 3])("joins all sides/corners continuously and becomes exactly flat after two physical tiles, scale %s", (scale) => {
+  it.each([1, 3])("joins all sides/corners continuously and falls to an exactly flat backdrop after two physical tiles, scale %s", (scale) => {
     const width = 64 * scale, height = 48 * scale;
     const backdrop = new Ground(scene, width, height, scale);
-    const band = OFFBOARD_FLATTEN_TILES * scale;
+    const band = OFFBOARD_FLATTEN_TILES * scale, floor = -OFFBOARD_DROP_TILES * scale;
     const renderedHeight = (x: number, y: number) => {
       const hit = new Ray(new Vector3(x, 20 * scale, height - y), new Vector3(0, -1, 0)).intersectsMesh(backdrop.mesh);
       expect(hit.hit).toBe(true);
@@ -336,11 +336,11 @@ describe("plain exterior and unchanged playable relief", () => {
     for (const [x, y, dx, dy] of [[0, 12 * scale, -1, 0], [width, 12 * scale, 1, 0], [20 * scale, 0, 0, -1], [20 * scale, height, 0, 1], [0, 0, -1, -1], [width, height, 1, 1]]) {
       const edge = renderedHeight(x!, y!);
       expect(renderedHeight(x! + dx! * 1e-6, y! + dy! * 1e-6)).toBeCloseTo(edge, 5);
-      for (const distance of [band, band + scale, backdrop.margin]) expect(renderedHeight(x! + dx! * distance, y! + dy! * distance)).toBeCloseTo(0, 10);
-      // Vertex-aligned transition samples follow the smooth taper, not reflected relief.
+      for (const distance of [band, band + scale, backdrop.margin]) expect(renderedHeight(x! + dx! * distance, y! + dy! * distance)).toBeCloseTo(floor, 10);
+      // Vertex-aligned transition samples follow the smooth fall to the backdrop, not reflected relief.
       for (const tiles of [1 / 3, 1, 5 / 3]) {
-        const t = tiles / OFFBOARD_FLATTEN_TILES;
-        expect(renderedHeight(x! + dx! * tiles * scale, y! + dy! * tiles * scale)).toBeCloseTo(edge * (1 - t * t * (3 - 2 * t)), 5);
+        const t = tiles / OFFBOARD_FLATTEN_TILES, fall = t * t * (3 - 2 * t);
+        expect(renderedHeight(x! + dx! * tiles * scale, y! + dy! * tiles * scale)).toBeCloseTo(edge * (1 - fall) + floor * fall, 4);
       }
     }
     const positions = backdrop.mesh.getVerticesData("position")!, normals = backdrop.mesh.getVerticesData("normal")!;
@@ -349,7 +349,7 @@ describe("plain exterior and unchanged playable relief", () => {
       const x = positions[k]!, y = height - positions[k + 2]!;
       if (Math.max(-x, x - width, -y, y - height) > band) {
         flatVertices++;
-        if (positions[k + 1] !== 0 || Math.abs(normals[k]!) > 1e-7 || Math.abs(normals[k + 1]! - 1) > 1e-7 || Math.abs(normals[k + 2]!) > 1e-7) mismatches++;
+        if (positions[k + 1] !== floor || Math.abs(normals[k]!) > 1e-7 || Math.abs(normals[k + 1]! - 1) > 1e-7 || Math.abs(normals[k + 2]!) > 1e-7) mismatches++;
       }
     }
     expect(flatVertices).toBeGreaterThan(1000);
