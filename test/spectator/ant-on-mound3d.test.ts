@@ -73,6 +73,34 @@ function heights(name: string): number[] {
 const onMound: [number, number][] = [[16.5, 20.5], [17.5, 20.5], [16.5, 23.4], [19.6, 21.5], [16.5, 18.5], [17.4, 18.4]];
 const offMound: [number, number][] = [[4, 4], [30, 10], [10, 40]];
 
+describe("a nest on the board's edge", () => {
+  // Queens half a tile from the west side, and in the south-east corner.
+  const edge = [[0.5, 20.5], [MAP - 1, MAP - 0.5]].map(([x, y], colony) => ({ id: 0, colony, x: x! * SUB_TILE, y: y! * SUB_TILE, foundedTick: 0, lostTick: null, overrun: 0 })) as StreamQueen[];
+
+  it("is cut flush with the board's side: mound, soil, stones and entrance", () => {
+    const ground = new Ground(scene, MAP, MAP, SCALE);
+    const nests = new Nests(scene, ground, { queens: edge.map(q => [q.x, q.y]) }, L, COLONY_RGB);
+    nests.update(edge);
+    for (const colony of [0, 1]) for (const part of ["mound", "spoil", "rim", "entrance"]) {
+      const mesh = scene.getMeshByName(`${part}${colony}`) as Mesh, at = mesh.getVerticesData("position")!;
+      const xs = at.filter((_, i) => i % 3 === 0).map(x => x + mesh.position.x), zs = at.filter((_, i) => i % 3 === 2).map(z => z + mesh.position.z);
+      expect(Math.min(...xs, ...zs), `${part}${colony}`).toBeGreaterThan(-1e-4);
+      expect(Math.max(...xs, ...zs), `${part}${colony}`).toBeLessThan(MAP + 1e-4);
+    }
+    // The cut is closed by a wall down the board's side, from the mound's surface to under the relief.
+    const mound = scene.getMeshByName("mound0") as Mesh, at = mound.getVerticesData("position")!;
+    const side = at.filter((_, i) => i % 3 === 1 && Math.abs(at[i - 1]! + mound.position.x) < 1e-4);
+    expect(Math.max(...side) - Math.min(...side)).toBeGreaterThan(0.4 * SCALE);
+  });
+
+  it("keeps its whole ring of stones away from the edge", () => {
+    board();
+    const rim = scene.getMeshByName("rim0") as Mesh;
+    // 44 stones of 18 triangles each.
+    expect(rim.getTotalVertices()).toBe(44 * 6 * 9);
+  });
+});
+
 describe("3D ants on nest mounds", () => {
   it("draws workers and soldiers on a nest with their whole body on the mound's surface, and off a nest exactly as before", () => {
     const { ground, ants } = board();
