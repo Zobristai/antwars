@@ -41,6 +41,8 @@ describe("3D shadow casters", () => {
       expect(nests.casters.length).toBeGreaterThan(0);
       expect(list).not.toContain(ground.mesh);
       expect(ground.mesh.receiveShadows).toBe(true);
+      // The soft shadow under each of the four ants and two corpses needs no shadow map: every tier draws it.
+      expect(scene.getMeshByName("contact-shadows")).toMatchObject({ thinInstanceCount: 6 });
       const corpses = ants.meshes.filter((m) => m.name.startsWith("corpses"));
       expect(corpses).toHaveLength(2);
       for (const corpse of corpses) {

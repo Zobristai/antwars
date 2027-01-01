@@ -121,6 +121,19 @@ describe("3D ants on nest mounds", () => {
     expect(heights("ants1")[0]!).toBeGreaterThanOrEqual(footprintTop(ground, 36.5, 36.5, L * 0.55));
   });
 
+  it("lays a soft shadow on the surface under its middle and sides, on a mound, across two, at one's foot and on open ground", () => {
+    const { ground } = board(), reach = L / 2;
+    for (const [x, y] of [[36.5, 36], [16.5, 18.5], [18.1, 18.4], [39.9, 36.5], [40.1, 36.5], [6, 6]] as const) {
+      const at = (dx: number, dy: number) => ground.standAt(x + dx * reach, y + dy * reach);
+      const east = at(1, 0), west = at(-1, 0), north = at(0, -1), south = at(0, 1), [height, riseX, riseZ] = ground.lieAt(x, y, reach);
+      // Measured where it is over a mound, read between the relief's vertices elsewhere.
+      const digits = Math.hypot(x - 6, y - 6) < 1 ? 1 : 5;
+      expect(height).toBeCloseTo(Math.max(at(0, 0), (east + west) / 2, (north + south) / 2), digits);
+      expect(riseX).toBeCloseTo((east - west) / (2 * reach), digits);
+      expect(riseZ).toBeCloseTo((north - south) / (2 * reach), digits);
+    }
+  });
+
   it("leaves the mound meshes and the relief query unchanged", () => {
     const { ground, nests } = board();
     const mound = scene.getMeshByName("mound0") as Mesh;

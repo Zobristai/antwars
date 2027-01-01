@@ -71,17 +71,18 @@ function groundAxis(length: number, per: number, denseMargin: number, margin: nu
   ];
 }
 
-/** Fractional vertex index on a nonuniform axis, clamped to its actual mesh extent. */
+/**
+ * Fractional vertex index on a nonuniform axis, clamped to its actual mesh extent. Nearly every query is on the board,
+ * whose cells are all as wide as the middle one, so its cell is worked out from that width and only checked.
+ */
 function gridIndex(axis: readonly number[], value: number): number {
+  const last = axis.length - 1, mid = last >> 1, start = axis[mid]!;
   if (value <= axis[0]!) return 0;
-  if (value >= axis[axis.length - 1]!) return axis.length - 1;
-  let lo = 0, hi = axis.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >>> 1;
-    if (axis[mid]! <= value) lo = mid;
-    else hi = mid;
-  }
-  return lo + (value - axis[lo]!) / (axis[hi]! - axis[lo]!);
+  if (value >= axis[last]!) return last;
+  let lo = Math.max(0, Math.min(last - 1, mid + Math.floor((value - start) / (axis[mid + 1]! - start))));
+  while (axis[lo]! > value) lo--;
+  while (axis[lo + 1]! <= value) lo++;
+  return lo + (value - axis[lo]!) / (axis[lo + 1]! - axis[lo]!);
 }
 
 /**
@@ -329,6 +330,19 @@ export function screenClip(vp: Matrix, viewport: Viewport): Clip {
 /** A nest mound as drawn: a half-ellipsoid centred at x, y (tiles) on base (world y), radius and height in world units. */
 export interface Mound { x: number; y: number; base: number; radius: number; height: number }
 
+/** Whether a mound lies within reach tiles of a tile point. Every ant asks this of every mound on every frame, so it takes no root. */
+function touches(m: Mound, tx: number, ty: number, reach: number): boolean {
+  const dx = tx - m.x, dy = ty - m.y, r = m.radius + reach;
+  return dx * dx + dy * dy < r * r;
+}
+
+/** The height at a tile point where the ground is y high, or a mound's surface there where it is higher, read reach tiles nearer its top. */
+function standOn(m: Mound, tx: number, ty: number, reach: number, y: number): number {
+  if (!touches(m, tx, ty, reach)) return y;
+  const dx = tx - m.x, dy = ty - m.y, d = Math.max(0, Math.sqrt(dx * dx + dy * dy) - reach) / m.radius;
+  return Math.max(y, m.base + m.height * Math.sqrt(1 - d * d));
+}
+
 export class Ground {
   readonly mesh: Mesh;
   readonly plugin: GroundPlugin;
@@ -371,7 +385,12 @@ export class Ground {
   /** Bakes the soil again into its texture, with the board look current then. */
   private rebake: () => void;
   /** Each drawn nest mound (nests.ts), keyed per queen: centre in tiles, base height (world y), radius and height. */
-  private mounds = new Map<string, Mound>();
+  private readonly mounds = new Map<string, Mound>();
+  /** The same mounds in a row: every ant goes through them on every frame. */
+  private moundRow: Mound[] = [];
+  /** lieAt's vertices by reach, three numbers each (NaN until measured), and its answer. */
+  private readonly lies = new Map<number, Float32Array>();
+  private readonly lie = new Float64Array(3);
 
   constructor(scene: Scene, mapW: number, mapH: number, readonly physicalScale = 1) {
     this.mapW = mapW;
@@ -570,8 +589,11 @@ export class Ground {
 
   /** Original ground height (world y), including its mirrored exterior query envelope. */
   heightAt(tx: number, ty: number): number {
-    const fx = gridIndex(this.xs, tx);
-    const fy = gridIndex(this.ys, ty);
+    return this.heightIn(gridIndex(this.xs, tx), gridIndex(this.ys, ty));
+  }
+
+  /** heightAt by fractional vertex index (gridIndex). */
+  private heightIn(fx: number, fy: number): number {
     const i = Math.min(this.gw - 2, Math.floor(fx));
     const j = Math.min(this.gh - 2, Math.floor(fy));
     const u = fx - i;
@@ -611,22 +633,79 @@ export class Ground {
   }
 
   /** Record (or move) a nest mound the ants stand on; nests.ts keeps it in step with the mound it draws. */
-  setMound(key: string, mound: Mound): void { this.mounds.set(key, mound); }
+  setMound(key: string, mound: Mound): void {
+    if (this.mounds.get(key) === mound) return;
+    this.mounds.set(key, mound);
+    this.moundRow = [...this.mounds.values()];
+  }
   /** Forget a mound that is no longer drawn. */
-  removeMound(key: string): void { this.mounds.delete(key); }
+  removeMound(key: string): void {
+    if (this.mounds.delete(key)) this.moundRow = [...this.mounds.values()];
+  }
 
   /**
    * The height (world y) a body standing at tx, ty is drawn at: the relief, or a nest mound's surface where it is higher.
    * reach is the body's half-extent in tiles: the mound is read at the body's edge nearest its top, so a body on a slope
-   * clears the mound everywhere, not just at its centre. Elsewhere this is exactly heightAt.
+   * clears the mound everywhere, not just at its centre. Elsewhere this is exactly relief,
+   * heightAt there, which a caller that has already read it passes.
    */
-  standAt(tx: number, ty: number, reach = 0): number {
-    let y = this.heightAt(tx, ty);
-    for (const m of this.mounds.values()) {
-      const d = Math.max(0, Math.hypot(tx - m.x, ty - m.y) - reach) / m.radius;
-      if (d < 1) y = Math.max(y, m.base + m.height * Math.sqrt(1 - d * d));
-    }
+  standAt(tx: number, ty: number, reach = 0, relief = this.heightAt(tx, ty)): number {
+    let y = relief;
+    for (const m of this.moundRow) y = standOn(m, tx, ty, reach, y);
     return y;
+  }
+
+  /**
+   * How a flat shape reach tiles either way lies on the ground at a tile point: a height clear of the bumps under it, and
+   * the rise per tile toward +x and toward -y. The relief never changes, so each vertex is measured once per reach, and
+   * between vertices the lie is bilinear, as heightAt is. Over a nest mound it is measured where it is instead. The next call
+   * overwrites the answer.
+   */
+  lieAt(tx: number, ty: number, reach: number): Float64Array {
+    const { lie, gw } = this, fx = gridIndex(this.xs, tx), fy = gridIndex(this.ys, ty);
+    let onMound = false, middle = 0, east = 0, west = 0, north = 0, south = 0;
+    for (const m of this.moundRow) {
+      if (!touches(m, tx, ty, reach)) continue;
+      if (!onMound) {
+        onMound = true;
+        middle = this.heightIn(fx, fy);
+        east = this.heightIn(gridIndex(this.xs, tx + reach), fy); west = this.heightIn(gridIndex(this.xs, tx - reach), fy);
+        north = this.heightIn(fx, gridIndex(this.ys, ty - reach)); south = this.heightIn(fx, gridIndex(this.ys, ty + reach));
+      }
+      middle = standOn(m, tx, ty, 0, middle);
+      east = standOn(m, tx + reach, ty, 0, east); west = standOn(m, tx - reach, ty, 0, west);
+      north = standOn(m, tx, ty - reach, 0, north); south = standOn(m, tx, ty + reach, 0, south);
+    }
+    if (onMound) { this.lay(reach, middle, east, west, north, south); return lie; }
+    const sheet = this.lies.get(reach) ?? this.newLies(reach);
+    const i = Math.min(gw - 2, Math.floor(fx)), j = Math.min(this.gh - 2, Math.floor(fy)), u = fx - i, v = fy - j;
+    const a = (j * gw + i) * 3, c = a + gw * 3, wa = (1 - u) * (1 - v), wb = u * (1 - v), wc = (1 - u) * v, wd = u * v;
+    if (Number.isNaN(sheet[a]! + sheet[a + 3]! + sheet[c]! + sheet[c + 3]!)) {
+      for (const [vx, vy] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]] as const) {
+        const x = this.xs[vx]!, y = this.ys[vy]!;
+        this.lay(reach, this.heightAt(x, y), this.heightAt(x + reach, y), this.heightAt(x - reach, y), this.heightAt(x, y - reach), this.heightAt(x, y + reach));
+        sheet.set(lie, (vy * gw + vx) * 3);
+      }
+    }
+    lie[0] = sheet[a]! * wa + sheet[a + 3]! * wb + sheet[c]! * wc + sheet[c + 3]! * wd;
+    lie[1] = sheet[a + 1]! * wa + sheet[a + 4]! * wb + sheet[c + 1]! * wc + sheet[c + 4]! * wd;
+    lie[2] = sheet[a + 2]! * wa + sheet[a + 5]! * wb + sheet[c + 2]! * wc + sheet[c + 5]! * wd;
+    return lie;
+  }
+
+  private newLies(reach: number): Float32Array {
+    // One reach per caste at the ants' drawn length, which changes only with the board's size on screen.
+    if (this.lies.size > 3) this.lies.clear();
+    const sheet = new Float32Array(this.gw * this.gh * 3).fill(NaN);
+    this.lies.set(reach, sheet);
+    return sheet;
+  }
+
+  /** lieAt's answer from the ground's height under the shape's middle and under each of its sides. */
+  private lay(reach: number, middle: number, east: number, west: number, north: number, south: number): void {
+    this.lie[0] = Math.max(middle, (east + west) / 2, (north + south) / 2);
+    this.lie[1] = (east - west) / (2 * reach);
+    this.lie[2] = (north - south) / (2 * reach);
   }
 
   /**

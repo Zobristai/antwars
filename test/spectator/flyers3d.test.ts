@@ -81,6 +81,12 @@ function drawn(name: string): { x: number; lift: number; y: number }[] {
   });
 }
 
+/** A shadow's height above the ground at its middle: clear of it, and nowhere near a flyer's. */
+function expectOnGround(lift: number): void {
+  expect(lift).toBeGreaterThan(0);
+  expect(lift).toBeLessThan(AIR_LIFT_3D_TILES / 3);
+}
+
 /** What the herds should hold for these ants: count per herd, and every airborne one raised over a shadow. */
 function expectDrawn(ants: readonly { colony: number; state: State }[]): void {
   const want = new Map<string, number>(NAMES.map((n) => [n, 0]));
@@ -96,7 +102,9 @@ function expectDrawn(ants: readonly { colony: number; state: State }[]): void {
   }
   const airborne = ants.filter((a) => a.state === "flying" || a.state === "hovering").length;
   expect(mesh("flyer-shadows").thinInstanceCount).toBe(airborne);
-  for (const d of drawn("flyer-shadows")) expect(d.lift).toBeCloseTo(0.03, 4);
+  // Every other ant stands on the same soft shadow, which lies just clear of the ground.
+  expect(mesh("contact-shadows").thinInstanceCount).toBe(ants.length - airborne);
+  for (const d of [...drawn("flyer-shadows"), ...drawn("contact-shadows")]) expectOnGround(d.lift);
 }
 
 const expected = (tick: number, colony?: 0 | 1) =>
@@ -206,7 +214,7 @@ describe("3D flyer bodies", () => {
       for (const [name, beats] of [["flyers-flying1", flight], ["flyers-hovering1", hover]] as const) {
         beats.add(mesh(name).getVertexBuffer("aWing")!.getFloatData(1)![0]!);
       }
-      for (const d of drawn("flyer-shadows")) expect(d.lift).toBeCloseTo(0.03, 4);
+      for (const d of drawn("flyer-shadows")) expectOnGround(d.lift);
     }
     expect(flight.size).toBe(3); expect(hover.size).toBe(2);
   });
