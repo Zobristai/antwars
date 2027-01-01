@@ -780,7 +780,7 @@ export async function start3d(client: Client3d): Promise<void> {
     nests.update(shown.board ? streamQueens(shown.board) : []);
     while (nestCasters < nests.casters.length) shadows.addShadowCaster(nests.casters[nestCasters++]!, false);
     food.update(shown, tilePx);
-    battles.update(shown, tilePx);
+    battles.update(shown, tilePx, ants.lengthTiles);
     markers.update(shown, toScreenRef);
     // The queen bite cues are placed first, clear of the panels, and reserved: the marks' labels and badges keep clear of them.
     const placementView = `${viewKey()}:${overlaysOn}`;

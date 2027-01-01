@@ -4,7 +4,9 @@
  * lifecycle and layer state here; the capture host's WebGL stills prove shader compilation and pixels.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Frame } from "../../web/src/buffer.ts";
@@ -164,6 +166,21 @@ describe("3D ant herds and squad rings", () => {
 });
 
 describe("3D bounded head-contact cues", () => {
+  it("shows one glint a fighting pair, midway between the two, only while their chomp lands", () => {
+    const battles = new Battles3D(scene, ground);
+    scene.activeCamera = new FreeCamera("eye", new Vector3(2, 9, 2), scene);
+    const shown = (frame: Frame) => { battles.update(frame); return mesh("fight-glints").thinInstanceCount; };
+    // The jaws close at 125 ms into each chomp and let go at BITE_CONTACT_END_MS.
+    expect([0, 124, 125, BITE_CONTACT_END_MS - 1, BITE_CONTACT_END_MS, BITE_MS - 1].map(age => shown(fightFrame(1, age)))).toEqual([0, 0, 1, 1, 0, 0]);
+    expect(shown(fightFrame(3))).toBe(3);
+    const at = mesh("fight-glints")._thinInstanceDataStorage.matrixData!;
+    expect([at[12], at[14]]).toEqual([2, 4.5]);
+    // None for a pair the stream no longer has fighting, one that has moved apart, or one whose ant is gone.
+    const idle = fightFrame(1); idle.engagements = [];
+    const apart = fightFrame(1); apart.y[1] = 7;
+    const gone = fightFrame(1); gone.count = 1;
+    expect([idle, apart, gone].map(shown)).toEqual([0, 0, 0]);
+  });
   it("uploads one non-additive tiny contact spark, disables it outside contact, and keeps source meshes off", () => {
     const battles = new Battles3D(scene, ground);
     battles.update(fightFrame(1));
