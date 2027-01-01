@@ -37,7 +37,7 @@ describe("the page's colony colours", () => {
     const team = ([0, 1, 1, 0, 0, 1, 0, 1] as const).map(colony => ({ colony }));
     expect(team.map((a, i) => agentShade(a.colony, i, team))).toEqual(team.map(a => (a.colony === 0 ? 0xffb000 : 0x00c2ff)));
     // The steppe look's shader text in the rated colours.
-    expect(sha(STEPPE_LOOK.board3d.ground("definitions", ""))).toBe("357d1c17944931576c7647706670ecbed1f189dcb1b62acf90cfc1731c301cb6");
+    expect(sha(STEPPE_LOOK.board3d.ground("definitions", ""))).toBe("0bdee51dcb62c3020849ac4d5becb44de6c0cc7b5fe98df96e7f0861ccf54b18");
   });
 
   it("follow a drawn pair: each colony its name's colour for every one of its agents, its wash, and the page's colony CSS colours", () => {

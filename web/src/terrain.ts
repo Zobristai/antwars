@@ -99,11 +99,13 @@ export function shoreField(water: WaterMask): Uint8Array {
     far[i] = here ? Math.min(SHORE_FAR, tiles) : 0;
     out[i * 4 + 3] = 255;
   }
-  for (const stride of [1, W, 1, W]) {
+  // Along each row, then each column, twice; past its own end a line goes on as the texel being softened.
+  for (const [stride, length] of [[1, W], [W, H], [1, W], [W, H]] as const) {
     const soft = new Float32Array(W * H);
     for (let i = 0; i < far.length; i++) {
+      const at = Math.floor(i / stride) % length;
       let sum = 0;
-      for (let k = -2; k <= 2; k++) sum += far[i + k * stride] ?? far[i]!;
+      for (let k = -2; k <= 2; k++) sum += at + k >= 0 && at + k < length ? far[i + k * stride]! : far[i]!;
       soft[i] = sum / 5;
     }
     far = soft;

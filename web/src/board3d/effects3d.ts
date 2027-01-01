@@ -197,9 +197,9 @@ export class Battles3D {
 
   /**
    * While a chomp lands (the ants' drawn chomps, on the playback clock): one glint for every pair the stream has fighting
-   * on the ground this frame (Frame.engagements, as the ants' own bites take them: both on the frame and still within
-   * reach, or the tick of the killing bite), over the point midway between the two. An air fight has its ring instead.
-   * Returns how many it placed.
+   * on the ground this frame (Frame.engagements, both ants on the frame and still within reach), over the point midway
+   * between the two. A killing bite has none: its victim has left the frame. Nor does an ant biting a queen, which bites
+   * no ant (bite.ts Bites), unless the other ant bites it. An air fight has its ring instead. Returns how many it placed.
    */
   private glint(frame: Frame, air: ReadonlyMap<string, AirFight>, antLength: number): number {
     const age = ((frame.renderMs % BITE_MS) + BITE_MS) % BITE_MS;
@@ -208,14 +208,14 @@ export class Battles3D {
     if (!view) return 0;
     const index = new Map<number, number>();
     for (let i = 0; i < frame.count; i++) index.set(frame.id[i]!, i);
+    const atQueen = new Set(frame.queenPulse.flatMap((q) => q.biters));
     const reach = gridScale(frame.board?.setup ?? {}), seen = new Set<string>(), bite = Math.floor(frame.renderMs / BITE_MS);
     this.glints.ensure(frame.engagements.length);
     let n = 0;
     for (const p of frame.engagements) {
       const i = index.get(p.a), j = index.get(p.b);
-      if (i === undefined || j === undefined || i === j) continue;
-      if (p.terminalTick !== undefined ? p.terminalTick !== frame.tick
-        : !adjacentWithSlack(frame.x[i]! * SUB_TILE, frame.y[i]! * SUB_TILE, frame.x[j]! * SUB_TILE, frame.y[j]! * SUB_TILE, reach)) continue;
+      if (i === undefined || j === undefined || i === j || atQueen.has(p.a)) continue;
+      if (!adjacentWithSlack(frame.x[i]! * SUB_TILE, frame.y[i]! * SUB_TILE, frame.x[j]! * SUB_TILE, frame.y[j]! * SUB_TILE, reach)) continue;
       const key = fightPairKey(p.a, p.b);
       if (seen.has(key) || air.has(key)) continue;
       seen.add(key);

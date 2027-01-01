@@ -180,6 +180,25 @@ describe("3D bounded head-contact cues", () => {
     const apart = fightFrame(1); apart.y[1] = 7;
     const gone = fightFrame(1); gone.count = 1;
     expect([idle, apart, gone].map(shown)).toEqual([0, 0, 0]);
+    // Nor for a killing bite: the ant it killed has left the frame.
+    const killed = fightFrame(1); killed.count = 1;
+    killed.engagements = [{ a: 1, b: 2, tick: 1, terminalTick: killed.tick }];
+    expect(shown(killed)).toBe(0);
+  });
+  it("shows no glint for an ant biting a queen, unless the other ant is biting it", () => {
+    const battles = new Battles3D(scene, ground);
+    scene.activeCamera = new FreeCamera("eye", new Vector3(2, 9, 2), scene);
+    const shown = (biters: number[], engagements?: Frame["engagements"]) => {
+      const frame = fightFrame(1);
+      if (engagements) frame.engagements = engagements;
+      frame.queenPulse = [{ colony: 1, queenId: 1, x: 2, y: 2, biters, counts: [1, 0], target: null, chip: 0 }];
+      battles.update(frame);
+      return mesh("fight-glints").thinInstanceCount;
+    };
+    const oneWay = [{ a: 1, b: 2, tick: 1 }];
+    expect([shown([], oneWay), shown([1], oneWay), shown([2], oneWay)]).toEqual([1, 0, 1]);
+    // Each bites the other: the pair keeps its one glint until both are at a queen.
+    expect([shown([1]), shown([2]), shown([1, 2])]).toEqual([1, 1, 0]);
   });
   it("uploads one non-additive tiny contact spark, disables it outside contact, and keeps source meshes off", () => {
     const battles = new Battles3D(scene, ground);

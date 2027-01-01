@@ -110,7 +110,7 @@ vec3 d1Water(vec2 tile, vec3 bed, vec3 view, float time, float px, out vec3 glin
   // A low eye sees more sky in the surface.
   col = mix(col, vec3(0.50, 0.63, 0.70), 0.55 * pow(1.0 - clamp(view.y, 0.0, 1.0), 3.0));
   // The bank toward the sun stands above the water and shades it.
-  float shade = smoothstep(0.3, -0.4, d1Shore(tile - vec2(0.92, 0.40) * 0.7).x);
+  float shade = 1.0 - smoothstep(-0.4, 0.3, d1Shore(tile - vec2(0.92, 0.40) * 0.7).x);
   col *= 1.0 - 0.34 * shade;
   // The sun, from the key light's quarter but higher, on the faces turned to it.
   vec3 normal = normalize(vec3(-slope.x, 2.3, slope.y));

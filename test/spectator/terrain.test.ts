@@ -17,7 +17,7 @@ import { Ants3D } from "../../web/src/board3d/ants3d.ts";
 import { heightAt } from "../../web/src/board3d/noise.ts";
 import { foundingFrame, fitFoundingPose } from "../../web/src/board3d/queen-framing.ts";
 import { Words } from "../../web/src/words.ts";
-import { WaterMask, mirrorAxis, onBoard } from "../../web/src/terrain.ts";
+import { SHORE_RES, WaterMask, mirrorAxis, onBoard, shoreField } from "../../web/src/terrain.ts";
 import { CAPTURE_ATTEMPTS, alternateTerrainTick, assertTerrainScene, auditCaptureErrors, boardEdgeTiles, defaultMarginCoverage, edgeStepCheck, judgeRenderedPair, marginPairProblems, offboardScreenProbes, retryBlankCapture, selectRenderedPair, spreadQueenFixture, terrainCaptureKey, terrainEvidenceStatus, terrainFixture, type CaptureResult } from "../../web/capture/terrain.ts";
 
 import { BlankPrimaryBoardError, settle3DBoard } from "../../web/capture/colony-scale.ts";
@@ -45,6 +45,20 @@ it("reflects continuous coordinates at all sides/corners, repeating without wrap
   }
   for (const [x, y] of [[-0.01, 0], [64, 20], [10, 48], [NaN, 1], [1, Infinity]]) expect(onBoard(x!, y!, 64, 48)).toBe(false);
   expect(onBoard(0, 0, 64, 48)).toBe(true);
+});
+
+it.each([{ side: "left", x: 0 }, { side: "right", x: 6 }])("keeps water at the $side side deepest at that side, and off the other side", ({ x }) => {
+  const water = new WaterMask(8, 6), width = water.width * SHORE_RES;
+  water.update({ mapId: "side", mapName: "Side", water: [[x, 0, 2, 6]] });
+  const field = shoreField(water);
+  for (let row = 0; row < water.height * SHORE_RES; row++) {
+    // Each texel's softened depth, from the water's side of the board to the other.
+    const depths = Array.from({ length: width }, (_, i) => field[(row * width + i) * 4 + 1]!);
+    if (x > 0) depths.reverse();
+    expect(depths).toEqual([...depths].sort((a, b) => b - a));
+    expect(depths[0]).toBeGreaterThan(depths[1]!);
+    expect(depths.at(-1)).toBe(0);
+  }
 });
 
 it("builds live-layout fixtures from actual no-input simulation steps, never joining agents or inventing a late snapshot", () => {

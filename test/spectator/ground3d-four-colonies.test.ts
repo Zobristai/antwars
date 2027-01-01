@@ -179,10 +179,11 @@ describe("four colonies' 3D ground shader", () => {
     // The third hash was measured again when a comment in that code was reworded; its statements are unchanged.
     // The steppe look's first two were measured again when held land's wash took its depth from the land's edge, and all
     // three when its water took its depth from the shore field and its sun after lighting. Both looks' third was measured
-    // again when the ground beyond the playable rectangle became a bank of earth.
+    // again when the ground beyond the playable rectangle became a bank of earth. The steppe look's first was measured
+    // again when the bank's shade on the water was written with its smoothstep bounds in ascending order.
     const before = {
       plain: ["851beecb3236490898b3a21e1d2383ebf8e5da14c22b3b4bd45cba46039c56b1", "4d897cbde08aa47a83c970e04806c7284e6227870c42b8abde75864b84598c59", "93e7f702d98e5667029cec8210014da4fd1f843df95bd3c54c1c9fcd84ad95f4"],
-      steppe: ["808e7f97e651440f1e9f251da4e32b2c4651f1b0e23ce37fedc207f5ce360506", "7d8a4529dace928ad074790efb42333622170e24848a9889bd715e68436815b3", "7c5707e4446d295dd76c97192abaea8450d48903f55b48a5d71718286f848afc"],
+      steppe: ["a80ea85b4877a14a51cffad567494fa36e74ebb6fabec8efb47581f2392593f0", "7d8a4529dace928ad074790efb42333622170e24848a9889bd715e68436815b3", "7c5707e4446d295dd76c97192abaea8450d48903f55b48a5d71718286f848afc"],
     };
     const hashes = () => {
       const code = ground.plugin.getCustomCode("fragment")!;
