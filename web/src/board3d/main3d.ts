@@ -63,6 +63,7 @@ import { boardLook, type BoardLook } from "../board-look.ts";
 import { Ants3D } from "./ants3d.ts";
 import { Battles3D } from "./effects3d.ts";
 import { Food3D } from "./food3d.ts";
+import { Grass3D } from "./grass.ts";
 import { Rocks3D } from "./rocks.ts";
 import { StartBoxes3D, phoneOpeningOutline } from "./start-boxes.ts";
 import { BoardMarkers3D, type ScreenPoint } from "./markers3d.ts";
@@ -291,6 +292,7 @@ export async function start3d(client: Client3d): Promise<void> {
   const ants = new Ants3D(scene, ground, antScale(), colours);
   const battles = new Battles3D(scene, ground);
   const food = new Food3D(scene, ground);
+  const grass = new Grass3D(scene, ground);
   const rocks = new Rocks3D(scene, ground);
   const startBoxes = new StartBoxes3D(scene, ground, colours);
   const nests = new Nests(scene, ground, setup, ants.lengthTiles, colours);
@@ -311,7 +313,7 @@ export async function start3d(client: Client3d): Promise<void> {
   const shadows = new ShadowGenerator(2048, key);
   shadows.usePercentageCloserFiltering = true;
   shadows.darkness = 0.12;
-  for (const m of [...ants.casters, ...nests.casters]) shadows.addShadowCaster(m, false);
+  for (const m of [...ants.casters, ...nests.casters, grass.mesh]) shadows.addShadowCaster(m, false);
   // Ants shade one another, so a swarm has depth instead of reading as one flat patch.
   for (const m of ants.meshes) m.receiveShadows = true;
   let nestCasters = nests.casters.length;
@@ -440,6 +442,8 @@ export async function start3d(client: Client3d): Promise<void> {
     shadows.mapSize = t.shadowMap;
     shadows.filteringQuality = quality.tier === 0 ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_MEDIUM;
     key.shadowEnabled = t.shadows;
+    // Grass is scenery: the tiers that drop the shadows drop it too.
+    grass.on = t.shadows;
     scaleEngine();
   };
   applyTier();
@@ -790,6 +794,7 @@ export async function start3d(client: Client3d): Promise<void> {
     nests.update(shown.board ? streamQueens(shown.board) : []);
     while (nestCasters < nests.casters.length) shadows.addShadowCaster(nests.casters[nestCasters++]!, false);
     food.update(shown, tilePx);
+    grass.update(shown, tilePx);
     battles.update(shown, tilePx, ants.lengthTiles);
     markers.update(shown, toScreenRef);
     // The queen bite cues are placed first, clear of the panels, and reserved: the marks' labels and badges keep clear of them.

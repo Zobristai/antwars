@@ -58,9 +58,9 @@ describe("3D shadow casters", () => {
     }
   });
 
-  it("wires only live ants and nests and leaves geometry independent of applyTier", () => {
+  it("wires only live ants, nests and grass and leaves geometry independent of applyTier", () => {
     const source = readFileSync("web/src/board3d/main3d.ts", "utf8");
-    expect(source).toContain("for (const m of [...ants.casters, ...nests.casters]) shadows.addShadowCaster(m, false)");
+    expect(source).toContain("for (const m of [...ants.casters, ...nests.casters, grass.mesh]) shadows.addShadowCaster(m, false)");
     expect(source).toContain("while (nestCasters < nests.casters.length) shadows.addShadowCaster(nests.casters[nestCasters++]!, false)");
     const applyTier = source.slice(source.indexOf("const applyTier ="), source.indexOf("  applyTier();"));
     expect(applyTier).not.toContain("ants.");

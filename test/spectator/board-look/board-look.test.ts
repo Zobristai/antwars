@@ -14,6 +14,7 @@ const LOOK: BoardLook = {
   board3d: {
     soil: (_x, _y, out) => { out[0] = 1; out[1] = 0; out[2] = 0; },
     ground: (point, current) => `${current}/* look ${point} */`,
+    grass: () => 0,
     rock: [1, 1, 1],
     light: { direction: [0, -1, 0], key: [1, 1, 1], keyIntensity: 1, fill: [1, 1, 1], fillGround: [0, 0, 0], fillIntensity: 1, shadowDarkness: 0.5, contrast: 1, saturation: 0, vignetteWeight: 1 },
   },

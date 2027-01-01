@@ -14,6 +14,8 @@ export interface BoardLook3d {
    * colony count (2 when omitted, or 4).
    */
   readonly ground: (point: "definitions" | "diffuse" | "beforeFog", current: string, colonies?: number) => string;
+  /** How much of the ground at physical tile (x, y) is grass, 0 to 1: where the board stands its tufts (board3d/grass.ts). */
+  readonly grass: (x: number, y: number) => number;
   /** The boulders' colour; under a look they also cast shadows. */
   readonly rock: Rgb;
   /** The key and fill lights, the shadows' darkness and the image pass's contrast, saturation and vignette (board3d/main3d.ts). */

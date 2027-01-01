@@ -178,7 +178,7 @@ export const CLEAR_RGB = [0x12 / 255, 0x17 / 255, 0x19 / 255] as const;
 
 // Fade gradually beyond the clear playable-edge step, not in a narrow strip at the mesh's far end.
 // The extended mesh ends outside the default/Whole board frame, where it matches the clear colour.
-const EMISSIVE = /* glsl */ `
+export const EMISSIVE = /* glsl */ `
 #ifdef AW_GROUND
 vec2 awEdgeUV = vec2(vPositionW.x, uMap.y - vPositionW.z) / uMap;
 vec2 awEdge = max(max(-awEdgeUV, awEdgeUV - 1.0), 0.0) * uMap;
@@ -198,7 +198,7 @@ color.rgb = mix(color.rgb, vec3(${CLEAR_RGB.map((c) => c.toFixed(6)).join(", ")}
 #endif
 `;
 
-class GroundPlugin extends MaterialPluginBase {
+export class GroundPlugin extends MaterialPluginBase {
   values = {
     blend: 0,
     time: 0,

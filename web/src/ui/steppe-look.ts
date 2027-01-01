@@ -48,11 +48,16 @@ export function specks(x: number, y: number, freq: number, density: number, salt
   return m;
 }
 
-/** The steppe's colour at physical tile (x, y), without relief shading (the board lights its own relief). */
-export function steppe(x: number, y: number, out: number[]): void {
+/** How much of the steppe at physical tile (x, y) is dry grass, 0 to 1. */
+export function grassAt(x: number, y: number): number {
   const broad = fbm(x * 0.05 + 2.3, y * 0.05 + 7.1, 4);
   const detail = vnoise(x * 0.37 + 5.1, y * 0.37 + 1.3);
-  const grass = smoothstep(0.5, 0.6, broad + (detail - 0.5) * 0.24);
+  return smoothstep(0.5, 0.6, broad + (detail - 0.5) * 0.24);
+}
+
+/** The steppe's colour at physical tile (x, y), without relief shading (the board lights its own relief). */
+export function steppe(x: number, y: number, out: number[]): void {
+  const grass = grassAt(x, y);
   const gravel = smoothstep(0.66, 0.76, fbm(x * 0.09 + 9.2, y * 0.09 + 3.4, 3)) * (1 - grass);
   const tone = smoothstep(0.25, 0.8, vnoise(x * 0.21 + 1.1, y * 0.21 + 6.6));
   const straw = vnoise(x * 0.8 + 3.3, y * 0.8 + 2.2);
@@ -200,6 +205,7 @@ export const STEPPE_LOOK: BoardLook = {
     ground: (point, current, colonies = 2) => point === "definitions" ? current + definitions3d(colonies) : point === "diffuse" ? diffuse3d(colonies)
       // The sun on the water, before the fog of a colony's view covers it.
       : current.replace("#ifdef AW_GROUND\n", "#ifdef AW_GROUND\ncolor.rgb += awGlint;\n"),
+    grass: grassAt,
     rock: [0.56, 0.53, 0.48],
     // Low sun from the same quarter as the plain board's key, warm where it lands, with the sky's blue left in the shade.
     light: {
