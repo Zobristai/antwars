@@ -37,6 +37,7 @@ describe("board look", () => {
     expect(ground.plugin.getCustomCode("fragment")).toEqual({
       CUSTOM_FRAGMENT_DEFINITIONS: `${current.CUSTOM_FRAGMENT_DEFINITIONS}/* look definitions */`,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `${current.CUSTOM_FRAGMENT_UPDATE_DIFFUSE}/* look diffuse */`,
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: current.CUSTOM_FRAGMENT_BEFORE_LIGHTS,
       CUSTOM_FRAGMENT_BEFORE_FOG: `${current.CUSTOM_FRAGMENT_BEFORE_FOG}/* look beforeFog */`,
     });
     setBoardLook(null);

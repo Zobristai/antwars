@@ -27,6 +27,7 @@ import { TRAIL_RES, trailTexels, type Frame } from "../buffer.ts";
 import { FOG_ALPHA } from "../team-view.ts";
 import { boardLook } from "../board-look.ts";
 import { colonyRgb } from "../colony-palette.ts";
+import { DETAIL_GLSL, DETAIL_TILES, groundDetail } from "./ground-detail.ts";
 import { heightAt, soilAt } from "./noise.ts";
 import { COLONY_LEVEL, NEUTRAL_LEVEL, OWNED_DEPTH_TILES, laterColonies } from "./owner-levels.ts";
 import { SHORE_RES, WATER_GLSL, WaterMask, mirrorAxis, shoreField } from "../terrain.ts";
@@ -96,6 +97,7 @@ uniform sampler2D uTrail;
 uniform sampler2D uSoil;
 uniform sampler2D uWater;
 uniform sampler2D uFog;
+uniform sampler2D uDetail;
 ${WATER_GLSL}
 vec3 awColony(vec4 s) {
 ${colonies > 2 ? laterColonies("uC2", "uC3") : ""}  return mix(uC1, uC0 * 0.85, step(0.75, s.r));
@@ -204,12 +206,14 @@ class GroundPlugin extends MaterialPluginBase {
     front: 1,
     fog: 0,
   };
-  textures: { a: Texture; b: Texture; trail: Texture; soil: Texture; water: Texture; shore: Texture; fog: Texture };
+  textures: { a: Texture; b: Texture; trail: Texture; soil: Texture; water: Texture; shore: Texture; fog: Texture; detail: Texture };
   map: [number, number];
   margin: number;
   soilMargin: number;
   /** How far below the relief's datum the backdrop lies, in world units (OFFBOARD_DROP_TILES physical tiles). */
   drop = 0;
+  /** The side, in tiles, of one repeat of the fine surface (ground-detail.ts). */
+  grain = DETAIL_TILES;
   /** The in-bounds mean soil colour, derived again whenever the soil is baked again (Ground.relook). */
   offboardSoil: readonly [number, number, number];
   /** The match's colony count, from its setup (Ground.update): 2, or 4 in a four-colony match. */
@@ -237,7 +241,7 @@ class GroundPlugin extends MaterialPluginBase {
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push("uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog");
+    samplers.push("uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog", "uDetail");
   }
 
   override getUniforms() {
@@ -247,6 +251,7 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uMargin", size: 1, type: "float" },
         { name: "uSoilMargin", size: 1, type: "float" },
         { name: "uDrop", size: 1, type: "float" },
+        { name: "uGrain", size: 1, type: "float" },
         { name: "uBlend", size: 1, type: "float" },
         { name: "uTrails", size: 1, type: "float" },
         { name: "uTime", size: 1, type: "float" },
@@ -260,7 +265,7 @@ class GroundPlugin extends MaterialPluginBase {
         { name: "uOffboardSoil", size: 3, type: "vec3" },
       ],
       fragment: `#ifdef AW_GROUND
-uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uDrop; uniform float uBlend; uniform float uTrails; uniform float uTime;
+uniform vec2 uMap; uniform float uMargin; uniform float uSoilMargin; uniform float uDrop; uniform float uGrain; uniform float uBlend; uniform float uTrails; uniform float uTime;
 uniform float uFrontOn; uniform float uFogOn; uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3; uniform vec3 uOffboardSoil;
 uniform float uGlint;
 #endif`,
@@ -273,6 +278,7 @@ uniform float uGlint;
     ubo.updateFloat("uMargin", this.margin);
     ubo.updateFloat("uSoilMargin", this.soilMargin);
     ubo.updateFloat("uDrop", this.drop);
+    ubo.updateFloat("uGrain", this.grain);
     ubo.updateFloat("uBlend", v.blend);
     ubo.updateFloat("uTrails", v.trails);
     ubo.updateFloat("uTime", v.time);
@@ -291,6 +297,7 @@ uniform float uGlint;
     ubo.setTexture("uWater", this.textures.water);
     ubo.setTexture("uShore", this.textures.shore);
     ubo.setTexture("uFog", this.textures.fog);
+    ubo.setTexture("uDetail", this.textures.detail);
   }
 
   override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
@@ -298,9 +305,9 @@ uniform float uGlint;
     const look = boardLook()?.board3d;
     const n = this.colonies, definitions = defs(n);
     if (look) {
-      return { CUSTOM_FRAGMENT_DEFINITIONS: look.ground("definitions", definitions, n), CUSTOM_FRAGMENT_UPDATE_DIFFUSE: look.ground("diffuse", diffuse(n), n), CUSTOM_FRAGMENT_BEFORE_FOG: look.ground("beforeFog", EMISSIVE, n) };
+      return { CUSTOM_FRAGMENT_DEFINITIONS: look.ground("definitions", definitions, n), CUSTOM_FRAGMENT_UPDATE_DIFFUSE: look.ground("diffuse", diffuse(n), n), CUSTOM_FRAGMENT_BEFORE_LIGHTS: DETAIL_GLSL, CUSTOM_FRAGMENT_BEFORE_FOG: look.ground("beforeFog", EMISSIVE, n) };
     }
-    return { CUSTOM_FRAGMENT_DEFINITIONS: definitions, CUSTOM_FRAGMENT_UPDATE_DIFFUSE: diffuse(n), CUSTOM_FRAGMENT_BEFORE_FOG: EMISSIVE };
+    return { CUSTOM_FRAGMENT_DEFINITIONS: definitions, CUSTOM_FRAGMENT_UPDATE_DIFFUSE: diffuse(n), CUSTOM_FRAGMENT_BEFORE_LIGHTS: DETAIL_GLSL, CUSTOM_FRAGMENT_BEFORE_FOG: EMISSIVE };
   }
 }
 
@@ -534,13 +541,18 @@ export class Ground {
     this.fogData = new Uint8Array(mapW * mapH * 4);
     this.fogTex = mk(this.fogData, mapW, mapH);
 
+    const detail = groundDetail();
+    const detailTex = RawTexture.CreateRGBATexture(detail.data, detail.size, detail.size, scene, true, false, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+    detailTex.wrapU = detailTex.wrapV = Texture.WRAP_ADDRESSMODE;
+
     const mat = new StandardMaterial("ground", scene);
     mat.diffuseColor = new Color3(1, 1, 1);
     // Earth and territory are matte. Keep the shared key light and its shadows
     // unchanged for ants/nests. Water shares this material, so loses this lobe too;
     // its animated diffuse colour remains in the ground plugin.
     mat.specularColor = new Color3(0, 0, 0);
-    this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, shore: this.shoreTex, fog: this.fogTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
+    this.plugin = new GroundPlugin(mat, { a: this.texA, b: this.texB, trail: this.trailTex, soil: soilTex, water: this.waterTex, shore: this.shoreTex, fog: this.fogTex, detail: detailTex }, [mapW, mapH], margin, soilMargin, offboardSoil);
+    this.plugin.grain = DETAIL_TILES * physicalScale;
     this.plugin.drop = OFFBOARD_DROP_TILES * physicalScale;
     this.mesh.material = mat;
     this.mesh.isPickable = false;

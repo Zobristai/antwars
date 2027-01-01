@@ -447,7 +447,7 @@ describe("3D ground shader wiring (not rendered pixels)", () => {
   it("fills exact tile owners without warped edges and blends complete fills only over time", () => {
     const samplers: string[] = [];
     ground.plugin.getSamplers(samplers);
-    expect(samplers).toEqual(["uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog"]);
+    expect(samplers).toEqual(["uA", "uB", "uTrail", "uSoil", "uWater", "uShore", "uFog", "uDetail"]);
     expect(ground.plugin.getCustomCode("vertex")).toBeNull();
     const code = ground.plugin.getCustomCode("fragment")!;
     const defs = code.CUSTOM_FRAGMENT_DEFINITIONS!;
