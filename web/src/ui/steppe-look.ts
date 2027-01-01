@@ -8,7 +8,7 @@ import { NOISE_GLSL } from "../soil.ts";
 import { TRAIL_RES } from "../buffer.ts";
 import type { BoardLook, Rgb } from "../board-look.ts";
 import { colonyWash } from "../colony-palette.ts";
-import { laterColonies } from "../board3d/owner-levels.ts";
+import { OWNED_DEPTH_TILES, laterColonies } from "../board3d/owner-levels.ts";
 
 /** sRGB albedo, a little darker than sand so the pale ants and both colony hues stand out on it. */
 export const EARTH_LIGHT: Rgb = [0.70, 0.61, 0.46];
@@ -99,7 +99,21 @@ ${NOISE_GLSL}
 ${colonies > 2
     ? `vec3 d1Hue(vec4 s) {\n${laterColonies(vec3(hue(2)), vec3(hue(3)))}  return mix(${vec3(hue(1))}, ${vec3(hue(0))}, step(0.75, s.r));\n}`
     : `vec3 d1Hue(vec4 s) { return mix(${vec3(hue(1))}, ${vec3(hue(0))}, step(0.75, s.r)); }`}
-vec3 d1Owned(vec4 s, vec3 soil) { return mix(soil, mix(soil, d1Hue(s), 0.6), 0.45 * s.b); }
+// Depth inside held land at this point, in tiles from the land's edge: the tiles' depths (alpha) eased between tile
+// centres, so the wash has no tile steps; the edge against another colony is read exactly from its edge flags.
+float d1Depth(vec4 s, float eased, vec2 local) {
+  vec4 edges = mod(floor(floor(s.g * 255.0 + 0.5) / vec4(1.0, 2.0, 4.0, 8.0)), 2.0);
+  vec4 toEdge = mix(vec4(9.0), vec4(local.x, 1.0 - local.x, local.y, 1.0 - local.y), edges);
+  return max(0.0, min(eased * ${OWNED_DEPTH_TILES.toFixed(1)} - 0.5, min(min(toEdge.x, toEdge.y), min(toEdge.z, toEdge.w))));
+}
+// Held land: a light wash inside, deepening over its last tiles to a drawn line in the colony's colour where it ends.
+vec3 d1Owned(vec4 s, vec3 soil, float depth) {
+  vec3 hue = d1Hue(s);
+  float rim = 1.0 - smoothstep(0.0, 2.6, depth);
+  vec3 held = mix(soil, hue, 0.2 + 0.2 * rim);
+  held = mix(held, hue * 0.82, 0.78 * (1.0 - smoothstep(0.1, 0.26, depth)));
+  return mix(soil, held, s.b);
+}
 float d1WetCell(vec2 c) {
   if (c.x < 0.0 || c.y < 0.0 || c.x >= uMap.x || c.y >= uMap.y) return 1.0;
   return step(0.5, texture2D(uWater, (c + 0.5) / uMap).r);
@@ -129,7 +143,7 @@ if (awUV.x >= 0.0 && awUV.y >= 0.0 && awUV.x < 1.0 && awUV.y < 1.0) {
   vec2 awLocal = awTile - awCell;
   vec4 awA = texture2D(uA, awCentre);
   vec4 awB = texture2D(uB, awCentre);
-  awCol = mix(d1Owned(awA, awSoil), d1Owned(awB, awSoil), uBlend);
+  awCol = mix(d1Owned(awA, awSoil, d1Depth(awA, texture2D(uA, awUV).a, awLocal)), d1Owned(awB, awSoil, d1Depth(awB, texture2D(uB, awUV).a, awLocal)), uBlend);
   vec2 awTrailCell = clamp(floor(awTile * ${TRAIL_RES.toFixed(1)}), vec2(0.0), uMap * ${TRAIL_RES.toFixed(1)} - 1.0);
 ${colonies > 2 ? "  vec4 awTrail = texture2D(uTrail, (awTrailCell + 0.5) / (uMap * " + TRAIL_RES.toFixed(1) + "));" : "  vec2 awTrail = texture2D(uTrail, (awTrailCell + 0.5) / (uMap * " + TRAIL_RES.toFixed(1) + ")).rg;"}
   vec2 awTrailLocal = awTile * ${TRAIL_RES.toFixed(1)} - awTrailCell - 0.5;

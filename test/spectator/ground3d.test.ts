@@ -130,8 +130,9 @@ describe("3D ownership and trail uploads", () => {
       const bytes = upload as Uint8Array;
       for (let i = 0; i < W * H; i++) {
         expect(bytes[i * 4 + 2]).toBe(owners[i] === 0 ? 0 : 255);
-        // R: 255 colony 0, 0 colony 1, 128 neutral; A always 255; G holds the opponent-edge flags below.
-        expect([bytes[i * 4], bytes[i * 4 + 3]]).toEqual([[128, 255, 0][owners[i]!], 255]);
+        // R: 255 colony 0, 0 colony 1, 128 neutral; A: the depth inside the owner's land, here one tile of
+        // OWNED_DEPTH_TILES for every owned tile and none on neutral ground; G holds the opponent-edge flags below.
+        expect([bytes[i * 4], bytes[i * 4 + 3]]).toEqual([[128, 255, 0][owners[i]!], owners[i] === 0 ? 0 : 64]);
       }
     }
     expect((a.mock.calls[0]![0] as Uint8Array)[1]).toBe(2); // colony 0's right edge
@@ -149,7 +150,28 @@ describe("3D ownership and trail uploads", () => {
     ground.update(f, 3500);
     expect(a).toHaveBeenCalledTimes(2);
     const neutral = a.mock.calls[1]![0] as Uint8Array;
-    for (let i = 0; i < W * H; i++) expect([...neutral.subarray(i * 4, i * 4 + 4)]).toEqual([128, 0, 0, 255]);
+    for (let i = 0; i < W * H; i++) expect([...neutral.subarray(i * 4, i * 4 + 4)]).toEqual([128, 0, 0, 0]);
+  });
+
+  it("tells each owned tile's depth inside its owner's land, from any other owner's tile and not from the board's edge", () => {
+    const f = frame();
+    // Colony 0 holds the whole board but its last column, which colony 1 holds from the top to a neutral bottom tile.
+    f.territoryA.fill(1);
+    for (let y = 0; y < H; y++) f.territoryA[y * W + W - 1] = y === H - 1 ? 0 : 2;
+    const upload = textureSpy(ground.plugin.textures.a);
+    ground.update(f, 0);
+    const bytes = upload.mock.calls[0]![0] as Uint8Array;
+    const depth = (x: number, y: number) => bytes[(y * W + x) * 4 + 3];
+    // Tiles in from the rival column: 1, 2, 3, then OWNED_DEPTH_TILES (4) and no deeper, whatever the row or board edge.
+    for (let y = 0; y < H; y++) expect([0, 1, 2, 3, 4, 5, 6].map(x => depth(x, y))).toEqual([255, 255, 255, 255, 191, 128, 64]);
+    // The rival column is one tile deep beside colony 0; the neutral tile has no depth.
+    expect([0, 1, 2, 3].map(y => depth(W - 1, y))).toEqual([64, 64, 64, 0]);
+    // A diagonal step counts root two: a lone neutral tile's diagonal neighbours.
+    f.territoryA = new Uint8Array(W * H).fill(1);
+    f.territoryA[W + 2] = 0;
+    ground.update(f, 1);
+    const around = upload.mock.calls[1]![0] as Uint8Array;
+    expect([around[(0 * W + 1) * 4 + 3], around[(0 * W + 2) * 4 + 3], around[(3 * W + 2) * 4 + 3]]).toEqual([90, 64, 128]);
   });
 
   it("flags only exact opposing edges, including corners and all four sides of an owned tile", () => {

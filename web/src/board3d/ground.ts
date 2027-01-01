@@ -28,7 +28,7 @@ import { FOG_ALPHA } from "../team-view.ts";
 import { boardLook } from "../board-look.ts";
 import { colonyRgb } from "../colony-palette.ts";
 import { heightAt, soilAt } from "./noise.ts";
-import { COLONY_LEVEL, NEUTRAL_LEVEL, laterColonies } from "./owner-levels.ts";
+import { COLONY_LEVEL, NEUTRAL_LEVEL, OWNED_DEPTH_TILES, laterColonies } from "./owner-levels.ts";
 import { WATER_GLSL, WaterMask, mirrorAxis } from "../terrain.ts";
 import type { Clip } from "../words.ts";
 
@@ -77,7 +77,8 @@ function gridIndex(axis: readonly number[], value: number): number {
 }
 
 /**
- * GLSL-100: R owner, G opposing-edge bits (left/right/up/down), B owned coverage, A opaque. For a match of two colonies
+ * GLSL-100: R owner, G opposing-edge bits (left/right/up/down), B owned coverage, A depth inside the owner's land
+ * (OWNED_DEPTH_TILES). For a match of two colonies
  * the code is exactly the two-colony ground's; a four-colony match's also colours colonies 2 and 3.
  */
 const defs = (colonies: number) => /* glsl */ `
@@ -304,6 +305,8 @@ export class Ground {
   readonly plugin: GroundPlugin;
   private dataA: Uint8Array;
   private dataB: Uint8Array;
+  /** Scratch for writeTerritory: each tile's depth inside its owner's land, in tiles. */
+  private depth: Float32Array;
   private trailData: Uint8Array;
   private texA: RawTexture;
   private texB: RawTexture;
@@ -490,6 +493,7 @@ export class Ground {
 
     this.dataA = new Uint8Array(mapW * mapH * 4);
     this.dataB = new Uint8Array(mapW * mapH * 4);
+    this.depth = new Float32Array(mapW * mapH);
     this.trailData = new Uint8Array(mapW * TRAIL_RES * mapH * TRAIL_RES * 4);
     const mk = (d: Uint8Array, w: number, h: number) => {
       const t = RawTexture.CreateRGBATexture(d, w, h, scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
@@ -588,7 +592,9 @@ export class Ground {
 
   /**
    * 3D-only tile data: the owner's level (COLONY_LEVEL), exact edge bits against any other colony's tiles, owned
-   * coverage, opaque alpha. Owners: 0 neutral, colony + 1.
+   * coverage, and in alpha the tile's depth inside its owner's land: the distance in tiles (two chamfer passes, a
+   * diagonal step counting root two) from its centre to the nearest tile of another owner or of none, up to
+   * OWNED_DEPTH_TILES; 0 on neutral ground. The board's own edge is not an end of the land. Owners: 0 neutral, colony + 1.
    */
   private writeTerritory(out: Uint8Array, owners: Uint8Array): void {
     const W = this.mapW;
@@ -608,7 +614,31 @@ export class Ground {
       out[i * 4] = owner === 0 ? NEUTRAL_LEVEL : COLONY_LEVEL[owner - 1]!;
       out[i * 4 + 1] = edges;
       out[i * 4 + 2] = owner === 0 ? 0 : 255;
-      out[i * 4 + 3] = 255;
+    }
+    const depth = this.depth;
+    const step = (i: number, j: number, cost: number) => Math.min(depth[i]!, (owners[j] === owners[i] ? depth[j]! : 0) + cost);
+    for (let i = 0; i < W * H; i++) {
+      const x = i % W;
+      depth[i] = owners[i] === 0 ? 0 : OWNED_DEPTH_TILES;
+      if (owners[i] === 0) continue;
+      if (x > 0) depth[i] = step(i, i - 1, 1);
+      if (i >= W) {
+        depth[i] = step(i, i - W, 1);
+        if (x > 0) depth[i] = step(i, i - W - 1, Math.SQRT2);
+        if (x + 1 < W) depth[i] = step(i, i - W + 1, Math.SQRT2);
+      }
+    }
+    for (let i = W * H - 1; i >= 0; i--) {
+      const x = i % W;
+      if (owners[i] !== 0) {
+        if (x + 1 < W) depth[i] = step(i, i + 1, 1);
+        if (i + W < W * H) {
+          depth[i] = step(i, i + W, 1);
+          if (x + 1 < W) depth[i] = step(i, i + W + 1, Math.SQRT2);
+          if (x > 0) depth[i] = step(i, i + W - 1, Math.SQRT2);
+        }
+      }
+      out[i * 4 + 3] = Math.round((255 * depth[i]!) / OWNED_DEPTH_TILES);
     }
   }
 

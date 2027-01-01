@@ -12,6 +12,12 @@ export const COLONY_LEVEL = [255, 0, 64, 192] as const;
 export const NEUTRAL_LEVEL = 128;
 
 /**
+ * How far inside its colony's land a tile's depth is told apart, in tiles: the territory textures' alpha runs from 0 on
+ * neutral ground to 1 this many tiles in from the nearest tile of another owner, so a look can deepen held land's edge.
+ */
+export const OWNED_DEPTH_TILES = 4;
+
+/**
  * GLSL statements for a function of a territory sample `s`: return `c2` or `c3` on a tile of colony 2 or 3 (its level
  * within half a level step). A four-colony ground runs them ahead of its two-colony choice of colony 0 or 1.
  */
