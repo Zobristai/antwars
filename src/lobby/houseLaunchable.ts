@@ -52,6 +52,7 @@ export const LAUNCHABLE_HANDLES: readonly string[] = [
   "claude-sonnet-5-6-high",
   "subq-savant-1-5-high",
   "k3-2-flash-high",
+  "arlen-1-high",
 ];
 
 const LAUNCHABLE = new Set(LAUNCHABLE_HANDLES);
