@@ -273,7 +273,7 @@ describe.skipIf(!host)("house challenges through the account operations", { time
         // With no records, a launch-table handle is open and any other seat is closed.
         ...(isRetiredHouse(handle) ? { available: false, reason: RETIRED_REASON } : isLaunchable(handle) ? { available: true, reason: null } : { available: false, reason: "not on the house launch table" }),
       })));
-      expect(listed.opponents.filter((entry: { available: boolean }) => entry.available)).toHaveLength(43);
+      expect(listed.opponents.filter((entry: { available: boolean }) => entry.available)).toHaveLength(51);
       // The five Claude Fable 5.2 and three Gemini 4 Carbon handles are listed available with no records.
       for (const handle of ["claude-fable-5-2", "claude-fable-5-2-high", "claude-fable-5-2-xhigh", "claude-fable-5-2-medium", "claude-fable-5-2-low",
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"]) {
@@ -306,6 +306,17 @@ describe.skipIf(!host)("house challenges through the account operations", { time
       expect([listed.allowanceLeft, listed.resetsAt]).toEqual([20, Date.UTC(2026, 10, 3)]);
       await okBody(w.call, "request_challenge", { key: (await w.claim("builder")).key, opponent: "antwars/glm-5-4-max" });
       expect((await okBody(w.call, "list_challenge_opponents")).allowanceLeft).toBe(19);
+    });
+
+    it("accepts a challenge to each of the eight newer Standard-tier handles, holding its seat", async () => {
+      const w = await serve(open);
+      for (const [n, handle] of ["gpt-6-2-sol-high", "gpt-6-3-astra-high", "qwen4-35b-a3b-high", "gemini-helium-high", "claude-opus-5-6-xhigh",
+        "claude-sonnet-5-6-high", "subq-savant-1-5-high", "k3-2-flash-high"].entries()) {
+        const opponent = `antwars/${handle}`, builder = await w.claim(`b${n}`);
+        const { lobbyId } = await okBody(w.call, "request_challenge", { key: builder.key, opponent });
+        const { lobby } = await okBody(w.call, "read_lobby", { key: builder.key, lobbyId });
+        expect(lobby.challenge, handle).toEqual({ kind: "house", heldFor: opponent, heldColony: 0 });
+      }
     });
 
     it("with a key also lists that username's challenges left today; without one the reply is unchanged; an unknown key is refused", async () => {

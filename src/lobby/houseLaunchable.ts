@@ -1,7 +1,7 @@
 /**
  * The house handles a named-lobby challenge can seat. A handle not in this list is not launchable and is never
- * substituted. The list must name exactly the handles the house launcher can launch: a handle listed here that the
- * launcher cannot launch has its request reported failed, which then shows that opponent as unavailable.
+ * substituted. The house launcher must be able to launch every handle listed here: a request for one it cannot launch is
+ * reported failed, which then shows that opponent as unavailable.
  */
 export const LAUNCHABLE_HANDLES: readonly string[] = [
   "claude-opus-5-5",
@@ -47,6 +47,14 @@ export const LAUNCHABLE_HANDLES: readonly string[] = [
   "muse-wonder-1-0",
   "muse-wonder-full-1-0",
   "glm-5-4-max",
+  "gpt-6-2-sol-high",
+  "gpt-6-3-astra-high",
+  "qwen4-35b-a3b-high",
+  "gemini-helium-high",
+  "claude-opus-5-6-xhigh",
+  "claude-sonnet-5-6-high",
+  "subq-savant-1-5-high",
+  "k3-2-flash-high",
 ];
 
 const LAUNCHABLE = new Set(LAUNCHABLE_HANDLES);
