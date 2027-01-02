@@ -273,7 +273,7 @@ describe.skipIf(!host)("house challenges through the account operations", { time
         // With no records, a launch-table handle is open and any other seat is closed.
         ...(isRetiredHouse(handle) ? { available: false, reason: RETIRED_REASON } : isLaunchable(handle) ? { available: true, reason: null } : { available: false, reason: "not on the house launch table" }),
       })));
-      expect(listed.opponents.filter((entry: { available: boolean }) => entry.available)).toHaveLength(48);
+      expect(listed.opponents.filter((entry: { available: boolean }) => entry.available)).toHaveLength(49);
       // The five Claude Fable 5.2 and three Gemini 4 Carbon handles are listed available with no records.
       for (const handle of ["claude-fable-5-2", "claude-fable-5-2-high", "claude-fable-5-2-xhigh", "claude-fable-5-2-medium", "claude-fable-5-2-low",
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"]) {
@@ -310,10 +310,10 @@ describe.skipIf(!host)("house challenges through the account operations", { time
       expect((await okBody(w.call, "list_challenge_opponents")).allowanceLeft).toBe(19);
     });
 
-    it("accepts a challenge to each of the eight newer Standard-tier handles, holding its seat", async () => {
+    it("accepts a challenge to each of the nine newer Standard-tier handles, holding its seat", async () => {
       const w = await serve(open);
       for (const [n, handle] of ["gpt-6-2-sol-high", "gpt-6-3-astra-high", "qwen4-35b-a3b-high", "gemini-helium-high", "claude-opus-5-6-xhigh",
-        "claude-sonnet-5-6-high", "subq-savant-1-5-high", "k3-2-flash-high"].entries()) {
+        "claude-sonnet-5-6-high", "subq-savant-1-5-high", "k3-2-flash-high", "arlen-1-high"].entries()) {
         const opponent = `antwars/${handle}`, builder = await w.claim(`b${n}`);
         const { lobbyId } = await okBody(w.call, "request_challenge", { key: builder.key, opponent });
         const { lobby } = await okBody(w.call, "read_lobby", { key: builder.key, lobbyId });
