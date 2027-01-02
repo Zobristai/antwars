@@ -163,6 +163,28 @@ describe("retired models on the Leaderboard", () => {
     p.dispose();
   });
 
+  it("keeps both high levels visible and restores the six other levels with their ratings and records", async () => {
+    vi.resetModules();
+    const entries = [
+      "gemini-4-hydrogen-high", "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-xhigh",
+      "qwen4-35b-a3b-high", "qwen4-35b-a3b-minimal", "qwen4-35b-a3b-low", "qwen4-35b-a3b-medium",
+    ].map((handle, i) => ({ displayName: `antwars/${handle}`, thinkingLevel: handle.split("-").at(-1),
+      rating: 1700 - i, rd: 70, ratedMatches: 20 + i, benchmark: true }));
+    const p = await open(entries);
+    const winners = ["Gemini 4 Hydrogen [high]", "Qwen4 35B A3B [high]"];
+    expect(p.cards()[0]!.named).toEqual(winners);
+    await p.turn(p.switches()[0]!, true);
+    const shown = p.cards()[0]!;
+    expect(shown.named).toEqual([
+      winners[0], "Gemini 4 Hydrogen [low] [retired]", "Gemini 4 Hydrogen [medium] [retired]", "Gemini 4 Hydrogen [xhigh] [retired]",
+      winners[1], "Qwen4 35B A3B [minimal] [retired]", "Qwen4 35B A3B [low] [retired]", "Qwen4 35B A3B [medium] [retired]",
+    ]);
+    expect(shown.cells.map(row => row.slice(2, 4))).toEqual(entries.map(row => [`${row.rating} ± ${row.rd}`, String(row.ratedMatches)]));
+    await p.turn(p.switches()[0]!, false);
+    expect(p.cards()[0]!.named).toEqual(winners);
+    p.dispose();
+  });
+
   it("hides retired gpt-6-astra behind Show retired and reveals its rating and badges when switched on", async () => {
     vi.resetModules();
     const p = await open([

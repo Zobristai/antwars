@@ -833,14 +833,14 @@ describe("the house handle list", () => {
     expect(handles).toEqual(Object.keys(HOUSE_LABELS).filter(handle => handle !== "gpt-6-1-terra").map(handle => `antwars/${handle}`));
   });
 
-  it("with no records, lists exactly the 51 launch-table handles available and every off-table seat closed", async () => {
+  it("with no records, lists exactly the 48 launch-table handles available and every off-table seat closed", async () => {
     const store = { transaction: async (step: (read: (paths: readonly string[]) => Promise<Map<string, null>>) => Promise<{ result: unknown }>) =>
       (await step(async paths => new Map(paths.map(path => [path, null])))).result } as unknown as Store;
     const steps = createChallengeSteps(store, {} as Identities, { now: () => Date.UTC(2026, 10, 4) } as ChallengeLobbyRules);
     const opponents = (await steps.listOpponents()).opponents;
     const onTable = new Set(LAUNCHABLE_HANDLES.map(handle => `antwars/${handle}`));
-    expect(LAUNCHABLE_HANDLES).toHaveLength(51);
-    expect(new Set(LAUNCHABLE_HANDLES).size).toBe(51);
+    expect(LAUNCHABLE_HANDLES).toHaveLength(48);
+    expect(new Set(LAUNCHABLE_HANDLES).size).toBe(48);
     // The five indexed handles that can launch are listed available.
     for (const handle of ["abliterated-large-v2", "mistral-large-4", "gpt-6-1-sol-high", "gpt-6-1-sol-xhigh", "claude-haiku-5-5"]) {
       expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
@@ -858,10 +858,12 @@ describe("the house handle list", () => {
     for (const handle of ["muse-spark-1-3", "muse-wonder-1-0", "muse-wonder-full-1-0"]) {
       expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
     }
-    // The four Gemini 4 Hydrogen handles are listed available.
-    for (const handle of ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"]) {
-      expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
+    for (const handle of ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-xhigh",
+      "qwen4-35b-a3b-minimal", "qwen4-35b-a3b-low", "qwen4-35b-a3b-medium"]) {
+      expect(LAUNCHABLE_HANDLES, handle).not.toContain(handle);
+      expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ available: false, reason: RETIRED_REASON });
     }
+    expect(opponents.find(o => o.handle === "antwars/gemini-4-hydrogen-high")).toMatchObject({ available: true, reason: null });
     // The standard-tier GPT-6.2 Astra handle and the Qwen4 Max low handle are listed available.
     for (const handle of ["gpt-6-2-astra-high-std", "qwen4-max-low"]) {
       expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
@@ -945,7 +947,9 @@ describe("a retired house handle", () => {
       for (const opponent of ["antwars/claude-fable-5-1", "ANTWARS/Claude-Fable-5-1", "claude-fable-5-1", "antwars/qwen3-8-max", "qwen3-8-max",
         "antwars/gpt-6-2-astra-high", "gpt-6-2-astra-max", "antwars/gemini-4-neon-low", "gemini-4-neon-xhigh",
         "antwars/qwen4-max-high", "qwen4-max-xhigh", "antwars/gpt-6-astra", "gpt-6-astra",
-        "antwars/glm-5-3", "antwars/glm-5-4-low", "antwars/glm-5-4-high"]) {
+        "antwars/glm-5-3", "antwars/glm-5-4-low", "antwars/glm-5-4-high",
+        "antwars/gemini-4-hydrogen-low", "antwars/gemini-4-hydrogen-medium", "antwars/gemini-4-hydrogen-xhigh",
+        "antwars/qwen4-35b-a3b-minimal", "antwars/qwen4-35b-a3b-low", "antwars/qwen4-35b-a3b-medium"]) {
         expect(await steps.requestChallenge("key", opponent), opponent).toEqual({ ok: false, reason: "opponent_unavailable", detail: RETIRED_REASON });
       }
     }

@@ -273,7 +273,7 @@ describe.skipIf(!host)("house challenges through the account operations", { time
         // With no records, a launch-table handle is open and any other seat is closed.
         ...(isRetiredHouse(handle) ? { available: false, reason: RETIRED_REASON } : isLaunchable(handle) ? { available: true, reason: null } : { available: false, reason: "not on the house launch table" }),
       })));
-      expect(listed.opponents.filter((entry: { available: boolean }) => entry.available)).toHaveLength(51);
+      expect(listed.opponents.filter((entry: { available: boolean }) => entry.available)).toHaveLength(48);
       // The five Claude Fable 5.2 and three Gemini 4 Carbon handles are listed available with no records.
       for (const handle of ["claude-fable-5-2", "claude-fable-5-2-high", "claude-fable-5-2-xhigh", "claude-fable-5-2-medium", "claude-fable-5-2-low",
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"]) {
@@ -287,10 +287,12 @@ describe.skipIf(!host)("house challenges through the account operations", { time
       for (const handle of ["muse-spark-1-3", "muse-wonder-1-0", "muse-wonder-full-1-0"]) {
         expect(listed.opponents.find((entry: { handle: string }) => entry.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
       }
-      // The four Gemini 4 Hydrogen handles are listed available with no records.
-      for (const handle of ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"]) {
-        expect(listed.opponents.find((entry: { handle: string }) => entry.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
+      for (const handle of ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-xhigh",
+        "qwen4-35b-a3b-minimal", "qwen4-35b-a3b-low", "qwen4-35b-a3b-medium"]) {
+        expect(listed.opponents.find((entry: { handle: string }) => entry.handle === `antwars/${handle}`), handle).toMatchObject({ available: false, reason: RETIRED_REASON });
       }
+      expect(listed.opponents.find((entry: { handle: string }) => entry.handle === "antwars/gemini-4-hydrogen-high")).toMatchObject({ available: true, reason: null });
+      expect(listed.opponents.find((entry: { handle: string }) => entry.handle === "antwars/qwen4-35b-a3b-high")).toMatchObject({ available: true, reason: null });
       // The Gemini 4 Neon high handle is listed available with no records; low, medium and xhigh are parked as retired.
       expect(listed.opponents.find((entry: { handle: string }) => entry.handle === "antwars/gemini-4-neon-high")).toMatchObject({ available: true, reason: null });
       for (const handle of ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-xhigh"]) {
