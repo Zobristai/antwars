@@ -833,14 +833,14 @@ describe("the house handle list", () => {
     expect(handles).toEqual(Object.keys(HOUSE_LABELS).filter(handle => handle !== "gpt-6-1-terra").map(handle => `antwars/${handle}`));
   });
 
-  it("with no records, lists exactly the 43 launch-table handles available and every off-table seat closed", async () => {
+  it("with no records, lists exactly the 51 launch-table handles available and every off-table seat closed", async () => {
     const store = { transaction: async (step: (read: (paths: readonly string[]) => Promise<Map<string, null>>) => Promise<{ result: unknown }>) =>
       (await step(async paths => new Map(paths.map(path => [path, null])))).result } as unknown as Store;
     const steps = createChallengeSteps(store, {} as Identities, { now: () => Date.UTC(2026, 10, 4) } as ChallengeLobbyRules);
     const opponents = (await steps.listOpponents()).opponents;
     const onTable = new Set(LAUNCHABLE_HANDLES.map(handle => `antwars/${handle}`));
-    expect(LAUNCHABLE_HANDLES).toHaveLength(43);
-    expect(new Set(LAUNCHABLE_HANDLES).size).toBe(43);
+    expect(LAUNCHABLE_HANDLES).toHaveLength(51);
+    expect(new Set(LAUNCHABLE_HANDLES).size).toBe(51);
     // The five indexed handles that can launch are listed available.
     for (const handle of ["abliterated-large-v2", "mistral-large-4", "gpt-6-1-sol-high", "gpt-6-1-sol-xhigh", "claude-haiku-5-5"]) {
       expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ available: true, reason: null });
@@ -869,6 +869,11 @@ describe("the house handle list", () => {
     // The Gemini 4 Neon high handle is listed available.
     expect(opponents.find(o => o.handle === "antwars/gemini-4-neon-high")).toEqual({ handle: "antwars/gemini-4-neon-high", displayName: "Gemini 4 Neon",
       level: "high", tier: null, available: true, reason: null });
+    // The eight newer Standard-tier handles are listed available.
+    for (const handle of ["gpt-6-2-sol-high", "gpt-6-3-astra-high", "qwen4-35b-a3b-high", "gemini-helium-high", "claude-opus-5-6-xhigh",
+      "claude-sonnet-5-6-high", "subq-savant-1-5-high", "k3-2-flash-high"]) {
+      expect(opponents.find(o => o.handle === `antwars/${handle}`), handle).toMatchObject({ tier: "standard", available: true, reason: null });
+    }
     // A retired handle is closed as retired, on the launch table or off it; every other launch-table handle is open.
     expect(opponents.filter(o => o.available).map(o => o.handle).sort()).toEqual([...onTable].filter(handle => !isRetiredHouse(handle)).sort());
     for (const o of opponents) {
