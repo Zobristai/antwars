@@ -127,6 +127,12 @@ export const RETIRED_HOUSE_HANDLES: ReadonlySet<string> = new Set([
   "glm-5-3",
   "glm-5-4-low",
   "glm-5-4-high",
+  "gemini-4-hydrogen-low",
+  "gemini-4-hydrogen-medium",
+  "gemini-4-hydrogen-xhigh",
+  "qwen4-35b-a3b-minimal",
+  "qwen4-35b-a3b-low",
+  "qwen4-35b-a3b-medium",
 ]);
 
 /** Whether a bare handle or an antwars/<handle> name is retired, compared case-insensitively like canonical names. */

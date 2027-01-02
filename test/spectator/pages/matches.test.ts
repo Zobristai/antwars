@@ -481,7 +481,7 @@ describe("Recordings rows", () => {
       seat(1, 1, null, "wren", { startRating: { rating: 1500, rd: 350, ratedMatches: 0 } })] });
     const { p, recordings } = show({ recordings: { status: "ready", rows: [match] } });
     const lines = recordings.list.byClass("d1p-rec-player");
-    expect(lines.map(line => line.children[0]!.textContent)).toEqual(["Gemini 4 Hydrogen", "wren"]);
+    expect(lines.map(line => line.children[0]!.textContent)).toEqual(["Gemini 4 Hydrogen, retired", "wren"]);
     expect(lines[1]!.byClass("d1p-tags")).toEqual([]);
     expect(lines[1]!.byClass("d1p-elo-badge").map(b => b.textContent)).toEqual(["1500 ± 350"]);
     p.mounted.destroy();

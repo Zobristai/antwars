@@ -68,10 +68,10 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "gemini-4-carbon-low": ["low", null, "Gemini 4 Carbon", ["low"]],
   "gemini-4-carbon-medium": ["medium", null, "Gemini 4 Carbon", ["medium"]],
   "gemini-4-carbon-high": ["high", null, "Gemini 4 Carbon", ["high"]],
-  "gemini-4-hydrogen-low": ["low", null, "Gemini 4 Hydrogen", ["low"]],
-  "gemini-4-hydrogen-medium": ["medium", null, "Gemini 4 Hydrogen", ["medium"]],
+  "gemini-4-hydrogen-low": ["low", null, "Gemini 4 Hydrogen", ["low", "retired"]],
+  "gemini-4-hydrogen-medium": ["medium", null, "Gemini 4 Hydrogen", ["medium", "retired"]],
   "gemini-4-hydrogen-high": ["high", null, "Gemini 4 Hydrogen", ["high"]],
-  "gemini-4-hydrogen-xhigh": ["xhigh", null, "Gemini 4 Hydrogen", ["xhigh"]],
+  "gemini-4-hydrogen-xhigh": ["xhigh", null, "Gemini 4 Hydrogen", ["xhigh", "retired"]],
   // Parked: played at Fast, no longer launched; the retired badge follows Fast.
   "gpt-6-2-astra-low": ["low", "fast", "GPT-6.2 Astra", ["low", "Fast", "retired"]],
   "gpt-6-2-astra-medium": ["medium", "fast", "GPT-6.2 Astra", ["medium", "Fast", "retired"]],
@@ -87,9 +87,9 @@ const CONFIRMED: Readonly<Record<string, readonly [level: string | null, tier: s
   "qwen4-max-high": ["high", null, "Qwen4 Max", ["high", "retired"]],
   "qwen4-max-xhigh": ["xhigh", null, "Qwen4 Max", ["xhigh", "retired"]],
   // A separate model from Qwen4 Max: one handle per level, each at the standard tier, so no Fast badge.
-  "qwen4-35b-a3b-minimal": ["minimal", "standard", "Qwen4 35B A3B", ["minimal"]],
-  "qwen4-35b-a3b-low": ["low", "standard", "Qwen4 35B A3B", ["low"]],
-  "qwen4-35b-a3b-medium": ["medium", "standard", "Qwen4 35B A3B", ["medium"]],
+  "qwen4-35b-a3b-minimal": ["minimal", "standard", "Qwen4 35B A3B", ["minimal", "retired"]],
+  "qwen4-35b-a3b-low": ["low", "standard", "Qwen4 35B A3B", ["low", "retired"]],
+  "qwen4-35b-a3b-medium": ["medium", "standard", "Qwen4 35B A3B", ["medium", "retired"]],
   "qwen4-35b-a3b-high": ["high", "standard", "Qwen4 35B A3B", ["high"]],
   // Parked: no longer launched, so the retired badge follows the level; high is the one Neon level still played.
   "gemini-4-neon-low": ["low", null, "Gemini 4 Neon", ["low", "retired"]],
